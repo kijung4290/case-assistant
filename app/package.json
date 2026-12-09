@@ -1,7 +1,7 @@
 {
   "name": "case-assistant",
   "productName": "사례관리 비서실",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "private": true,
   "description": "Claude 구독으로 돌아가는 사례관리 업무 비서 (업무 버튼 + 대화창 + 예약 실행)",
   "main": "electron/main.cjs",

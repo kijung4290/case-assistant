@@ -360,3 +360,6 @@ body.empty .composer textarea { min-height: 120px; font-size: 16px; }
 .names-table td { vertical-align: middle; }
 .names-table .name-face { width: 36px; }
 .names-table input { width: 100%; }
+
+/* 왼쪽 위 작은 줄의 앱 이름: 한글이라 고정폭·자간을 쓰지 않는다 */
+.brand-app { font-family: "Pretendard", "Malgun Gothic", "Segoe UI", system-ui, sans-serif; font-size: 11.5px; letter-spacing: 0; color: var(--muted); }

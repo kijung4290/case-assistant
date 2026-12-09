@@ -787,7 +787,9 @@ function applyNames(s) {
   const appName = names.app || DEFAULT_APP_NAME;
   document.title = appName;
   $('titlebarText').textContent = `${appName} · Agent`;
-  $('brandName').textContent = appName;
+  // 왼쪽 위: 기본 비서 캐릭터 옆에 그 이름, 아래 작은 줄에 앱 이름
+  $('brandName').textContent = characterFor(null).name;
+  $('brandApp').textContent = appName;
 }
 
 function renderNameRows(names) {
