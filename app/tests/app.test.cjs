@@ -1,0 +1,187 @@
+// 실행: npm test (app 폴더에서)
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { parseStreamLine, toolLabel } = require('../electron/stream-parser.cjs');
+const { listSkills, parseFrontmatter } = require('../electron/skills.cjs');
+const { validateRecord } = require('../electron/perf-browser.cjs');
+const { startBridge } = require('../electron/bridge.cjs');
+const { buildArgs } = require('../electron/agent.cjs');
+
+const OFFICE = path.resolve(__dirname, '..', '..');
+
+test('stream-json 해석: 세션·글·도구·결과', () => {
+  assert.deepEqual(parseStreamLine('{"type":"system","subtype":"init","session_id":"s1"}'), [{ kind: 'session', sessionId: 's1' }]);
+  assert.deepEqual(parseStreamLine('{"type":"system","subtype":"ui_status"}'), []);
+  const a = parseStreamLine(JSON.stringify({ type: 'assistant', message: { content: [
+    { type: 'thinking', thinking: '...' },
+    { type: 'text', text: '정리할게요' },
+    { type: 'tool_use', id: 't1', name: 'PowerShell', input: { command: 'node scripts/log.mjs week' } },
+  ] } }));
+  assert.deepEqual(a.map((e) => e.kind), ['text', 'tool']);
+  assert.equal(a[1].label, '날짜 확인 중');
+  assert.deepEqual(parseStreamLine('{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true}]}}'), [{ kind: 'tool_result', id: 't1', isError: true }]);
+  const done = parseStreamLine('{"type":"result","subtype":"success","is_error":false,"result":"끝","session_id":"s2"}')[0];
+  assert.equal(done.ok, true);
+  assert.equal(done.sessionId, 's2');
+  assert.deepEqual(parseStreamLine('깨진 줄'), []);
+  assert.equal(toolLabel('mcp__office__perf_fill', {}), '실적 칸 채우는 중');
+  assert.equal(toolLabel('mcp__claude_ai_Google_Calendar__list_events', {}), '캘린더 읽는 중');
+});
+
+test('claude 실행 인자: 구독·승인 도구·이어 쓰기', () => {
+  const args = buildArgs({ mcpConfigPath: 'm.json', sessionId: 'abc' });
+  assert.ok(args.includes('--permission-prompt-tool') && args.includes('mcp__office__approve'));
+  assert.deepEqual(args.slice(-2), ['--resume', 'abc']);
+  assert.ok(!buildArgs({ mcpConfigPath: 'm.json' }).includes('--resume'));
+  assert.ok(args.includes('--permission-mode') && args[args.indexOf('--permission-mode') + 1] === 'default');
+  const withModel = buildArgs({ mcpConfigPath: 'm.json', model: 'haiku' });
+  assert.equal(withModel[withModel.indexOf('--model') + 1], 'haiku');
+  assert.ok(!buildArgs({ mcpConfigPath: 'm.json', model: '' }).includes('--model'));
+  assert.ok(!buildArgs({ mcpConfigPath: 'm.json', model: 'gpt-4' }).includes('--model'));
+});
+
+test('스킬 목록: 비서실 폴더의 스킬이 버튼이 된다', () => {
+  const skills = listSkills(OFFICE);
+  const names = skills.map((s) => s.name);
+  assert.deepEqual(names, ['performance-entry', 'calendar-entry', 'form-fill', 'weekly-plan', 'case-note']); // app.json order
+  assert.equal(skills[0].icon, '📊');
+  // 버튼을 누르면 보여 줄 사용 방법은 HELP.md 고정 글 (모든 업무에 있어야 함)
+  for (const s of skills) assert.match(s.help, /^# /, `${s.name} HELP.md`);
+  assert.ok(skills[0].help.includes('```'), '실적 입력 도움말에 예시가 있어야 함');
+  assert.deepEqual(listSkills(path.join(OFFICE, '없는 폴더')), []);
+  assert.equal(parseFrontmatter('---\nname: x\ndescription: "설명"\n---\n본문').description, '설명');
+});
+
+test('도움말 글 해석: 제목·목록·예시 블록', () => {
+  const { parseHelp } = require('../renderer/help-render.js');
+  const blocks = parseHelp('# 제목\n\n설명 **굵게** `코드`\n둘째 줄\n\n## 소제목\n- 하나\n- 둘\n\n```\n오늘 실적 넣어줘\n- 홍길동\n```\n<b>태그</b>');
+  assert.deepEqual(blocks.map((b) => b.type), ['h1', 'p', 'h2', 'ul', 'example', 'p']);
+  assert.equal(blocks[1].text, '설명 굵게 코드 둘째 줄');
+  assert.deepEqual(blocks[3].items, ['하나', '둘']);
+  assert.equal(blocks[4].text, '오늘 실적 넣어줘\n- 홍길동'); // 예시 안의 '-'는 목록으로 바꾸지 않음
+  assert.equal(blocks[5].text, '<b>태그</b>'); // HTML은 글자 그대로 (textContent로 넣음)
+});
+
+test('승인 방식: 도구를 일의 종류로 나누고, 종류별 설정을 따른다', () => {
+  const { categorize, normalizePolicy, decide, CATEGORIES } = require('../electron/approval-policy.cjs');
+  assert.equal(categorize('mcp__claude_ai_Google_Calendar__create_event'), 'calendar_write');
+  assert.equal(categorize('mcp__plugin_claude-for-nonprofits_google-calendar__update_event'), 'calendar_write');
+  assert.equal(categorize('mcp__claude_ai_Google_Calendar__delete_event'), 'calendar_delete');
+  assert.equal(categorize('mcp__kordoc__patch_document'), 'doc_write');
+  assert.equal(categorize('mcp__kordoc__parse_document'), 'other');
+  assert.equal(categorize('mcp__claude_ai_Google_Sheets__append_values'), 'sheet_write');
+  assert.equal(categorize('mcp__claude_ai_Google_Sheets__read_range'), 'sheet_read');
+  assert.equal(categorize('Write'), 'file_edit');
+  assert.equal(categorize('PowerShell', { command: 'node scripts/cleanup.mjs C-012 2026-12-08' }), 'cleanup');
+  assert.equal(categorize('Bash', { command: 'dir' }), 'command');
+  assert.equal(categorize('WebFetch'), 'other');
+  // 기본은 모두 자동, 모르는 값은 자동으로 되돌림
+  const p = normalizePolicy({ calendar_delete: 'ask', sheet_write: 'deny', file_edit: 'yes', unknown: 'deny' });
+  assert.equal(Object.keys(p).length, CATEGORIES.length);
+  assert.equal(p.calendar_delete, 'ask');
+  assert.equal(p.sheet_write, 'deny');
+  assert.equal(p.file_edit, 'auto');
+  assert.equal(p.unknown, undefined);
+  assert.deepEqual(decide({ calendar_delete: 'ask' }, 'mcp__claude_ai_Google_Calendar__delete_event'), { key: 'calendar_delete', mode: 'ask' });
+  assert.deepEqual(decide(undefined, 'Write'), { key: 'file_edit', mode: 'auto' });
+});
+
+test('예약 실행: 검사와 작업 스케줄러 인자', () => {
+  const { normalizeSchedules, createArgs, describeSchedule } = require('../electron/scheduler.cjs');
+  const models = ['', 'opus', 'sonnet', 'haiku'];
+  const [s] = normalizeSchedules([{ name: '주간업무일지', days: ['FRI', 'XXX'], time: '16:00', prompt: '써줘', model: 'gpt' }], models);
+  assert.deepEqual(s.days, ['FRI']);
+  assert.equal(s.model, '');
+  assert.match(s.id, /^[a-z0-9]{8}$/);
+  assert.equal(describeSchedule(s), '매주 금 16:00');
+  const keep = normalizeSchedules([{ ...s }], models)[0];
+  assert.equal(keep.id, s.id); // 다시 저장해도 같은 작업을 갱신
+  assert.throws(() => normalizeSchedules([{ name: 'a', days: [], time: '16:00', prompt: 'x' }], models), /요일/);
+  assert.throws(() => normalizeSchedules([{ name: 'a', days: ['MON'], time: '25:00', prompt: 'x' }], models), /시각/);
+  assert.throws(() => normalizeSchedules([{ name: 'a', days: ['MON'], time: '09:00', prompt: ' ' }], models), /요청 문장/);
+  const args = createArgs(s, { exe: 'C:\\Program Files\\App\\app.exe', args: [] });
+  assert.deepEqual(args.slice(0, 10), ['/Create', '/F', '/TN', `CaseOffice_${s.id}`, '/SC', 'WEEKLY', '/D', 'FRI', '/ST', '16:00']);
+  assert.equal(args[11], `"C:\\Program Files\\App\\app.exe" --scheduled=${s.id}`);
+});
+
+test('실적 한 건 검사: 목록에 있는 값만, 날짜는 실제 날짜', () => {
+  const options = { gender: ['남성', '여성'], care: ['일반'], work: ['상담', '정보제공'], manager: ['박주임'], counselingType: ['대면', '비대면'] };
+  const good = validateRecord({ participant: ' 홍길동 ', date: '2026-12-09', gender: '여성', work: '상담', counselingType: '비대면', notes: '안부 확인' }, options);
+  assert.equal(good.ok, true);
+  assert.equal(good.record.participant, '홍길동');
+  const bad = validateRecord({ participant: '', date: '2026-02-30', gender: '', work: '방문상담' }, options);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.errors.length, 4);
+  assert.ok(bad.errors.some((e) => e.includes('방문상담') && e.includes('상담, 정보제공')));
+});
+
+test('로컬 다리: 토큰이 틀리면 거절, 맞으면 처리', async () => {
+  const bridge = await startBridge({ '/echo': async (b) => ({ ok: true, got: b.x }) });
+  const post = (token, route = '/echo') => new Promise((resolve, reject) => {
+    const req = http.request(bridge.url + route, { method: 'POST', headers: { 'x-office-token': token, 'content-type': 'application/json' } }, (res) => {
+      let s = '';
+      res.on('data', (c) => { s += c; });
+      res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(s) }));
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify({ x: 1 }));
+  });
+  try {
+    assert.equal((await post('wrong')).status, 403);
+    assert.deepEqual((await post(bridge.token)).body, { ok: true, got: 1 });
+    assert.equal((await post(bridge.token, '/nope')).status, 404);
+    assert.match(bridge.url, /^http:\/\/127\.0\.0\.1:\d+$/);
+  } finally {
+    bridge.close();
+  }
+});
+
+test('MCP 서버: 도구 목록, 승인 전달, 앱 연결이 끊기면 거절(fail-closed)', async () => {
+  let approveBody = null;
+  const bridge = await startBridge({
+    '/approve': async (b) => { approveBody = b; return { behavior: 'allow', updatedInput: b.input }; },
+    '/perf/fill': async () => ({ ok: false, text: '잠겨 있습니다' }),
+  });
+  const rpc = (env, messages) => new Promise((resolve) => {
+    const child = spawn(process.execPath, [path.join(__dirname, '..', 'mcp', 'office-mcp.cjs')], { env: { ...process.env, ...env } });
+    const out = [];
+    let buf = '';
+    child.stdout.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        out.push(JSON.parse(buf.slice(0, i)));
+        buf = buf.slice(i + 1);
+        if (out.length === messages.filter((m) => m.id !== undefined).length) { child.kill(); resolve(out); }
+      }
+    });
+    for (const m of messages) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+  });
+  try {
+    const env = { OFFICE_BRIDGE_URL: bridge.url, OFFICE_BRIDGE_TOKEN: bridge.token };
+    const [init, list, approve, fill] = await rpc(env, [
+      { id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
+      { method: 'notifications/initialized' },
+      { id: 2, method: 'tools/list' },
+      { id: 3, method: 'tools/call', params: { name: 'approve', arguments: { tool_name: 'Bash', input: { command: 'x' } } } },
+      { id: 4, method: 'tools/call', params: { name: 'perf_fill', arguments: { participant: 'a', date: '2026-12-09', gender: '여성' } } },
+    ]);
+    assert.equal(init.result.serverInfo.name, 'office');
+    assert.deepEqual(list.result.tools.map((t) => t.name), ['approve', 'perf_open', 'perf_options', 'perf_fill', 'perf_save']);
+    assert.deepEqual(JSON.parse(approve.result.content[0].text), { behavior: 'allow', updatedInput: { command: 'x' } });
+    assert.equal(approveBody.tool_name, 'Bash');
+    assert.equal(fill.result.isError, true);
+
+    const [denied] = await rpc({ OFFICE_BRIDGE_URL: bridge.url, OFFICE_BRIDGE_TOKEN: 'wrong' }, [
+      { id: 1, method: 'tools/call', params: { name: 'approve', arguments: { tool_name: 'Bash', input: {} } } },
+    ]);
+    assert.equal(JSON.parse(denied.result.content[0].text).behavior, 'deny');
+  } finally {
+    bridge.close();
+  }
+});

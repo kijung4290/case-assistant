@@ -1,0 +1,541 @@
+// 화면 동작. 에이전트가 보낸 글은 모두 textContent로만 넣는다(HTML로 해석하지 않음).
+// 업무 버튼은 대화를 시작하지 않고 사용 방법(HELP.md)만 보여 준다. 요청은 사용자가 직접 적는다.
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+};
+const cleanError = (err) => String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+const state = { busy: false, tools: new Map(), approvals: [], saved: [], skills: [], activeSkill: null };
+
+const WELCOME = `# 사례관리 비서실
+
+왼쪽 업무를 누르면 요청하는 방법이 여기에 나옵니다. 요청은 아래 입력창에 직접 적어 주세요.
+
+- 실적 입력: 하루치 실적을 한 번에 적으면 웹앱에 바로 저장합니다
+- 일정: 구글 캘린더에 바로 등록·수정합니다
+- 저장한 실적은 아래 [보기·고치기]에서 확인하고, 시트에서 고칠 수 있습니다`;
+
+function scrollDown() {
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
+
+function addMessage(role, text) {
+  const m = el('div', `msg msg-${role}`, text);
+  $('messages').appendChild(m);
+  scrollDown();
+  return m;
+}
+
+function setBusy(busy) {
+  state.busy = busy;
+  $('send').disabled = busy;
+  $('stop').hidden = !busy;
+  $('modelQuick').disabled = busy;
+}
+
+function useExample(text) {
+  $('input').value = text;
+  $('input').focus();
+  $('input').setSelectionRange(text.length, text.length);
+}
+
+// ── 도움말 ──────────────────────────────────────────────────────
+function showHelp(text, skillName) {
+  state.activeSkill = skillName || null;
+  renderHelp($('helpBody'), text, useExample);
+  $('help').hidden = false;
+  $('help').scrollTop = 0;
+  document.querySelectorAll('.skill').forEach((b) => b.classList.toggle('active', b.dataset.name === skillName));
+}
+
+$('helpClose').addEventListener('click', () => {
+  $('help').hidden = true;
+  state.activeSkill = null;
+  document.querySelectorAll('.skill').forEach((b) => b.classList.remove('active'));
+});
+
+async function loadSkills() {
+  const box = $('skills');
+  box.textContent = '';
+  state.skills = await window.office.listSkills();
+  if (!state.skills.length) box.appendChild(el('p', 'muted', '업무가 없습니다. 설정에서 비서실 폴더를 확인하세요.'));
+  for (const s of state.skills) {
+    const b = el('button', 'skill');
+    b.type = 'button';
+    b.dataset.name = s.name;
+    b.title = '사용 방법 보기';
+    b.appendChild(el('span', 'skill-icon', s.icon));
+    b.appendChild(el('span', 'skill-label', s.label));
+    b.addEventListener('click', () => showHelp(s.help, s.name));
+    box.appendChild(b);
+  }
+}
+
+async function send(text) {
+  const prompt = String(text || '').trim();
+  if (!prompt || state.busy) return;
+  $('help').hidden = true; // 요청을 보내면 도움말은 접는다 (업무 버튼으로 다시 열 수 있음)
+  addMessage('user', prompt);
+  $('input').value = '';
+  setBusy(true);
+  try {
+    await window.office.send(prompt);
+  } catch (err) {
+    addMessage('error', cleanError(err));
+    setBusy(false);
+  }
+}
+
+// ── 에이전트 사건 ────────────────────────────────────────────────
+window.office.onEvent((ev) => {
+  if (ev.kind === 'schedule') {
+    // 예약이 시작되면 새 대화로 보여 준다
+    $('help').hidden = true;
+    $('messages').textContent = '';
+    state.tools.clear();
+    addMessage('system', `⏰ 예약 실행: ${ev.name} (${ev.when})`);
+    setBusy(true);
+  } else if (ev.kind === 'auto_approved' || ev.kind === 'auto_denied') {
+    const mark = ev.kind === 'auto_approved' ? '🔓 자동 허용' : '⛔ 설정에서 막음';
+    $('messages').appendChild(el('div', 'activity', `${mark}: ${ev.label || ev.toolName}`));
+    scrollDown();
+  } else if (ev.kind === 'text') addMessage('assistant', ev.text);
+  else if (ev.kind === 'tool') {
+    const line = el('div', 'activity', `⏳ ${ev.label}`);
+    state.tools.set(ev.id, { line, label: ev.label });
+    $('messages').appendChild(line);
+    scrollDown();
+  } else if (ev.kind === 'tool_result') {
+    const t = state.tools.get(ev.id);
+    if (t) t.line.textContent = `${ev.isError ? '⚠️' : '✓'} ${t.label}`;
+  } else if (ev.kind === 'done') {
+    if (!ev.ok) addMessage('error', ev.text || '요청을 끝내지 못했습니다.');
+  } else if (ev.kind === 'idle') {
+    setBusy(false);
+    $('input').focus();
+  }
+});
+
+// ── 저장한 실적 (사용자가 나중에 확인·수정) ──────────────────────────
+const SAVED_COLUMNS = [['at', '시각'], ['status', '결과'], ['date', '날짜'], ['participant', '대상자'], ['gender', '성별'], ['care', '보호구분'], ['work', '업무구분'], ['manager', '담당자'], ['counselingType', '상담 유형'], ['notes', '비고']];
+
+window.office.onPerfSaved((item) => {
+  state.saved.push(item);
+  const ok = state.saved.filter((s) => s.status === 'saved').length;
+  const unknown = state.saved.length - ok;
+  $('savedCount').textContent = `오늘 저장한 실적 ${ok}건${unknown ? ` · 확인 필요 ${unknown}건` : ''}`;
+  $('savedBar').hidden = false;
+});
+
+function renderSaved() {
+  const table = $('savedTable');
+  table.textContent = '';
+  const head = el('tr');
+  SAVED_COLUMNS.forEach(([, label]) => head.appendChild(el('th', '', label)));
+  table.appendChild(head);
+  for (const item of state.saved) {
+    const tr = el('tr');
+    for (const [key] of SAVED_COLUMNS) {
+      let v = key === 'at' ? item.at : key === 'status' ? (item.status === 'saved' ? '저장됨' : '확인 필요') : (item.values || {})[key];
+      tr.appendChild(el('td', key === 'status' && item.status !== 'saved' ? 'warn' : '', v || ''));
+    }
+    table.appendChild(tr);
+  }
+}
+
+$('savedOpen').addEventListener('click', () => {
+  renderSaved();
+  $('saved').showModal();
+});
+$('savedClose').addEventListener('click', () => $('saved').close());
+$('savedSheet').addEventListener('click', async () => {
+  const ok = await window.office.openSheet();
+  if (!ok) alert('설정에 실적 시트 주소를 먼저 넣어 주세요.');
+});
+
+// ── 승인 창 (삭제처럼 확인이 필요한 일만. 요청이 동시에 와도 하나씩) ──────
+window.office.onApproval((req) => {
+  state.approvals.push(req);
+  if (state.approvals.length === 1) showApproval(req);
+});
+
+window.office.onApprovalCancelAll(() => {
+  state.approvals = [];
+  if ($('approval').open) $('approval').close();
+});
+
+function showApproval(req) {
+  const body = $('approvalBody');
+  body.textContent = '';
+  if (req.kind === 'perf_save') {
+    $('approvalTitle').textContent = '이 실적을 저장할까요?';
+    body.appendChild(el('p', 'muted', '지금 웹앱 칸에 실제로 들어간 내용입니다.'));
+    const table = el('table', 'kv');
+    for (const [key, label] of Object.entries(req.labels || {})) {
+      const tr = el('tr');
+      tr.appendChild(el('th', '', label));
+      tr.appendChild(el('td', '', (req.values && req.values[key]) || '(비움)'));
+      table.appendChild(tr);
+    }
+    body.appendChild(table);
+    if (req.screenshot) {
+      const img = el('img', 'shot');
+      img.alt = '웹앱 입력 화면';
+      img.src = `data:image/png;base64,${req.screenshot}`;
+      body.appendChild(img);
+    }
+    $('approvalAllow').textContent = '저장';
+    $('approvalDeny').textContent = '건너뛰기';
+  } else {
+    $('approvalTitle').textContent = `확인: ${req.label || '이 작업'}`;
+    body.appendChild(el('p', '', `도구: ${req.toolName}`));
+    body.appendChild(el('pre', 'code', req.summary || ''));
+    $('approvalAllow').textContent = '허용';
+    $('approvalDeny').textContent = '거절';
+  }
+  if (!$('approval').open) $('approval').showModal();
+}
+
+function answerApproval(allow) {
+  const req = state.approvals.shift();
+  if (!req) return;
+  window.office.respondApproval(req.id, allow);
+  if (state.approvals.length) showApproval(state.approvals[0]);
+  else $('approval').close();
+}
+$('approvalAllow').addEventListener('click', () => answerApproval(true));
+$('approvalDeny').addEventListener('click', () => answerApproval(false));
+$('approval').addEventListener('cancel', (e) => {
+  e.preventDefault(); // Esc로 닫으면 거절로 본다
+  answerApproval(false);
+});
+
+// ── 입력창·모델 ─────────────────────────────────────────────────
+$('composer').addEventListener('submit', (e) => {
+  e.preventDefault();
+  send($('input').value);
+});
+$('input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    send($('input').value);
+  }
+});
+$('modelQuick').addEventListener('change', async () => {
+  try {
+    await window.office.saveSettings({ model: $('modelQuick').value });
+  } catch (err) {
+    addMessage('error', cleanError(err));
+  }
+});
+$('stop').addEventListener('click', () => window.office.stop());
+$('newChat').addEventListener('click', async () => {
+  await window.office.newChat();
+  $('messages').textContent = '';
+  state.tools.clear();
+  showHelp(WELCOME, null);
+  $('input').focus();
+});
+$('openFolder').addEventListener('click', () => window.office.openOfficeFolder());
+
+// ── 설정 ────────────────────────────────────────────────────────
+document.querySelectorAll('#settings .tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('#settings .tab').forEach((t) => t.classList.toggle('active', t === tab));
+    document.querySelectorAll('#settings .tab-panel').forEach((p) => { p.hidden = p.id !== tab.dataset.tab; });
+  });
+});
+
+function input(value, placeholder, cls) {
+  const i = el('input', cls || '');
+  i.type = 'text';
+  i.value = value || '';
+  i.placeholder = placeholder || '';
+  return i;
+}
+
+function removeButton(row) {
+  const b = el('button', 'btn btn-ghost btn-small', '삭제');
+  b.type = 'button';
+  b.addEventListener('click', () => row.remove());
+  return b;
+}
+
+function skillSelect(value) {
+  const sel = el('select');
+  const none = el('option', '', '아무 업무나');
+  none.value = '';
+  sel.appendChild(none);
+  for (const s of state.skills) {
+    const o = el('option', '', s.label);
+    o.value = s.name;
+    sel.appendChild(o);
+  }
+  sel.value = value || '';
+  return sel;
+}
+
+function addSheetRow(s = {}) {
+  const tr = el('tr');
+  const access = el('select');
+  [['read', '읽기'], ['write', '읽기·쓰기']].forEach(([v, label]) => {
+    const o = el('option', '', label);
+    o.value = v;
+    access.appendChild(o);
+  });
+  access.value = s.access === 'write' ? 'write' : 'read';
+  const cells = [input(s.name, '예: 상담일지'), input(s.id, '시트 주소 또는 ID'), input(s.tab, '예: 상담일지'), skillSelect(s.skill), input(s.purpose, '예: 상담 기록 원본'), access, removeButton(tr)];
+  cells.forEach((c) => { const td = el('td'); td.appendChild(c); tr.appendChild(td); });
+  tr.dataset.kind = 'sheet';
+  $('sheetRows').appendChild(tr);
+}
+
+function addTemplateRow(t = {}) {
+  const tr = el('tr');
+  const file = input(t.source, '찾기를 눌러 고르세요', 'file-path');
+  file.readOnly = true;
+  const pick = el('button', 'btn btn-ghost btn-small', '찾기');
+  pick.type = 'button';
+  pick.addEventListener('click', async () => {
+    const p = await window.office.pickTemplate();
+    if (p) file.value = p;
+  });
+  const fileCell = el('span', 'row');
+  fileCell.appendChild(file);
+  fileCell.appendChild(pick);
+  const skill = el('select');
+  const none = el('option', '', '아무 업무나');
+  none.value = '';
+  skill.appendChild(none);
+  for (const s of state.skills) {
+    const o = el('option', '', s.label);
+    o.value = s.name;
+    skill.appendChild(o);
+  }
+  skill.value = t.skill || '';
+  const cells = [input(t.name, '예: 주간업무일지'), fileCell, skill, input(t.purpose, '예: 매주 금요일 제출'), removeButton(tr)];
+  cells.forEach((c) => { const td = el('td'); td.appendChild(c); tr.appendChild(td); });
+  $('templateRows').appendChild(tr);
+}
+
+// 이름이나 대상(시트 주소·파일)을 하나라도 적은 줄만 저장한다 (빈 줄은 버림)
+function collectRows(tbodyId, mapRow) {
+  return Array.from($(tbodyId).querySelectorAll('tr')).map((tr) => mapRow(tr.querySelectorAll('input, select'))).filter(Boolean);
+}
+
+// 예약 실행 ─ 한 예약 = 카드 하나 (이름·요일·시각·모델·켜기 + 요청 문장)
+const DAY_CODES = [['MON', '월'], ['TUE', '화'], ['WED', '수'], ['THU', '목'], ['FRI', '금'], ['SAT', '토'], ['SUN', '일']];
+const WEEKLY_PRESET = {
+  name: '주간업무일지',
+  days: ['FRI'],
+  time: '16:00',
+  model: '',
+  enabled: true,
+  prompt: 'form-fill 스킬로 이번 주 주간업무일지를 써줘. 예약 실행이라 내가 내용을 주지 않으니, 구글 캘린더의 이번 주 일정으로 "이번 주 한 일"을, 다음 주 일정으로 "다음 주 계획"을 채우고, 특이사항은 비워 둬. 질문하지 말고 끝까지 진행한 뒤 저장한 파일 경로를 알려줘.',
+};
+
+function addScheduleRow(s = {}) {
+  const card = el('div', 'schedule-card');
+  card.dataset.id = s.id || '';
+  const top = el('div', 'schedule-top');
+  const name = input(s.name, '예약 이름 (예: 주간업무일지)', 'sch-name');
+  const days = el('span', 'sch-days');
+  for (const [code, label] of DAY_CODES) {
+    const lab = el('label', 'day');
+    const cb = el('input');
+    cb.type = 'checkbox';
+    cb.value = code;
+    cb.checked = Array.isArray(s.days) && s.days.includes(code);
+    lab.appendChild(cb);
+    lab.appendChild(document.createTextNode(label));
+    days.appendChild(lab);
+  }
+  const time = el('input', 'sch-time');
+  time.type = 'time';
+  time.value = s.time || '16:00';
+  const model = el('select', 'sch-model');
+  [['', '모델: 기본'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']].forEach(([v, label]) => {
+    const o = el('option', '', label);
+    o.value = v;
+    model.appendChild(o);
+  });
+  model.value = s.model || '';
+  const onLabel = el('label', 'day');
+  const on = el('input', 'sch-on');
+  on.type = 'checkbox';
+  on.checked = s.enabled !== false;
+  onLabel.appendChild(on);
+  onLabel.appendChild(document.createTextNode('켜기'));
+  const now = el('button', 'btn btn-ghost btn-small', '지금 실행');
+  now.type = 'button';
+  now.title = '저장된 예약을 지금 한 번 실행해 봅니다';
+  now.disabled = !s.id;
+  now.addEventListener('click', async () => {
+    await window.office.runScheduleNow(card.dataset.id);
+    $('settings').close();
+  });
+  const del = el('button', 'btn btn-ghost btn-small', '삭제');
+  del.type = 'button';
+  del.addEventListener('click', () => card.remove());
+  [name, days, time, model, onLabel, now, del].forEach((n) => top.appendChild(n));
+  const prompt = el('textarea', 'sch-prompt');
+  prompt.rows = 3;
+  prompt.placeholder = '이 시각에 보낼 요청 문장';
+  prompt.value = s.prompt || '';
+  card.appendChild(top);
+  card.appendChild(prompt);
+  $('scheduleRows').appendChild(card);
+}
+
+function collectSchedules() {
+  return Array.from($('scheduleRows').querySelectorAll('.schedule-card'))
+    .map((card) => ({
+      id: card.dataset.id,
+      name: card.querySelector('.sch-name').value,
+      days: Array.from(card.querySelectorAll('.sch-days input:checked')).map((c) => c.value),
+      time: card.querySelector('.sch-time').value,
+      model: card.querySelector('.sch-model').value,
+      enabled: card.querySelector('.sch-on').checked,
+      prompt: card.querySelector('.sch-prompt').value,
+    }))
+    .filter((s) => s.name.trim() || s.prompt.trim());
+}
+
+// 승인 방식 ─ 일의 종류마다 자동 허용 / 확인 후 허용 / 막기
+const APPROVAL_MODES = [['auto', '자동 허용'], ['ask', '확인 후 허용'], ['deny', '막기']];
+
+function renderApprovalRows(categories, approvals) {
+  const body = $('approvalRows');
+  body.textContent = '';
+  for (const c of categories) {
+    const tr = el('tr');
+    tr.appendChild(el('td', '', c.label));
+    tr.appendChild(el('td', 'muted', c.hint));
+    const sel = el('select');
+    sel.dataset.key = c.key;
+    for (const [v, label] of APPROVAL_MODES) {
+      const o = el('option', '', label);
+      o.value = v;
+      sel.appendChild(o);
+    }
+    sel.value = approvals[c.key] || 'auto';
+    const td = el('td');
+    td.appendChild(sel);
+    tr.appendChild(td);
+    body.appendChild(tr);
+  }
+}
+
+function collectApprovals() {
+  const out = {};
+  $('approvalRows').querySelectorAll('select').forEach((s) => { out[s.dataset.key] = s.value; });
+  return out;
+}
+
+const setAllApprovals = (mode) => $('approvalRows').querySelectorAll('select').forEach((s) => { s.value = mode; });
+$('approvalsAllAuto').addEventListener('click', () => setAllApprovals('auto'));
+$('approvalsAllAsk').addEventListener('click', () => setAllApprovals('ask'));
+
+$('perfLogin').addEventListener('click', async () => {
+  $('perfLoginMsg').textContent = '여는 중…';
+  // 방금 고친 주소로 열 수 있게 주소만 먼저 저장한다
+  try {
+    await window.office.saveSettings({ perfUrl: $('setPerfUrl').value });
+  } catch (err) {
+    $('perfLoginMsg').textContent = cleanError(err);
+    return;
+  }
+  const res = await window.office.perfLogin();
+  $('perfLoginMsg').textContent = res.text;
+});
+$('addSchedule').addEventListener('click', () => addScheduleRow({ days: [] }));
+$('addWeeklyPreset').addEventListener('click', () => addScheduleRow(WEEKLY_PRESET));
+$('addSheet').addEventListener('click', () => addSheetRow());
+$('addTemplate').addEventListener('click', () => addTemplateRow());
+$('openOutput').addEventListener('click', () => window.office.openOutputFolder());
+
+$('openSettings').addEventListener('click', async () => {
+  const s = await window.office.getSettings();
+  $('setModel').value = s.model || '';
+  $('setPerfUrl').value = s.perfUrl;
+  $('setPerfSheetUrl').value = s.perfSheetUrl || '';
+  $('setPerfHidden').checked = s.perfHidden !== false;
+  renderApprovalRows(s.approvalCategories || [], s.approvals || {});
+  $('perfLoginMsg').textContent = '';
+  $('setOfficeDir').value = s.officeDir;
+  $('setClaudePath').value = s.claudePath;
+  $('sheetRows').textContent = '';
+  (s.sheets || []).forEach(addSheetRow);
+  $('templateRows').textContent = '';
+  (s.templates || []).forEach(addTemplateRow);
+  $('scheduleRows').textContent = '';
+  (s.schedules || []).forEach(addScheduleRow);
+  $('settingsMsg').textContent = '';
+  $('settings').showModal();
+});
+$('pickOfficeDir').addEventListener('click', async () => {
+  const dir = await window.office.pickOfficeDir();
+  if (dir) $('setOfficeDir').value = dir;
+});
+$('settingsCancel').addEventListener('click', () => $('settings').close());
+$('settingsSave').addEventListener('click', async () => {
+  try {
+    const saved = await window.office.saveSettings({
+      model: $('setModel').value,
+      perfUrl: $('setPerfUrl').value,
+      perfSheetUrl: $('setPerfSheetUrl').value,
+      perfHidden: $('setPerfHidden').checked,
+      approvals: collectApprovals(),
+      officeDir: $('setOfficeDir').value,
+      claudePath: $('setClaudePath').value,
+      sheets: collectRows('sheetRows', ([name, id, tab, skill, purpose, access]) => (name.value.trim() || id.value.trim()
+        ? { name: name.value, id: id.value, tab: tab.value, skill: skill.value, purpose: purpose.value, access: access.value } : null)),
+      templates: collectRows('templateRows', ([name, source, skill, purpose]) => (name.value.trim() || source.value.trim()
+        ? { name: name.value, source: source.value, skill: skill.value, purpose: purpose.value } : null)),
+      schedules: collectSchedules(),
+    });
+    if (saved.warnings && saved.warnings.length) {
+      $('settingsMsg').textContent = `저장했습니다. 확인할 점: ${saved.warnings.join(' / ')}`;
+      return;
+    }
+    $('settings').close();
+    await init();
+  } catch (err) {
+    $('settingsMsg').textContent = cleanError(err);
+  }
+});
+
+// ── 업데이트 ────────────────────────────────────────────────────
+window.office.onUpdateReady((info) => {
+  $('updateText').textContent = `새 버전 ${info.version}을 받았습니다. 앱을 닫으면 자동으로 설치되고, 지금 바로 설치할 수도 있습니다.`;
+  $('updateBar').hidden = false;
+});
+$('updateInstall').addEventListener('click', async () => {
+  try {
+    await window.office.installUpdate();
+  } catch (err) {
+    $('updateText').textContent = cleanError(err);
+  }
+});
+
+// ── 시작 ────────────────────────────────────────────────────────
+async function init() {
+  const st = await window.office.status();
+  const notes = [];
+  if (!st.ok) notes.push(`비서실 폴더를 찾을 수 없습니다: ${st.officeDir} (설정에서 바꿔 주세요)`);
+  if (!st.claude) notes.push('Claude Code를 찾을 수 없습니다. 설치·로그인 후 다시 켜 주세요.');
+  $('notice').hidden = !notes.length;
+  $('notice').textContent = notes.join('\n');
+  $('appVersion').textContent = st.version ? `버전 ${st.version}` : '';
+  const s = await window.office.getSettings();
+  $('modelQuick').value = s.model || '';
+  await loadSkills();
+  if (!state.activeSkill && !$('messages').childElementCount) showHelp(WELCOME, null);
+}
+init();

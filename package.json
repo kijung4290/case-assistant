@@ -1,0 +1,9 @@
+{
+  "name": "case-office",
+  "private": true,
+  "description": "사례관리 비서실 보조 스크립트 (기록·개인정보 검사·정리)",
+  "scripts": {
+    "test": "node --test tests/scripts.test.mjs tests/apps-script.test.cjs",
+    "stats": "node scripts/log.mjs stats"
+  }
+}

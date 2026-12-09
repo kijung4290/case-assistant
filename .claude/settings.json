@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "outputStyle": "default",
+  "permissions": {
+    "allow": [
+      "Edit(./drafts/**)",
+      "Bash(node scripts/log.mjs:*)",
+      "Bash(node scripts/pii-check.mjs:*)",
+      "PowerShell(node scripts/log.mjs:*)",
+      "PowerShell(node scripts/pii-check.mjs:*)",
+      "mcp__plugin_claude-for-nonprofits_google-calendar__list_calendars",
+      "mcp__plugin_claude-for-nonprofits_google-calendar__list_events",
+      "mcp__claude_ai_Google_Calendar__list_calendars",
+      "mcp__claude_ai_Google_Calendar__list_events",
+      "mcp__plugin_claude-for-nonprofits_google-calendar__search_events",
+      "mcp__claude_ai_Google_Calendar__search_events",
+      "mcp__plugin_claude-for-nonprofits_google-drive__search_files",
+      "mcp__plugin_claude-for-nonprofits_google-drive__read_file_content",
+      "mcp__plugin_claude-for-nonprofits_google-drive__create_file",
+      "mcp__claude_ai_Google_Drive__search_files",
+      "mcp__claude_ai_Google_Drive__read_file_content",
+      "mcp__claude_ai_Google_Drive__create_file",
+      "mcp__office__perf_open",
+      "mcp__office__perf_options",
+      "mcp__office__perf_fill",
+      "mcp__office__perf_save",
+      "mcp__kordoc"
+    ],
+    "ask": [
+      "Bash(node scripts/cleanup.mjs:*)",
+      "PowerShell(node scripts/cleanup.mjs:*)",
+      "mcp__plugin_claude-for-nonprofits_google-calendar__delete_event",
+      "mcp__claude_ai_Google_Calendar__delete_event",
+      "mcp__plugin_claude-for-nonprofits_google-calendar__create_event",
+      "mcp__plugin_claude-for-nonprofits_google-calendar__update_event",
+      "mcp__claude_ai_Google_Calendar__create_event",
+      "mcp__claude_ai_Google_Calendar__update_event",
+      "mcp__claude_ai_Google_Sheets",
+      "mcp__kordoc__patch_document",
+      "mcp__kordoc__fill_form",
+      "mcp__kordoc__generate_document",
+      "mcp__kordoc__redact_document",
+      "mcp__kordoc__place_seal",
+      "mcp__kordoc__crop_regions"
+    ],
+    "deny": [
+      "Read(./inbox/**)",
+      "Edit(./config/**)",
+      "Edit(./logs/**)",
+      "Edit(./.claude/**)",
+      "Edit(./scripts/**)",
+      "Edit(./CLAUDE.md)",
+      "WebFetch",
+      "WebSearch",
+      "Bash(curl:*)",
+      "Bash(wget:*)",
+      "Bash(scp:*)",
+      "Bash(ssh:*)",
+      "Bash(ftp:*)",
+      "Bash(git push:*)",
+      "Bash(npx:*)",
+      "Bash(npm:*)",
+      "PowerShell(Invoke-WebRequest:*)",
+      "PowerShell(Invoke-RestMethod:*)",
+      "PowerShell(curl:*)",
+      "PowerShell(wget:*)",
+      "PowerShell(iwr:*)",
+      "PowerShell(irm:*)",
+      "PowerShell(Send-MailMessage:*)",
+      "PowerShell(Start-BitsTransfer:*)",
+      "PowerShell(git push:*)",
+      "PowerShell(npx:*)",
+      "PowerShell(npm:*)",
+      "mcp__plugin_claude-for-nonprofits_gmail",
+      "mcp__claude_ai_Gmail",
+      "mcp__plugin_claude-for-nonprofits_google-drive__share_file",
+      "mcp__plugin_claude-for-nonprofits_google-drive__trash_file",
+      "mcp__plugin_claude-for-nonprofits_google-drive__copy_file",
+      "mcp__plugin_claude-for-nonprofits_google-drive__update_file",
+      "mcp__plugin_claude-for-nonprofits_google-drive__upload_file_revision",
+      "mcp__claude_ai_Google_Drive__share_file",
+      "mcp__claude_ai_Google_Drive__trash_file",
+      "mcp__claude_ai_Google_Drive__copy_file",
+      "mcp__claude_ai_Google_Drive__update_file",
+      "mcp__claude_ai_Google_Drive__upload_file_revision",
+      "mcp__plugin_claude-for-nonprofits_google-calendar__respond_to_event",
+      "mcp__claude_ai_Google_Calendar__respond_to_event"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__.*create_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/guard-drive-upload.mjs\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__kordoc__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/guard-kordoc.mjs\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__claude_ai_Google_Sheets__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/guard-sheets.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

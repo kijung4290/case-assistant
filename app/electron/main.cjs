@@ -1,0 +1,650 @@
+// 사례관리 비서실 앱 본체.
+// 화면(renderer) ↔ 이 파일 ↔ Claude Code(claude -p, 비서실 폴더) ↔ MCP 서버 ↔ 로컬 다리(bridge) ↔ 이 파일
+'use strict';
+
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification } = require('electron');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { AgentRun, findClaude, MODELS } = require('./agent.cjs');
+const { startBridge } = require('./bridge.cjs');
+const { listSkills } = require('./skills.cjs');
+const { PerfBrowser } = require('./perf-browser.cjs');
+const { normalizeSchedules, describeSchedule, syncTasks } = require('./scheduler.cjs');
+const { CATEGORIES, normalizePolicy, decide } = require('./approval-policy.cjs');
+
+const MAX_PROMPT = 8000;
+const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
+
+let win = null;
+let bridge = null;
+let perf = null;
+let run = null;
+let sessionId = null;
+const pending = new Map();
+
+// ── 설정 (사용자별, userData/settings.json) ─────────────────────────
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+const mcpConfigFile = () => path.join(app.getPath('userData'), 'mcp-config.json');
+
+// 설치판의 비서실 폴더: 상담 내용이 생길 수 있어 OneDrive로 동기화될 수 있는 '문서' 대신 LOCALAPPDATA에 둔다
+function managedOfficeDir() {
+  return path.join(process.env.LOCALAPPDATA || app.getPath('userData'), '사례관리비서실');
+}
+
+function defaultOfficeDir() {
+  // 개발 중에는 app 폴더의 상위(사례관리비서실)를 쓴다
+  return app.isPackaged ? managedOfficeDir() : path.resolve(__dirname, '..', '..');
+}
+
+// 설치 파일에 함께 들어 있는 비서실 기본 파일(스킬·규칙·스크립트)
+const MANAGED_PATHS = ['CLAUDE.md', '.claude/settings.json', '.claude/skills', 'scripts', 'samples', 'config/office.example.json'];
+const USER_DIRS = ['inbox', 'drafts', 'logs', 'output', 'templates', 'config'];
+
+/**
+ * 설치판 첫 실행·업데이트 때 비서실 폴더를 준비한다.
+ * - 앱이 관리하는 폴더(LOCALAPPDATA)일 때만 손댄다. 사용자가 다른 폴더(예: 개발 폴더)를 고르면 건드리지 않는다.
+ * - 스킬·규칙·스크립트는 앱 버전이 바뀔 때마다 새것으로 바꾼다.
+ * - 사용자 데이터(config/office.json·connections.json, inbox·drafts·logs·output·templates)는 절대 덮어쓰지 않는다.
+ */
+function provisionOffice() {
+  if (!app.isPackaged) return;
+  const dir = loadSettings().officeDir;
+  if (path.resolve(dir).toLowerCase() !== path.resolve(managedOfficeDir()).toLowerCase()) return;
+  const bundle = path.join(process.resourcesPath, 'office');
+  const marker = path.join(dir, '.app-version');
+  let current = '';
+  try {
+    current = fs.readFileSync(marker, 'utf8').trim();
+  } catch {
+    // 첫 실행
+  }
+  for (const d of USER_DIRS) fs.mkdirSync(path.join(dir, d), { recursive: true });
+  if (current !== app.getVersion()) {
+    for (const rel of MANAGED_PATHS) {
+      const src = path.join(bundle, rel);
+      const dest = path.join(dir, rel);
+      if (!fs.existsSync(src)) continue;
+      // 지워진 스킬이 남지 않도록 폴더째 바꾼다
+      if (fs.statSync(src).isDirectory()) fs.rmSync(dest, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.cpSync(src, dest, { recursive: true, force: true });
+    }
+    fs.writeFileSync(marker, app.getVersion());
+  }
+  // 사용자 설정이 없을 때만 예시(모든 잠금 false)로 만든다
+  const officeJson = path.join(dir, 'config', 'office.json');
+  if (!fs.existsSync(officeJson)) fs.copyFileSync(path.join(dir, 'config', 'office.example.json'), officeJson);
+}
+
+function loadSettings() {
+  let saved = {};
+  try {
+    saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+  } catch {
+    // 처음 실행
+  }
+  return {
+    officeDir: typeof saved.officeDir === 'string' && saved.officeDir ? saved.officeDir : defaultOfficeDir(),
+    perfUrl: typeof saved.perfUrl === 'string' ? saved.perfUrl : '',
+    claudePath: typeof saved.claudePath === 'string' ? saved.claudePath : '',
+    model: MODELS.includes(saved.model) ? saved.model : '',
+    perfSheetUrl: typeof saved.perfSheetUrl === 'string' ? saved.perfSheetUrl : '',
+    sheets: Array.isArray(saved.sheets) ? saved.sheets : [],
+    templates: Array.isArray(saved.templates) ? saved.templates : [],
+    schedules: Array.isArray(saved.schedules) ? saved.schedules : [],
+    perfHidden: saved.perfHidden !== false, // 기본: 실적 웹앱은 창 없이 뒤에서 조작
+    // 일의 종류별 승인 방식 (auto·ask·deny). 기본은 모두 자동 허용(사용자 결정 2026-12-09). 차단 규칙·훅은 그대로
+    approvals: normalizePolicy(saved.approvals),
+  };
+}
+
+// ── 데이터 연결(구글 시트)·양식 연결(HWP 등) ──────────────────────────
+const TEMPLATE_EXTS = ['.hwp', '.hwpx']; // 서식을 그대로 두고 칸만 채울 수 있는 형식 (kordoc patch_document)
+const TEMPLATE_MAX_BYTES = 20 * 1024 * 1024;
+const cleanName = (s) => String(s || '').trim().replace(/[\\/:*?"<>|]/g, '').slice(0, 30);
+
+function parseSheetId(input) {
+  const s = String(input || '').trim();
+  const m = s.match(/spreadsheets\/d\/([A-Za-z0-9_-]{20,})/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{20,}$/.test(s) ? s : '';
+}
+
+function normalizeSheets(list) {
+  const out = [];
+  for (const raw of list) {
+    const name = cleanName(raw && raw.name);
+    if (!name) throw new Error('데이터 연결: 시트 이름을 적어 주세요');
+    if (out.some((s) => s.name === name)) throw new Error(`데이터 연결: '${name}' 이름이 두 번 있습니다`);
+    const id = parseSheetId(raw.id);
+    if (!id) throw new Error(`데이터 연결: '${name}'의 시트 ID(또는 주소)가 올바르지 않습니다`);
+    const access = raw.access === 'write' ? 'write' : 'read';
+    // 탭 이름(시트 안의 탭)과 쓰는 업무(예: case-note → 상담일지 탭에 입력)
+    const tab = String(raw.tab || '').trim().replace(/[\\/?*[\]:]/g, '').slice(0, 50);
+    const skill = String(raw.skill || '').trim().slice(0, 40);
+    out.push({ name, id, tab, skill, access, purpose: String(raw.purpose || '').trim().slice(0, 200) });
+  }
+  return out;
+}
+
+function normalizeTemplates(list) {
+  const out = [];
+  for (const raw of list) {
+    const name = cleanName(raw && raw.name);
+    if (!name) throw new Error('양식 연결: 양식 이름을 적어 주세요');
+    if (out.some((t) => t.name === name)) throw new Error(`양식 연결: '${name}' 이름이 두 번 있습니다`);
+    const source = String(raw.source || '').trim();
+    const ext = path.extname(source).toLowerCase();
+    if (!TEMPLATE_EXTS.includes(ext)) throw new Error(`양식 연결: '${name}'은 ${TEMPLATE_EXTS.join('·')} 파일만 쓸 수 있습니다`);
+    out.push({ name, source, ext, skill: String(raw.skill || '').trim().slice(0, 40), purpose: String(raw.purpose || '').trim().slice(0, 200) });
+  }
+  return out;
+}
+
+/**
+ * 양식 파일을 비서실 templates/ 로 복사하고(원본은 건드리지 않음), 에이전트가 읽을 연결 목록을
+ * config/connections.json 으로 쓴다. config/ 는 에이전트가 고칠 수 없는 폴더라 앱만 바꾼다.
+ */
+function syncConnections(settings) {
+  const officeDir = settings.officeDir;
+  const warnings = [];
+  const templates = [];
+  fs.mkdirSync(path.join(officeDir, 'templates'), { recursive: true });
+  fs.mkdirSync(path.join(officeDir, 'output'), { recursive: true });
+  for (const t of settings.templates) {
+    const rel = `templates/${t.name}${t.ext}`;
+    const dest = path.join(officeDir, rel);
+    try {
+      const stat = fs.statSync(t.source);
+      if (stat.size > TEMPLATE_MAX_BYTES) throw new Error('20MB를 넘습니다');
+      if (path.resolve(t.source) !== path.resolve(dest)) fs.copyFileSync(t.source, dest);
+    } catch (err) {
+      if (!fs.existsSync(dest)) {
+        warnings.push(`양식 '${t.name}'을 가져오지 못했습니다: ${err.message}`);
+        continue;
+      }
+      warnings.push(`양식 '${t.name}' 원본을 읽지 못해 예전에 가져온 사본을 씁니다`);
+    }
+    templates.push({ name: t.name, file: rel, ext: t.ext.slice(1), skill: t.skill, purpose: t.purpose });
+  }
+  const connections = {
+    updatedAt: new Date().toISOString(),
+    sheets: settings.sheets.map((s) => ({ ...s, url: `https://docs.google.com/spreadsheets/d/${s.id}/edit` })),
+    templates,
+  };
+  fs.mkdirSync(path.join(officeDir, 'config'), { recursive: true });
+  fs.writeFileSync(path.join(officeDir, 'config', 'connections.json'), JSON.stringify(connections, null, 2));
+  return warnings;
+}
+
+function saveSettings(next) {
+  const cur = loadSettings();
+  const merged = {
+    officeDir: typeof next.officeDir === 'string' && next.officeDir.trim() ? next.officeDir.trim() : cur.officeDir,
+    perfUrl: typeof next.perfUrl === 'string' ? next.perfUrl.trim() : cur.perfUrl,
+    claudePath: typeof next.claudePath === 'string' ? next.claudePath.trim() : cur.claudePath,
+    model: typeof next.model === 'string' ? next.model : cur.model,
+    perfSheetUrl: typeof next.perfSheetUrl === 'string' ? next.perfSheetUrl.trim() : cur.perfSheetUrl,
+    sheets: Array.isArray(next.sheets) ? normalizeSheets(next.sheets) : cur.sheets,
+    templates: Array.isArray(next.templates) ? normalizeTemplates(next.templates) : cur.templates,
+    schedules: Array.isArray(next.schedules) ? normalizeSchedules(next.schedules, MODELS) : cur.schedules,
+    perfHidden: typeof next.perfHidden === 'boolean' ? next.perfHidden : cur.perfHidden,
+    approvals: next.approvals && typeof next.approvals === 'object' ? normalizePolicy(next.approvals) : cur.approvals,
+  };
+  if (!MODELS.includes(merged.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
+  if (merged.perfSheetUrl && !/^https:\/\/docs\.google\.com\/spreadsheets\//.test(merged.perfSheetUrl)) {
+    throw new Error('실적 시트 주소는 https://docs.google.com/spreadsheets/ 으로 시작해야 합니다');
+  }
+  if (merged.perfUrl && !/^https:\/\/script\.google\.com\//.test(merged.perfUrl)) {
+    throw new Error('실적 웹앱 주소는 https://script.google.com/ 으로 시작해야 합니다');
+  }
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify(merged, null, 2));
+  let warnings = [];
+  if (Array.isArray(next.sheets) || Array.isArray(next.templates) || next.officeDir) {
+    warnings = syncConnections(merged);
+  }
+  return { ...merged, warnings };
+}
+
+function officeStatus(officeDir) {
+  const ok = fs.existsSync(path.join(officeDir, '.claude', 'skills'));
+  return { ok, officeDir, claude: findClaude(loadSettings().claudePath) };
+}
+
+// 비서실 설정 파일은 앱도 읽기만 한다. 못 읽으면 잠금(fail-closed)
+function perfAllowed() {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(loadSettings().officeDir, 'config', 'office.json'), 'utf8'));
+    return !!(cfg['실적입력_기관확인'] && cfg['실적입력_기관확인']['완료'] === true);
+  } catch {
+    return false;
+  }
+}
+
+// 실적을 저장하면: 화면의 '저장 내역'에 보여 주고(사용자가 나중에 시트에서 고칠 수 있게),
+// 실행 기록에는 날짜만 남긴다(이름·내용은 남기지 않음).
+function onPerformanceSaved(values, status) {
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('perf:saved', { values, status, at: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) });
+  }
+  if (status === 'saved') logPerformanceSaved(values);
+}
+
+// 실적 저장 기록은 앱이 직접 남긴다(에이전트가 고칠 수 있는 스크립트를 main에서 불러오지 않는다).
+function logPerformanceSaved(values) {
+  try {
+    const date = String(values.date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    const at = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19) + '+09:00';
+    const file = path.join(loadSettings().officeDir, 'logs', 'runs.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify({ at, skill: 'performance', event: 'entered', session: date, runId: `P_${date}`, source: 'app' }) + '\n');
+  } catch (err) {
+    console.error('실적 기록 실패:', err.message);
+  }
+}
+
+// Claude Code는 대화를 ~/.claude/projects/<폴더>/<세션ID>.jsonl 로 저장한다.
+// 실적 입력 대화에는 실명이 들어가므로, 새 대화를 시작하거나 앱을 닫을 때 지난 대화 파일을 지운다.
+function deleteSessionFile(id) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(id || ''))) return;
+  const root = path.join(app.getPath('home'), '.claude', 'projects');
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory());
+  } catch {
+    return;
+  }
+  for (const d of dirs) {
+    const file = path.join(root, d.name, `${id}.jsonl`);
+    try {
+      fs.rmSync(file, { force: true });
+      fs.rmSync(path.join(root, d.name, id), { recursive: true, force: true }); // 대화에 딸린 폴더
+    } catch {
+      // 다음 폴더
+    }
+  }
+}
+
+const usedSessions = new Set();
+
+// ── 승인 창 ────────────────────────────────────────────────────────
+function askApproval(request) {
+  if (!win || win.isDestroyed()) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const id = crypto.randomUUID();
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      resolve(false);
+    }, APPROVAL_TIMEOUT_MS);
+    pending.set(id, (allow) => {
+      clearTimeout(timer);
+      resolve(allow);
+    });
+    win.webContents.send('approval:request', { id, ...request });
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+}
+
+// 승인 창에는 실제로 실행될 내용 전체를 보여 준다. 잘라서 보여 주면 안 보이는 뒷부분까지 승인하게 되므로,
+// 사람이 읽을 수 없을 만큼 길면 아예 거절한다.
+const APPROVAL_MAX_CHARS = 20000;
+function fullInput(input) {
+  return JSON.stringify(input || {}, null, 2);
+}
+
+// ── 로컬 다리 경로 ─────────────────────────────────────────────────
+function perfRoute(fn) {
+  return async (body) => {
+    try {
+      return await fn(body);
+    } catch (err) {
+      return { ok: false, text: `실적 웹앱 조작 중 문제가 생겼습니다: ${err.message}` };
+    }
+  };
+}
+
+function routes() {
+  return {
+    '/approve': async (body) => {
+      const toolName = String(body.tool_name || '');
+      // 일의 종류별 설정대로: 자동 허용(대화창에 기록만) / 막기 / 확인 창.
+      // (settings.json의 deny 규칙과 훅은 이 경로보다 먼저 적용되므로 그대로 막힌다)
+      const { key, mode } = decide(loadSettings().approvals, toolName, body.input);
+      const label = (CATEGORIES.find((c) => c.key === key) || {}).label || key;
+      if (mode === 'auto') {
+        sendEvent({ kind: 'auto_approved', toolName, label });
+        return { behavior: 'allow', updatedInput: body.input || {} };
+      }
+      if (mode === 'deny') {
+        sendEvent({ kind: 'auto_denied', toolName, label });
+        return { behavior: 'deny', message: `설정에서 '${label}'을 막아 두어 하지 않았습니다. 필요하면 사용자에게 설정 → 승인 방식에서 바꾸도록 안내하세요.` };
+      }
+      const detail = fullInput(body.input);
+      if (detail.length > APPROVAL_MAX_CHARS) {
+        return { behavior: 'deny', message: `요청 내용이 너무 길어(${detail.length}자) 사람이 확인할 수 없으므로 거절했습니다. 더 작게 나눠 주세요.` };
+      }
+      const allow = await askApproval({ kind: 'tool', toolName, label, summary: detail });
+      return allow
+        ? { behavior: 'allow', updatedInput: body.input || {} }
+        : { behavior: 'deny', message: '사용자가 거절했습니다.' };
+    },
+    '/perf/open': perfRoute(() => perf.exclusive(() => perf.open())),
+    '/perf/options': perfRoute(() => perf.exclusive(() => perf.readOptions())),
+    '/perf/fill': perfRoute((b) => perf.exclusive(() => perf.fill(b))),
+    '/perf/save': perfRoute(() => perf.exclusive(() => perf.save())),
+  };
+}
+
+function writeMcpConfig() {
+  const script = app.isPackaged
+    ? path.join(process.resourcesPath, 'app.asar.unpacked', 'mcp', 'office-mcp.cjs')
+    : path.join(__dirname, '..', 'mcp', 'office-mcp.cjs');
+  const config = {
+    mcpServers: {
+      office: {
+        command: process.execPath,
+        args: [script],
+        env: { ELECTRON_RUN_AS_NODE: '1', OFFICE_BRIDGE_URL: bridge.url, OFFICE_BRIDGE_TOKEN: bridge.token },
+      },
+    },
+  };
+  fs.mkdirSync(path.dirname(mcpConfigFile()), { recursive: true });
+  fs.writeFileSync(mcpConfigFile(), JSON.stringify(config, null, 2));
+}
+
+// ── 대화 ───────────────────────────────────────────────────────────
+const SMOKE = process.argv.includes('--smoke');
+
+function sendEvent(ev) {
+  if (SMOKE) console.log('[event]', JSON.stringify(ev));
+  if (win && !win.isDestroyed()) win.webContents.send('agent:event', ev);
+}
+
+function startChat(text, opts = {}) {
+  const prompt = String(text || '').trim();
+  if (!prompt) throw new Error('요청 내용이 비어 있습니다');
+  if (prompt.length > MAX_PROMPT) throw new Error(`요청은 ${MAX_PROMPT}자 이내로 적어 주세요`);
+  if (run) throw new Error('이전 요청이 아직 진행 중입니다');
+  const settings = loadSettings();
+  const status = officeStatus(settings.officeDir);
+  if (!status.ok) throw new Error(`비서실 폴더를 찾을 수 없습니다: ${settings.officeDir}`);
+  if (!status.claude) throw new Error('Claude Code(claude.exe)를 찾을 수 없습니다. 설정에서 경로를 지정해 주세요');
+
+  const model = opts.model !== undefined && opts.model !== '' ? opts.model : settings.model;
+  run = new AgentRun({ claudePath: status.claude, cwd: settings.officeDir, mcpConfigPath: mcpConfigFile(), sessionId, prompt, model }).start();
+  run.on('event', (ev) => {
+    if ((ev.kind === 'session' || ev.kind === 'done') && ev.sessionId) {
+      sessionId = ev.sessionId;
+      usedSessions.add(ev.sessionId);
+    }
+    sendEvent(ev);
+  });
+  run.on('close', () => {
+    run = null;
+    sendEvent({ kind: 'idle' });
+    setTimeout(runNextScheduled, 500); // 기다리던 예약이 있으면 이어서
+  });
+}
+
+// ── 예약 실행 ──────────────────────────────────────────────────────
+const scheduledQueue = [];
+
+function launchInfo() {
+  // 작업 스케줄러가 이 앱을 다시 켜는 방법 (설치판은 exe만, 개발 중에는 electron + 앱 폴더)
+  return app.isPackaged ? { exe: process.execPath, args: [] } : { exe: process.execPath, args: [app.getAppPath()] };
+}
+
+// '--scheduled=<id>' 한 덩어리로 받는다. 이미 켜진 앱에 넘어오는 인자는 Chromium이 순서를 바꿀 수 있어
+// '--scheduled <id>'처럼 둘로 나뉘면 짝이 깨진다(예전 형식도 첫 실행에서는 읽어 준다).
+function scheduledIdFrom(argv) {
+  let id = '';
+  for (let i = 0; i < argv.length; i++) {
+    const a = String(argv[i]);
+    if (a.startsWith('--scheduled=')) id = a.slice('--scheduled='.length);
+    else if (a === '--scheduled') id = String(argv[i + 1] || '');
+  }
+  return /^[a-z0-9]{8}$/.test(id) ? id : null;
+}
+
+function queueScheduled(id) {
+  if (!scheduledQueue.includes(id)) scheduledQueue.push(id);
+  if (!run) runNextScheduled();
+}
+
+function runNextScheduled() {
+  if (run || !scheduledQueue.length) return;
+  const id = scheduledQueue.shift();
+  const s = loadSettings().schedules.find((x) => x.id === id && x.enabled !== false);
+  if (!s) return runNextScheduled();
+  sessionId = null; // 예약은 항상 새 대화로
+  sendEvent({ kind: 'schedule', name: s.name, when: describeSchedule(s) });
+  try {
+    startChat(s.prompt, { model: s.model });
+  } catch (err) {
+    finishScheduled(s, false);
+    sendEvent({ kind: 'done', ok: false, text: `예약 '${s.name}'을 실행하지 못했습니다: ${err.message}` });
+    return runNextScheduled();
+  }
+  run.on('event', (ev) => {
+    if (ev.kind === 'done') finishScheduled(s, ev.ok);
+  });
+}
+
+function finishScheduled(s, ok) {
+  try {
+    const at = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19) + '+09:00';
+    const file = path.join(loadSettings().officeDir, 'logs', 'runs.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    // 기록에는 예약 ID와 결과만 (요청 문장·답변 내용은 남기지 않음)
+    fs.appendFileSync(file, JSON.stringify({ at, skill: 'schedule', event: ok ? 'done' : 'failed', runId: `S_${s.id}_${at.slice(0, 10)}`, source: 'app' }) + '\n');
+  } catch {
+    // 기록 실패는 무시
+  }
+  if (Notification.isSupported()) {
+    new Notification({ title: '사례관리 비서실', body: ok ? `예약 '${s.name}'을 마쳤습니다. 앱에서 결과를 확인하세요.` : `예약 '${s.name}'이 끝나지 못했습니다. 앱을 확인하세요.` }).show();
+  }
+}
+
+function stopChat() {
+  if (run) run.stop();
+  for (const resolve of pending.values()) resolve(false);
+  pending.clear();
+  if (win && !win.isDestroyed()) win.webContents.send('approval:cancel-all');
+}
+
+function forgetSessions() {
+  for (const id of usedSessions) deleteSessionFile(id);
+  usedSessions.clear();
+}
+
+// ── 창 ─────────────────────────────────────────────────────────────
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1180,
+    height: 780,
+    minWidth: 760,
+    minHeight: 520,
+    title: '사례관리 비서실',
+    backgroundColor: '#f6f7f9',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  win.removeMenu();
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+}
+
+function registerIpc() {
+  ipcMain.handle('app:status', () => ({ ...officeStatus(loadSettings().officeDir), perfAllowed: perfAllowed(), version: app.getVersion() }));
+  ipcMain.handle('update:install', () => {
+    if (!updater) return false;
+    if (run) throw new Error('진행 중인 요청이 끝난 뒤 다시 시작해 주세요');
+    setImmediate(() => updater.quitAndInstall());
+    return true;
+  });
+  ipcMain.handle('skills:list', () => listSkills(loadSettings().officeDir));
+  ipcMain.handle('chat:send', (_e, text) => {
+    startChat(text);
+    return true;
+  });
+  ipcMain.handle('chat:new', () => {
+    stopChat();
+    sessionId = null;
+    // 진행 중이던 실행이 끝난 뒤 지운다 (실행 중에는 파일이 아직 쓰이는 중일 수 있음)
+    setTimeout(forgetSessions, 3000);
+    return true;
+  });
+  ipcMain.handle('chat:stop', () => {
+    stopChat();
+    return true;
+  });
+  ipcMain.handle('approval:respond', (_e, msg) => {
+    const resolve = pending.get(msg && msg.id);
+    if (resolve) {
+      pending.delete(msg.id);
+      resolve(msg.allow === true);
+    }
+    return true;
+  });
+  ipcMain.handle('settings:get', () => ({ ...loadSettings(), approvalCategories: CATEGORIES }));
+  ipcMain.handle('settings:save', async (_e, next) => {
+    const saved = saveSettings(next || {});
+    if (next && Array.isArray(next.schedules)) {
+      saved.warnings = [...(saved.warnings || []), ...(await syncTasks(saved.schedules, launchInfo()))];
+    }
+    return saved;
+  });
+  ipcMain.handle('perf:login', async () => {
+    try {
+      return await perf.exclusive(() => perf.openForLogin());
+    } catch (err) {
+      return { ok: false, text: `크롬을 열지 못했습니다: ${err.message}` };
+    }
+  });
+  ipcMain.handle('schedule:run-now', (_e, id) => {
+    if (!/^[a-z0-9]{8}$/.test(String(id || ''))) return false;
+    queueScheduled(id);
+    return true;
+  });
+  ipcMain.handle('office:open', () => shell.openPath(loadSettings().officeDir));
+  ipcMain.handle('sheet:open', () => {
+    const url = loadSettings().perfSheetUrl;
+    if (!/^https:\/\/docs\.google\.com\/spreadsheets\//.test(url)) return false;
+    shell.openExternal(url);
+    return true;
+  });
+  ipcMain.handle('template:pick', async () => {
+    const res = await dialog.showOpenDialog(win, {
+      title: '양식 파일 선택',
+      properties: ['openFile'],
+      filters: [{ name: '한글 양식', extensions: TEMPLATE_EXTS.map((e) => e.slice(1)) }],
+    });
+    return res.canceled ? null : res.filePaths[0];
+  });
+  ipcMain.handle('output:open', () => {
+    const dir = path.join(loadSettings().officeDir, 'output');
+    fs.mkdirSync(dir, { recursive: true });
+    return shell.openPath(dir);
+  });
+  ipcMain.handle('office:pick', async () => {
+    const res = await dialog.showOpenDialog(win, { title: '사례관리비서실 폴더 선택', properties: ['openDirectory'] });
+    return res.canceled ? null : res.filePaths[0];
+  });
+}
+
+// 앱은 하나만 켠다. 작업 스케줄러가 이미 켜진 앱을 또 켜면, 켜져 있는 창이 예약을 받아 실행한다.
+// 예약 ID는 인자와 별도로 additionalData로도 넘긴다(가장 확실한 전달 방법).
+const gotLock = SMOKE || app.requestSingleInstanceLock({ scheduled: scheduledIdFrom(process.argv) });
+if (!gotLock) {
+  app.quit();
+} else if (!SMOKE) {
+  app.on('second-instance', (_e, argv, _cwd, data) => {
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+    const id = (data && /^[a-z0-9]{8}$/.test(String(data.scheduled || '')) && data.scheduled) || scheduledIdFrom(argv);
+    if (id) queueScheduled(id);
+  });
+}
+
+// ── 자동 업데이트 (설치판만, GitHub 릴리스) ─────────────────────────
+let updater = null;
+function setupAutoUpdate() {
+  if (!app.isPackaged || SMOKE) return;
+  try {
+    ({ autoUpdater: updater } = require('electron-updater'));
+  } catch (err) {
+    console.error('업데이트 모듈을 불러오지 못했습니다:', err.message);
+    return;
+  }
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true; // 받아 둔 업데이트는 앱을 닫을 때 설치
+  updater.on('update-downloaded', (info) => {
+    if (win && !win.isDestroyed()) win.webContents.send('update:ready', { version: info.version });
+  });
+  updater.on('error', (err) => console.error('업데이트 확인 실패:', err && err.message));
+  const check = () => updater.checkForUpdates().catch(() => {});
+  setTimeout(check, 15000);
+  setInterval(check, 6 * 3600e3);
+}
+
+app.whenReady().then(async () => {
+  if (!gotLock) return;
+  try {
+    provisionOffice();
+  } catch (err) {
+    console.error('비서실 폴더 준비 실패:', err.message);
+  }
+  setupAutoUpdate();
+  bridge = await startBridge(routes());
+  writeMcpConfig();
+  perf = new PerfBrowser({
+    profileDir: path.join(app.getPath('userData'), 'chrome-profile'),
+    getUrl: () => loadSettings().perfUrl,
+    isAllowed: perfAllowed,
+    isHidden: () => loadSettings().perfHidden,
+    saveMode: () => loadSettings().approvals.perf_save,
+    requestSaveApproval: (info) => askApproval({ kind: 'perf_save', ...info }),
+    onSaved: onPerformanceSaved,
+  });
+  registerIpc();
+  if (SMOKE) {
+    // 점검용: 창 없이 요청 하나를 돌리고 사건을 출력한 뒤 끝낸다. 승인 요청은 모두 거절한다.
+    const prompt = process.env.OFFICE_SMOKE_PROMPT || 'node scripts/log.mjs week 를 실행해서 오늘 날짜만 한 줄로 알려줘.';
+    startChat(prompt);
+    run.on('close', () => app.quit());
+    return;
+  }
+  createWindow();
+  // 작업 스케줄러가 앱을 켰으면 화면이 뜬 뒤 그 예약을 실행한다
+  const scheduledId = scheduledIdFrom(process.argv);
+  if (scheduledId) win.webContents.once('did-finish-load', () => setTimeout(() => queueScheduled(scheduledId), 800));
+});
+
+app.on('window-all-closed', () => app.quit());
+
+app.on('before-quit', () => {
+  stopChat();
+  forgetSessions();
+  if (perf) perf.close();
+  if (bridge) bridge.close();
+  try {
+    fs.rmSync(mcpConfigFile(), { force: true }); // 토큰이 든 파일은 남기지 않는다
+  } catch {
+    // 무시
+  }
+});
