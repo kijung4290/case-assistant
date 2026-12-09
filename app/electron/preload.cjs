@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('office', {
   openOutputFolder: () => ipcRenderer.invoke('output:open'),
   runScheduleNow: (id) => ipcRenderer.invoke('schedule:run-now', String(id)),
   perfLogin: () => ipcRenderer.invoke('perf:login'),
+  hopeLogin: () => ipcRenderer.invoke('hope:login'),
   onUpdateReady: (cb) => subscribe('update:ready', cb),
   installUpdate: () => ipcRenderer.invoke('update:install'),
   onEvent: (cb) => subscribe('agent:event', cb),

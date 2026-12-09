@@ -48,7 +48,7 @@ test('claude 실행 인자: 구독·승인 도구·이어 쓰기', () => {
 test('스킬 목록: 비서실 폴더의 스킬이 버튼이 된다', () => {
   const skills = listSkills(OFFICE);
   const names = skills.map((s) => s.name);
-  assert.deepEqual(names, ['performance-entry', 'calendar-entry', 'form-fill', 'weekly-plan', 'case-note']); // app.json order
+  assert.deepEqual(names, ['performance-entry', 'calendar-entry', 'attendance', 'form-fill', 'weekly-plan', 'case-note']); // app.json order
   assert.equal(skills[0].icon, '📊');
   // 버튼을 누르면 보여 줄 사용 방법은 HELP.md 고정 글 (모든 업무에 있어야 함)
   for (const s of skills) assert.match(s.help, /^# /, `${s.name} HELP.md`);
@@ -89,6 +89,31 @@ test('승인 방식: 도구를 일의 종류로 나누고, 종류별 설정을 �
   assert.equal(p.unknown, undefined);
   assert.deepEqual(decide({ calendar_delete: 'ask' }, 'mcp__claude_ai_Google_Calendar__delete_event'), { key: 'calendar_delete', mode: 'ask' });
   assert.deepEqual(decide(undefined, 'Write'), { key: 'file_edit', mode: 'auto' });
+});
+
+test('희망이음 휴가: 구분·기본 시간·반가·연락처는 설정값', () => {
+  const { normalizeVacation } = require('../electron/hope-browser.cjs');
+  const d = { phone: '010-1234-5678', proxy: '김대행' };
+  const a = normalizeVacation({ type: '연차', startDate: '2026-12-16', reason: '개인 사유' }, d);
+  assert.equal(a.ok, true);
+  assert.deepEqual([a.value.type, a.value.startTime, a.value.endTime, a.value.endDate, a.value.phone, a.value.proxy], ['년차', '09:00', '18:00', '2026-12-16', '01012345678', '김대행']);
+  const b = normalizeVacation({ type: '오후반차', startDate: '2026-12-18', endDate: '2026-12-19', reason: '병원' }, d);
+  assert.deepEqual([b.value.type, b.value.startTime, b.value.endTime, b.value.endDate], ['오후', '14:00', '18:00', '2026-12-18']); // 반가는 하루
+  assert.equal(normalizeVacation({ type: '년차', startDate: '2026-12-16', reason: 'x' }, {}).errors.some((e) => e.includes('비상연락처')), true);
+  assert.equal(normalizeVacation({ type: '휴무', startDate: '2026-02-30' }, d).errors.length >= 3, true);
+  assert.match(normalizeVacation({ type: '년차', startDate: '2026-12-16', startTime: '18:00', endTime: '09:00', reason: 'x' }, d).errors.join(), /늦어야/);
+});
+
+test('희망이음 출장: 구분 코드·필수 칸·첨부 검사', () => {
+  const { normalizeTrip } = require('../electron/hope-browser.cjs');
+  const ok = normalizeTrip({ type: '시내', startDate: '2026-12-17', place: '원주시청', purpose: '통합사례회의', members: ['김영희', ' ', '이철수'], edu: 'Y' });
+  assert.equal(ok.ok, true);
+  assert.deepEqual([ok.value.code, ok.value.typeLabel, ok.value.startTime, ok.value.endTime, ok.value.edu], ['03', '시내출장', '09:00', '18:00', 'Y']);
+  assert.deepEqual(ok.value.members, ['김영희', '이철수']);
+  const bad = normalizeTrip({ type: '우주', startDate: '2026-12-17', attachPath: 'C:/없는/공문.pdf' });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.some((e) => e.includes('출장구분')) && bad.errors.some((e) => e.includes('장소')) && bad.errors.some((e) => e.includes('첨부 파일을 찾을 수')));
+  assert.ok(normalizeTrip({ type: '국내', startDate: '2026-12-17', place: 'a', purpose: 'b', attachPath: __filename }).errors.some((e) => e.includes('첨부는')));
 });
 
 test('예약 실행: 검사와 작업 스케줄러 인자', () => {
@@ -172,7 +197,7 @@ test('MCP 서버: 도구 목록, 승인 전달, 앱 연결이 끊기면 거절(f
       { id: 4, method: 'tools/call', params: { name: 'perf_fill', arguments: { participant: 'a', date: '2026-12-09', gender: '여성' } } },
     ]);
     assert.equal(init.result.serverInfo.name, 'office');
-    assert.deepEqual(list.result.tools.map((t) => t.name), ['approve', 'perf_open', 'perf_options', 'perf_fill', 'perf_save']);
+    assert.deepEqual(list.result.tools.map((t) => t.name), ['approve', 'perf_open', 'perf_options', 'perf_fill', 'perf_save', 'hope_status', 'hope_wait_login', 'hope_fill_vacation', 'hope_fill_trip', 'hope_save']);
     assert.deepEqual(JSON.parse(approve.result.content[0].text), { behavior: 'allow', updatedInput: { command: 'x' } });
     assert.equal(approveBody.tool_name, 'Bash');
     assert.equal(fill.result.isError, true);

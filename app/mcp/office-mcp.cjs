@@ -60,6 +60,64 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {} },
     route: '/perf/save',
   },
+  {
+    name: 'hope_status',
+    description: '희망이음(사회복지시설정보시스템) 연결·로그인 상태를 확인한다. 포털에 로그인돼 있으면 인사·회계 화면을 연다. 로그인이 필요하면 크롬 창을 띄우고 사용자에게 알린다(로그인은 사람이 공동인증서·간편인증으로 직접 한다).',
+    inputSchema: { type: 'object', properties: {} },
+    route: '/hope/status',
+  },
+  {
+    name: 'hope_wait_login',
+    description: '사용자가 희망이음에 로그인할 때까지 기다린다(최대 waitSeconds초, 기본 300). 로그인되면 인사·회계 화면까지 연다.',
+    inputSchema: { type: 'object', properties: { waitSeconds: { type: 'integer', description: '최대 대기 초 (10~600)' } } },
+    route: '/hope/wait_login',
+  },
+  {
+    name: 'hope_fill_vacation',
+    description: '희망이음 [나의업무>근태신청>휴가신청]을 열고 [신규]로 휴가신청서를 채운다. 저장하지 않는다. 비상연락처·기본 직무대행자는 비워 두면 앱 설정값이 들어간다(전화번호를 직접 넣지 않는다).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', description: '년차·오전·오후·병가·경조사·특별 (오전/오후 = 반가)' },
+        startDate: { type: 'string', description: 'YYYY-MM-DD' },
+        endDate: { type: 'string', description: 'YYYY-MM-DD (반가는 시작일과 같게, 비우면 시작일)' },
+        startTime: { type: 'string', description: 'HH:MM (비우면 년차 09:00, 오전 09:00, 오후 14:00)' },
+        endTime: { type: 'string', description: 'HH:MM (비우면 년차 18:00, 오전 14:00, 오후 18:00)' },
+        reason: { type: 'string', description: '휴가 사유' },
+        proxy: { type: 'string', description: '직무대행자 이름 (비우면 설정의 기본 직무대행자)' },
+      },
+      required: ['type', 'startDate', 'reason'],
+    },
+    route: '/hope/fill_vacation',
+  },
+  {
+    name: 'hope_fill_trip',
+    description: '희망이음 [나의업무>근태신청>출장신청]을 열고 [신규]로 출장신청서를 채운다(동행 직원 추가·공문 첨부 포함). 저장하지 않는다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', description: '국내·시내·해외·기타' },
+        startDate: { type: 'string', description: 'YYYY-MM-DD' },
+        endDate: { type: 'string', description: 'YYYY-MM-DD (비우면 시작일)' },
+        startTime: { type: 'string', description: 'HH:MM (비우면 09:00)' },
+        endTime: { type: 'string', description: 'HH:MM (비우면 18:00)' },
+        place: { type: 'string', description: '출장 장소' },
+        purpose: { type: 'string', description: '출장 목적' },
+        edu: { type: 'string', description: '교육·연수·세미나면 Y, 아니면 N' },
+        remark: { type: 'string', description: '비고' },
+        members: { type: 'array', items: { type: 'string' }, description: '동행 직원 이름들 (본인 제외)' },
+        attachPath: { type: 'string', description: '첨부할 공문 파일의 절대 경로 (pdf·hwp·hwpx·jpg·png 등, 20MB 이하)' },
+      },
+      required: ['type', 'startDate', 'place', 'purpose'],
+    },
+    route: '/hope/fill_trip',
+  },
+  {
+    name: 'hope_save',
+    description: '방금 채운 희망이음 휴가·출장 신청서를 저장한다. 설정 → 승인 방식의 "희망이음 신청 저장"에 따라 바로 저장하거나 사용자 확인을 받는다. 희망이음이 띄운 알림 문구를 돌려준다.',
+    inputSchema: { type: 'object', properties: {} },
+    route: '/hope/save',
+  },
 ];
 
 function callBridge(route, body) {

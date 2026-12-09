@@ -8,6 +8,7 @@ const MODES = ['auto', 'ask', 'deny'];
 // 화면에 보여 줄 순서 그대로
 const CATEGORIES = [
   { key: 'perf_save', label: '실적 저장', hint: '실적 웹앱에 한 건 저장할 때' },
+  { key: 'hope_save', label: '희망이음 신청 저장', hint: '희망이음에 휴가·출장 신청을 저장할 때' },
   { key: 'calendar_write', label: '일정 등록·수정', hint: '구글 캘린더에 일정을 넣거나 고칠 때' },
   { key: 'calendar_delete', label: '일정 삭제', hint: '구글 캘린더 일정을 지울 때' },
   { key: 'doc_write', label: '양식 작성 (문서 저장)', hint: '한글 양식을 채워 output 폴더에 저장할 때' },
@@ -27,6 +28,7 @@ function categorize(toolName, input) {
   const name = String(toolName || '');
   const action = name.split('__').pop();
   if (name === 'mcp__office__perf_save') return 'perf_save';
+  if (name === 'mcp__office__hope_save') return 'hope_save';
   if (/calendar/i.test(name)) {
     if (/delete_event$/.test(name)) return 'calendar_delete';
     if (/(create|update)_event$/.test(name)) return 'calendar_write';

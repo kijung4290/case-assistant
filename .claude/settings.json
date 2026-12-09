@@ -24,7 +24,12 @@
       "mcp__office__perf_options",
       "mcp__office__perf_fill",
       "mcp__office__perf_save",
-      "mcp__kordoc"
+      "mcp__kordoc",
+      "mcp__office__hope_status",
+      "mcp__office__hope_wait_login",
+      "mcp__office__hope_fill_vacation",
+      "mcp__office__hope_fill_trip",
+      "mcp__office__hope_save"
     ],
     "ask": [
       "Bash(node scripts/cleanup.mjs:*)",

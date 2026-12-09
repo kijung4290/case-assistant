@@ -91,6 +91,7 @@
       <button type="button" class="tab" data-tab="tabSheets">데이터 연결 (구글 시트)</button>
       <button type="button" class="tab" data-tab="tabTemplates">양식 연결 (한글)</button>
       <button type="button" class="tab" data-tab="tabPerf">실적 웹앱</button>
+      <button type="button" class="tab" data-tab="tabHope">희망이음</button>
       <button type="button" class="tab" data-tab="tabSchedule">예약 실행</button>
       <button type="button" class="tab" data-tab="tabApprovals">승인 방식</button>
     </nav>
@@ -159,6 +160,24 @@
       <div class="row-actions">
         <button type="button" id="perfLogin" class="btn btn-ghost btn-small">로그인 창 열기</button>
         <span id="perfLoginMsg" class="muted"></span>
+      </div>
+    </section>
+
+    <section id="tabHope" class="tab-panel" hidden>
+      <p class="muted">휴가·출장 신청에 쓰는 값입니다. <b>이 PC의 앱에만 저장</b>되고 AI에게는 보내지 않습니다(신청서에 넣을 때 앱이 직접 채움).</p>
+      <label class="field">비상연락처 (휴가신청 필수)
+        <input id="setHopePhone" type="tel" placeholder="010-0000-0000">
+      </label>
+      <label class="field">기본 직무대행자 (요청에 없을 때 사용, 비워도 됨)
+        <input id="setHopeProxy" type="text" placeholder="이름">
+      </label>
+      <label class="field">크롬 디버깅 포트 (기존 근태 도우미와 같게 두면 그 로그인을 이어받음)
+        <input id="setHopePort" type="number" min="1025" max="65535">
+      </label>
+      <p class="muted">로그인은 공동인증서·간편인증으로 <b>사람이 직접</b> 합니다. 크롬을 닫지 않는 동안은 로그인이 유지되어 바로 신청할 수 있습니다.</p>
+      <div class="row-actions">
+        <button type="button" id="hopeLogin" class="btn btn-ghost btn-small">희망이음 로그인 창 열기</button>
+        <span id="hopeLoginMsg" class="muted"></span>
       </div>
     </section>
 

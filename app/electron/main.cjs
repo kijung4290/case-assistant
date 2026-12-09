@@ -10,6 +10,7 @@ const { AgentRun, findClaude, MODELS } = require('./agent.cjs');
 const { startBridge } = require('./bridge.cjs');
 const { listSkills } = require('./skills.cjs');
 const { PerfBrowser } = require('./perf-browser.cjs');
+const { HopeBrowser } = require('./hope-browser.cjs');
 const { normalizeSchedules, describeSchedule, syncTasks } = require('./scheduler.cjs');
 const { CATEGORIES, normalizePolicy, decide } = require('./approval-policy.cjs');
 
@@ -19,6 +20,7 @@ const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
 let win = null;
 let bridge = null;
 let perf = null;
+let hope = null;
 let run = null;
 let sessionId = null;
 const pending = new Map();
@@ -96,6 +98,10 @@ function loadSettings() {
     perfHidden: saved.perfHidden !== false, // 기본: 실적 웹앱은 창 없이 뒤에서 조작
     // 일의 종류별 승인 방식 (auto·ask·deny). 기본은 모두 자동 허용(사용자 결정 2026-12-09). 차단 규칙·훅은 그대로
     approvals: normalizePolicy(saved.approvals),
+    // 희망이음: 디버깅 포트(기존 근태 도우미와 같은 9222), 비상연락처·기본 직무대행자(앱에만 저장, 에이전트에게 보내지 않음)
+    hopePort: Number.isInteger(saved.hopePort) && saved.hopePort > 1024 && saved.hopePort < 65536 ? saved.hopePort : 9222,
+    hopePhone: typeof saved.hopePhone === 'string' ? saved.hopePhone : '',
+    hopeProxy: typeof saved.hopeProxy === 'string' ? saved.hopeProxy : '',
   };
 }
 
@@ -191,7 +197,11 @@ function saveSettings(next) {
     schedules: Array.isArray(next.schedules) ? normalizeSchedules(next.schedules, MODELS) : cur.schedules,
     perfHidden: typeof next.perfHidden === 'boolean' ? next.perfHidden : cur.perfHidden,
     approvals: next.approvals && typeof next.approvals === 'object' ? normalizePolicy(next.approvals) : cur.approvals,
+    hopePort: next.hopePort !== undefined ? Number(next.hopePort) : cur.hopePort,
+    hopePhone: typeof next.hopePhone === 'string' ? next.hopePhone.replace(/[^\d-]/g, '').slice(0, 13) : cur.hopePhone,
+    hopeProxy: typeof next.hopeProxy === 'string' ? next.hopeProxy.trim().slice(0, 20) : cur.hopeProxy,
   };
+  if (!(Number.isInteger(merged.hopePort) && merged.hopePort > 1024 && merged.hopePort < 65536)) throw new Error('희망이음 디버깅 포트는 1025~65535 사이 숫자입니다');
   if (!MODELS.includes(merged.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
   if (merged.perfSheetUrl && !/^https:\/\/docs\.google\.com\/spreadsheets\//.test(merged.perfSheetUrl)) {
     throw new Error('실적 시트 주소는 https://docs.google.com/spreadsheets/ 으로 시작해야 합니다');
@@ -307,6 +317,16 @@ function perfRoute(fn) {
   };
 }
 
+function hopeRoute(fn) {
+  return async (body) => {
+    try {
+      return await fn(body || {});
+    } catch (err) {
+      return { ok: false, text: `희망이음 조작 중 문제가 생겼습니다: ${err.message}` };
+    }
+  };
+}
+
 function routes() {
   return {
     '/approve': async (body) => {
@@ -336,6 +356,11 @@ function routes() {
     '/perf/options': perfRoute(() => perf.exclusive(() => perf.readOptions())),
     '/perf/fill': perfRoute((b) => perf.exclusive(() => perf.fill(b))),
     '/perf/save': perfRoute(() => perf.exclusive(() => perf.save())),
+    '/hope/status': hopeRoute(() => hope.exclusive(() => hope.status())),
+    '/hope/wait_login': hopeRoute((b) => hope.exclusive(() => hope.waitLogin(b.waitSeconds))),
+    '/hope/fill_vacation': hopeRoute((b) => hope.exclusive(() => hope.fillVacation(b))),
+    '/hope/fill_trip': hopeRoute((b) => hope.exclusive(() => hope.fillTrip(b))),
+    '/hope/save': hopeRoute(() => hope.exclusive(() => hope.save())),
   };
 }
 
@@ -529,6 +554,13 @@ function registerIpc() {
     }
     return saved;
   });
+  ipcMain.handle('hope:login', async () => {
+    try {
+      return await hope.exclusive(() => hope.openForLogin());
+    } catch (err) {
+      return { ok: false, text: `크롬을 열지 못했습니다: ${err.message}` };
+    }
+  });
   ipcMain.handle('perf:login', async () => {
     try {
       return await perf.exclusive(() => perf.openForLogin());
@@ -624,6 +656,17 @@ app.whenReady().then(async () => {
     requestSaveApproval: (info) => askApproval({ kind: 'perf_save', ...info }),
     onSaved: onPerformanceSaved,
   });
+  hope = new HopeBrowser({
+    getPort: () => loadSettings().hopePort,
+    getDefaults: () => ({ phone: loadSettings().hopePhone, proxy: loadSettings().hopeProxy }),
+    saveMode: () => loadSettings().approvals.hope_save,
+    requestSaveApproval: (info) => askApproval({ kind: 'record_save', ...info }),
+    onLoginNeeded: () => {
+      sendEvent({ kind: 'notice', text: '🔐 희망이음 로그인이 필요합니다. 크롬 창에서 공동인증서 또는 간편인증으로 로그인해 주세요.' });
+      if (Notification.isSupported()) new Notification({ title: '사례관리 비서실', body: '희망이음 로그인이 필요합니다. 크롬 창에서 로그인해 주세요.' }).show();
+    },
+    onSaved: () => {},
+  });
   registerIpc();
   if (SMOKE) {
     // 점검용: 창 없이 요청 하나를 돌리고 사건을 출력한 뒤 끝낸다. 승인 요청은 모두 거절한다.
@@ -644,6 +687,7 @@ app.on('before-quit', () => {
   stopChat();
   forgetSessions();
   if (perf) perf.close();
+  if (hope) hope.close(); // 연결만 끊고 크롬(로그인)은 그대로 둔다
   if (bridge) bridge.close();
   try {
     fs.rmSync(mcpConfigFile(), { force: true }); // 토큰이 든 파일은 남기지 않는다

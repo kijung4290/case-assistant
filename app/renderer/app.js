@@ -104,6 +104,8 @@ window.office.onEvent((ev) => {
     state.tools.clear();
     addMessage('system', `⏰ 예약 실행: ${ev.name} (${ev.when})`);
     setBusy(true);
+  } else if (ev.kind === 'notice') {
+    addMessage('system', ev.text);
   } else if (ev.kind === 'auto_approved' || ev.kind === 'auto_denied') {
     const mark = ev.kind === 'auto_approved' ? '🔓 자동 허용' : '⛔ 설정에서 막음';
     $('messages').appendChild(el('div', 'activity', `${mark}: ${ev.label || ev.toolName}`));
@@ -177,8 +179,8 @@ window.office.onApprovalCancelAll(() => {
 function showApproval(req) {
   const body = $('approvalBody');
   body.textContent = '';
-  if (req.kind === 'perf_save') {
-    $('approvalTitle').textContent = '이 실적을 저장할까요?';
+  if (req.kind === 'perf_save' || req.kind === 'record_save') {
+    $('approvalTitle').textContent = req.title || '이 실적을 저장할까요?';
     body.appendChild(el('p', 'muted', '지금 웹앱 칸에 실제로 들어간 내용입니다.'));
     const table = el('table', 'kv');
     for (const [key, label] of Object.entries(req.labels || {})) {
@@ -446,6 +448,15 @@ const setAllApprovals = (mode) => $('approvalRows').querySelectorAll('select').f
 $('approvalsAllAuto').addEventListener('click', () => setAllApprovals('auto'));
 $('approvalsAllAsk').addEventListener('click', () => setAllApprovals('ask'));
 
+$('hopeLogin').addEventListener('click', async () => {
+  $('hopeLoginMsg').textContent = '여는 중…';
+  try {
+    await window.office.saveSettings({ hopePort: Number($('setHopePort').value) });
+    $('hopeLoginMsg').textContent = (await window.office.hopeLogin()).text;
+  } catch (err) {
+    $('hopeLoginMsg').textContent = cleanError(err);
+  }
+});
 $('perfLogin').addEventListener('click', async () => {
   $('perfLoginMsg').textContent = '여는 중…';
   // 방금 고친 주소로 열 수 있게 주소만 먼저 저장한다
@@ -470,6 +481,10 @@ $('openSettings').addEventListener('click', async () => {
   $('setPerfUrl').value = s.perfUrl;
   $('setPerfSheetUrl').value = s.perfSheetUrl || '';
   $('setPerfHidden').checked = s.perfHidden !== false;
+  $('setHopePhone').value = s.hopePhone || '';
+  $('setHopeProxy').value = s.hopeProxy || '';
+  $('setHopePort').value = s.hopePort || 9222;
+  $('hopeLoginMsg').textContent = '';
   renderApprovalRows(s.approvalCategories || [], s.approvals || {});
   $('perfLoginMsg').textContent = '';
   $('setOfficeDir').value = s.officeDir;
@@ -495,6 +510,9 @@ $('settingsSave').addEventListener('click', async () => {
       perfUrl: $('setPerfUrl').value,
       perfSheetUrl: $('setPerfSheetUrl').value,
       perfHidden: $('setPerfHidden').checked,
+      hopePhone: $('setHopePhone').value,
+      hopeProxy: $('setHopeProxy').value,
+      hopePort: Number($('setHopePort').value),
       approvals: collectApprovals(),
       officeDir: $('setOfficeDir').value,
       claudePath: $('setClaudePath').value,
