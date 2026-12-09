@@ -37,6 +37,9 @@ function setBusy(busy) {
   $('send').disabled = busy;
   $('stop').hidden = !busy;
   $('modelQuick').disabled = busy;
+  $('thinking').hidden = !busy;
+  if (busy) $('thinkingText').textContent = '생각하는 중';
+  document.body.classList.toggle('busy', busy);
 }
 
 function useExample(text) {
@@ -107,6 +110,7 @@ window.office.onEvent((ev) => {
     scrollDown();
   } else if (ev.kind === 'text') addMessage('assistant', ev.text);
   else if (ev.kind === 'tool') {
+    $('thinkingText').textContent = ev.label;
     const line = el('div', 'activity', `⏳ ${ev.label}`);
     state.tools.set(ev.id, { line, label: ev.label });
     $('messages').appendChild(line);

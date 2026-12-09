@@ -469,7 +469,10 @@ function createWindow() {
     minWidth: 760,
     minHeight: 520,
     title: '사례관리 비서실',
-    backgroundColor: '#f6f7f9',
+    backgroundColor: '#07080f',
+    // 어두운 화면에 맞춰 기본 흰 제목 표시줄 대신 창 버튼만 겹쳐 그린다 (끌기 영역은 화면의 .titlebar)
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#07080f', symbolColor: '#c9cce0', height: 34 },
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

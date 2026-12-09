@@ -7,9 +7,18 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div class="titlebar"><span class="titlebar-text">사례관리 비서실 · Agent</span></div>
+  <div class="glow glow-a" aria-hidden="true"></div>
+  <div class="glow glow-b" aria-hidden="true"></div>
   <aside class="sidebar">
-    <h1>사례관리 비서실</h1>
-    <p class="muted sidebar-hint">업무를 누르면 사용 방법이 나와요</p>
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">✦</span>
+      <div>
+        <h1>사례관리 비서실</h1>
+        <span class="brand-sub">CASE · AGENT <span class="live-dot" aria-hidden="true"></span> online</span>
+      </div>
+    </div>
+    <p class="section-label">업무 · 누르면 사용 방법</p>
     <nav id="skills" class="skills" aria-label="업무"></nav>
     <div class="sidebar-actions">
       <button type="button" id="newChat" class="btn btn-ghost">새 대화</button>
@@ -30,15 +39,19 @@
       <div id="helpBody"></div>
     </section>
     <div id="messages" class="messages" aria-live="polite"></div>
+    <div id="thinking" class="thinking" hidden>
+      <span class="orb" aria-hidden="true"></span>
+      <span id="thinkingText">생각하는 중</span><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    </div>
     <div id="savedBar" class="saved-bar" hidden>
       <span id="savedCount"></span>
       <button type="button" id="savedOpen" class="btn btn-ghost btn-small">보기·고치기</button>
     </div>
     <form id="composer" class="composer">
-      <textarea id="input" rows="3" placeholder="하고 싶은 일을 적어 주세요. (Enter 보내기 · Shift+Enter 줄바꿈)"></textarea>
+      <textarea id="input" rows="3" placeholder="무엇을 도와드릴까요?  ·  Enter 보내기 · Shift+Enter 줄바꿈"></textarea>
       <div class="composer-actions">
         <label class="model-pick" title="이 요청에 쓸 모델">
-          <span class="muted">모델</span>
+          <span class="model-dot" aria-hidden="true"></span>
           <select id="modelQuick">
             <option value="">기본</option>
             <option value="opus">Opus</option>
@@ -46,8 +59,8 @@
             <option value="haiku">Haiku</option>
           </select>
         </label>
-        <button type="button" id="stop" class="btn btn-ghost" hidden>멈춤</button>
-        <button type="submit" id="send" class="btn">보내기</button>
+        <button type="button" id="stop" class="btn btn-ghost btn-stop" hidden>■ 멈춤</button>
+        <button type="submit" id="send" class="btn btn-send" aria-label="보내기" title="보내기 (Enter)">↑</button>
       </div>
     </form>
   </main>
