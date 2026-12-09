@@ -102,6 +102,7 @@ function loadSettings() {
     hopePort: Number.isInteger(saved.hopePort) && saved.hopePort > 1024 && saved.hopePort < 65536 ? saved.hopePort : 9222,
     hopePhone: typeof saved.hopePhone === 'string' ? saved.hopePhone : '',
     hopeProxy: typeof saved.hopeProxy === 'string' ? saved.hopeProxy : '',
+    autoUpdate: saved.autoUpdate === 'onquit' ? 'onquit' : 'idle', // 기본: 받으면 쉬는 때 바로 설치
   };
 }
 
@@ -200,6 +201,7 @@ function saveSettings(next) {
     hopePort: next.hopePort !== undefined ? Number(next.hopePort) : cur.hopePort,
     hopePhone: typeof next.hopePhone === 'string' ? next.hopePhone.replace(/[^\d-]/g, '').slice(0, 13) : cur.hopePhone,
     hopeProxy: typeof next.hopeProxy === 'string' ? next.hopeProxy.trim().slice(0, 20) : cur.hopeProxy,
+    autoUpdate: next.autoUpdate === 'onquit' || next.autoUpdate === 'idle' ? next.autoUpdate : cur.autoUpdate,
   };
   if (!(Number.isInteger(merged.hopePort) && merged.hopePort > 1024 && merged.hopePort < 65536)) throw new Error('희망이음 디버깅 포트는 1025~65535 사이 숫자입니다');
   if (!MODELS.includes(merged.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
@@ -627,14 +629,33 @@ function setupAutoUpdate() {
     return;
   }
   updater.autoDownload = true;
-  updater.autoInstallOnAppQuit = true; // 받아 둔 업데이트는 앱을 닫을 때 설치
+  updater.autoInstallOnAppQuit = true; // 받아 둔 업데이트는 앱을 닫을 때도 설치
   updater.on('update-downloaded', (info) => {
     if (win && !win.isDestroyed()) win.webContents.send('update:ready', { version: info.version });
+    if (loadSettings().autoUpdate !== 'onquit') installWhenIdle(info.version);
   });
   updater.on('error', (err) => console.error('업데이트 확인 실패:', err && err.message));
   const check = () => updater.checkForUpdates().catch(() => {});
   setTimeout(check, 15000);
-  setInterval(check, 6 * 3600e3);
+  setInterval(check, 3600e3); // 1시간마다
+}
+
+// 받은 업데이트를 비서가 쉬고 있을 때 설치하고 다시 켠다 (진행 중인 요청·확인 창이 있으면 끝날 때까지 기다림)
+let installTimer = null;
+function installWhenIdle(version) {
+  if (installTimer) return;
+  const tryInstall = () => {
+    if (run || pending.size || scheduledQueue.length) {
+      installTimer = setTimeout(tryInstall, 30000);
+      return;
+    }
+    if (Notification.isSupported()) {
+      new Notification({ title: '사례관리 비서실', body: `새 버전 ${version}을 설치하고 다시 켭니다.` }).show();
+    }
+    sendEvent({ kind: 'notice', text: `⬆️ 새 버전 ${version}을 설치하고 곧 다시 켭니다.` });
+    setTimeout(() => updater.quitAndInstall(true, true), 4000); // 조용히 설치 + 설치 후 다시 실행
+  };
+  installTimer = setTimeout(tryInstall, 5000);
 }
 
 app.whenReady().then(async () => {

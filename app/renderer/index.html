@@ -12,13 +12,13 @@
   <div class="glow glow-b" aria-hidden="true"></div>
   <aside class="sidebar">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true">✦</span>
+      <span id="brandSprite" class="brand-sprite" aria-hidden="true"></span>
       <div>
         <h1>사례관리 비서실</h1>
         <span class="brand-sub">CASE · AGENT <span class="live-dot" aria-hidden="true"></span> online</span>
       </div>
     </div>
-    <p class="section-label">업무 · 누르면 사용 방법</p>
+    <p class="section-label">비서 · 누르면 사용 방법</p>
     <nav id="skills" class="skills" aria-label="업무"></nav>
     <div class="sidebar-actions">
       <button type="button" id="newChat" class="btn btn-ghost">새 대화</button>
@@ -29,24 +29,42 @@
   </aside>
 
   <main class="chat">
+    <header class="agent-bar">
+      <span id="agentAvatar" class="agent-avatar" aria-hidden="true"></span>
+      <div class="agent-meta">
+        <strong id="agentName">비서</strong>
+        <span id="agentRole" class="agent-role">무엇이든 물어보세요</span>
+      </div>
+      <span class="agent-status"><span class="live-dot" aria-hidden="true"></span>대기 중</span>
+    </header>
     <div id="notice" class="notice" hidden></div>
     <div id="updateBar" class="update-bar" hidden>
       <span id="updateText"></span>
       <button type="button" id="updateInstall" class="btn btn-small">지금 다시 시작해 설치</button>
     </div>
-    <section id="help" class="help" aria-live="polite" hidden>
-      <button type="button" id="helpClose" class="help-close" aria-label="도움말 닫기">✕</button>
-      <div id="helpBody"></div>
-    </section>
-    <div id="messages" class="messages" aria-live="polite"></div>
-    <div id="thinking" class="thinking" hidden>
-      <span class="orb" aria-hidden="true"></span>
-      <span id="thinkingText">생각하는 중</span><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    <div id="stage" class="stage">
+      <div class="column">
+        <section id="hero" class="hero">
+          <span id="heroSprite" class="hero-sprite" aria-hidden="true"></span>
+          <h2 id="heroTitle">무엇을 도와드릴까요?</h2>
+          <p id="heroSub">왼쪽에서 비서를 고르면 사용 방법이 나와요. 요청은 아래 채팅창에 적어 주세요.</p>
+        </section>
+        <section id="help" class="help" aria-live="polite" hidden>
+          <button type="button" id="helpClose" class="help-close" aria-label="도움말 닫기">✕</button>
+          <div id="helpBody"></div>
+        </section>
+        <div id="messages" class="messages" aria-live="polite"></div>
+      </div>
     </div>
-    <div id="savedBar" class="saved-bar" hidden>
-      <span id="savedCount"></span>
-      <button type="button" id="savedOpen" class="btn btn-ghost btn-small">보기·고치기</button>
-    </div>
+    <div class="dock">
+      <div id="thinking" class="thinking" hidden>
+        <span id="thinkingAvatar" class="thinking-avatar" aria-hidden="true"></span>
+        <span id="thinkingText">생각하는 중</span><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      </div>
+      <div id="savedBar" class="saved-bar" hidden>
+        <span id="savedCount"></span>
+        <button type="button" id="savedOpen" class="btn btn-ghost btn-small">보기·고치기</button>
+      </div>
     <form id="composer" class="composer">
       <textarea id="input" rows="3" placeholder="무엇을 도와드릴까요?  ·  Enter 보내기 · Shift+Enter 줄바꿈"></textarea>
       <div class="composer-actions">
@@ -63,6 +81,7 @@
         <button type="submit" id="send" class="btn btn-send" aria-label="보내기" title="보내기 (Enter)">↑</button>
       </div>
     </form>
+    </div>
   </main>
 
   <dialog id="approval" class="dialog">
@@ -116,6 +135,12 @@
           <option value="opus">Opus · 가장 똑똑함, 한도를 많이 씀</option>
           <option value="sonnet">Sonnet · 균형 (추천)</option>
           <option value="haiku">Haiku · 가장 빠름, 간단한 일에</option>
+        </select>
+      </label>
+      <label class="field">업데이트
+        <select id="setAutoUpdate">
+          <option value="idle">새 버전을 받으면 쉬는 때 바로 설치하고 다시 켜기 (추천)</option>
+          <option value="onquit">앱을 닫을 때 설치</option>
         </select>
       </label>
       <label class="field">비서실 폴더
@@ -197,6 +222,7 @@
     </div>
   </dialog>
 
+  <script src="sprites.js"></script>
   <script src="help-render.js"></script>
   <script src="app.js"></script>
 </body>

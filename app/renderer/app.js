@@ -11,25 +11,56 @@ const el = (tag, cls, text) => {
 };
 const cleanError = (err) => String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
-const state = { busy: false, tools: new Map(), approvals: [], saved: [], skills: [], activeSkill: null };
-
-const WELCOME = `# 사례관리 비서실
-
-왼쪽 업무를 누르면 요청하는 방법이 여기에 나옵니다. 요청은 아래 입력창에 직접 적어 주세요.
-
-- 실적 입력: 하루치 실적을 한 번에 적으면 웹앱에 바로 저장합니다
-- 일정: 구글 캘린더에 바로 등록·수정합니다
-- 저장한 실적은 아래 [보기·고치기]에서 확인하고, 시트에서 고칠 수 있습니다`;
+// agent: 지금 고른 비서(스킬 이름). 없으면 기본 비서. 화면의 도트 캐릭터가 이걸 따라 바뀐다
+const state = { busy: false, tools: new Map(), approvals: [], saved: [], skills: [], agent: null };
 
 function scrollDown() {
-  $('messages').scrollTop = $('messages').scrollHeight;
+  $('stage').scrollTop = $('stage').scrollHeight;
+}
+
+// 대화가 시작되면 가운데 환영 화면(큰 캐릭터)을 숨긴다
+function syncHero() {
+  $('hero').hidden = $('messages').childElementCount > 0;
 }
 
 function addMessage(role, text) {
-  const m = el('div', `msg msg-${role}`, text);
-  $('messages').appendChild(m);
+  let node;
+  if (role === 'assistant') {
+    node = el('div', 'msg-row');
+    const avatar = el('span', 'msg-avatar');
+    avatar.appendChild(renderSprite(state.agent, 30));
+    node.appendChild(avatar);
+    node.appendChild(el('div', 'msg msg-assistant', text));
+  } else {
+    node = el('div', `msg msg-${role}`, text);
+  }
+  $('messages').appendChild(node);
+  syncHero();
   scrollDown();
-  return m;
+  return node;
+}
+
+// 스킬 설명의 첫 문장만 (화면 위 역할 줄)
+function roleOf(skill) {
+  const first = String(skill.description || '').split(/[.。]\s/)[0].replace(/^[^.]*비서\.\s*/, '');
+  return first.length > 70 ? `${first.slice(0, 70)}…` : first;
+}
+
+/** 지금 일할 비서를 바꾼다: 위 이름표·가운데 캐릭터·생각 중 표시·답변 옆 얼굴 */
+function setAgent(skill) {
+  state.agent = skill ? skill.name : null;
+  const ch = characterFor(state.agent);
+  $('agentAvatar').replaceChildren(renderSprite(state.agent, 30));
+  $('agentName').textContent = skill ? `${skill.label} · ${ch.name}` : `사례관리 ${ch.name}`;
+  $('agentRole').textContent = skill ? roleOf(skill) : '무엇이든 물어보세요';
+  $('heroSprite').replaceChildren(renderSprite(state.agent, 120));
+  $('heroTitle').textContent = skill ? `${skill.label} 담당 ${ch.name}예요` : '무엇을 도와드릴까요?';
+  $('heroSub').textContent = skill
+    ? '아래 사용 방법을 보고, 채팅창에 요청을 적어 주세요.'
+    : '왼쪽에서 비서를 고르면 사용 방법이 나와요. 요청은 아래 채팅창에 적어 주세요.';
+  $('thinkingAvatar').replaceChildren(renderSprite(state.agent, 22));
+  document.documentElement.style.setProperty('--agent', ch.body);
+  document.querySelectorAll('.skill').forEach((b) => b.classList.toggle('active', b.dataset.name === state.agent));
 }
 
 function setBusy(busy) {
@@ -49,18 +80,15 @@ function useExample(text) {
 }
 
 // ── 도움말 ──────────────────────────────────────────────────────
-function showHelp(text, skillName) {
-  state.activeSkill = skillName || null;
-  renderHelp($('helpBody'), text, useExample);
+function showHelp(skill) {
+  setAgent(skill);
+  renderHelp($('helpBody'), skill.help, useExample);
   $('help').hidden = false;
-  $('help').scrollTop = 0;
-  document.querySelectorAll('.skill').forEach((b) => b.classList.toggle('active', b.dataset.name === skillName));
+  $('stage').scrollTop = 0;
 }
 
 $('helpClose').addEventListener('click', () => {
   $('help').hidden = true;
-  state.activeSkill = null;
-  document.querySelectorAll('.skill').forEach((b) => b.classList.remove('active'));
 });
 
 async function loadSkills() {
@@ -73,9 +101,14 @@ async function loadSkills() {
     b.type = 'button';
     b.dataset.name = s.name;
     b.title = '사용 방법 보기';
-    b.appendChild(el('span', 'skill-icon', s.icon));
-    b.appendChild(el('span', 'skill-label', s.label));
-    b.addEventListener('click', () => showHelp(s.help, s.name));
+    const icon = el('span', 'skill-icon');
+    icon.appendChild(renderSprite(s.name, 26));
+    b.appendChild(icon);
+    const text = el('span', 'skill-text');
+    text.appendChild(el('span', 'skill-label', s.label));
+    text.appendChild(el('span', 'skill-sub', characterFor(s.name).name));
+    b.appendChild(text);
+    b.addEventListener('click', () => showHelp(s));
     box.appendChild(b);
   }
 }
@@ -245,7 +278,9 @@ $('newChat').addEventListener('click', async () => {
   await window.office.newChat();
   $('messages').textContent = '';
   state.tools.clear();
-  showHelp(WELCOME, null);
+  $('help').hidden = true;
+  setAgent(null);
+  syncHero();
   $('input').focus();
 });
 $('openFolder').addEventListener('click', () => window.office.openOfficeFolder());
@@ -481,6 +516,7 @@ $('openSettings').addEventListener('click', async () => {
   $('setPerfUrl').value = s.perfUrl;
   $('setPerfSheetUrl').value = s.perfSheetUrl || '';
   $('setPerfHidden').checked = s.perfHidden !== false;
+  $('setAutoUpdate').value = s.autoUpdate || 'idle';
   $('setHopePhone').value = s.hopePhone || '';
   $('setHopeProxy').value = s.hopeProxy || '';
   $('setHopePort').value = s.hopePort || 9222;
@@ -510,6 +546,7 @@ $('settingsSave').addEventListener('click', async () => {
       perfUrl: $('setPerfUrl').value,
       perfSheetUrl: $('setPerfSheetUrl').value,
       perfHidden: $('setPerfHidden').checked,
+      autoUpdate: $('setAutoUpdate').value,
       hopePhone: $('setHopePhone').value,
       hopeProxy: $('setHopeProxy').value,
       hopePort: Number($('setHopePort').value),
@@ -558,6 +595,9 @@ async function init() {
   const s = await window.office.getSettings();
   $('modelQuick').value = s.model || '';
   await loadSkills();
-  if (!state.activeSkill && !$('messages').childElementCount) showHelp(WELCOME, null);
+  $('brandSprite').replaceChildren(renderSprite(null, 34));
+  const current = state.skills.find((x) => x.name === state.agent);
+  setAgent(current || null);
+  syncHero();
 }
 init();
