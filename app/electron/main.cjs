@@ -86,6 +86,24 @@ function provisionOffice() {
   if (!fs.existsSync(officeJson)) fs.copyFileSync(path.join(dir, 'config', 'office.example.json'), officeJson);
 }
 
+const DEFAULT_APP_NAME = '사례관리 비서실';
+const APP_NAME_MAX = 20;
+const AGENT_NAME_MAX = 12;
+
+/** 이름 설정 정리: 앱 이름 20자, 비서 이름 12자까지. 빈 칸은 기본 이름 */
+function normalizeNames(raw) {
+  const clean = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, max) : '');
+  const out = { app: clean(raw && raw.app, APP_NAME_MAX), agents: {} };
+  const agents = raw && raw.agents && typeof raw.agents === 'object' ? raw.agents : {};
+  for (const [key, value] of Object.entries(agents)) {
+    const name = clean(value, AGENT_NAME_MAX);
+    if (/^[a-z0-9-]{1,40}$/.test(key) && name) out.agents[key] = name;
+  }
+  return out;
+}
+
+const appName = () => loadSettings().names.app || DEFAULT_APP_NAME;
+
 function loadSettings() {
   let saved = {};
   try {
@@ -111,6 +129,7 @@ function loadSettings() {
     hopeProxy: typeof saved.hopeProxy === 'string' ? saved.hopeProxy : '',
     autoUpdate: saved.autoUpdate === 'onquit' ? 'onquit' : 'idle', // 기본: 받으면 쉬는 때 바로 설치
     deskPet: saved.deskPet !== false, // 기본: 닫거나 최소화하면 바탕화면 캐릭터로
+    names: normalizeNames(saved.names), // 설정 → 이름: 앱 이름·비서 이름 (비우면 기본 이름)
     gallery: { team: saved.gallery && typeof saved.gallery.team === 'string' && saved.gallery.team.trim() ? saved.gallery.team.trim() : DEFAULT_TEAM },
   };
 }
@@ -212,6 +231,7 @@ function saveSettings(next) {
     hopeProxy: typeof next.hopeProxy === 'string' ? next.hopeProxy.trim().slice(0, 20) : cur.hopeProxy,
     autoUpdate: next.autoUpdate === 'onquit' || next.autoUpdate === 'idle' ? next.autoUpdate : cur.autoUpdate,
     deskPet: typeof next.deskPet === 'boolean' ? next.deskPet : cur.deskPet,
+    names: next.names && typeof next.names === 'object' ? normalizeNames(next.names) : cur.names,
     gallery: { team: next.gallery && typeof next.gallery.team === 'string' ? next.gallery.team.trim().replace(/^\[|\]$/g, '').slice(0, 20) || DEFAULT_TEAM : cur.gallery.team },
   };
   if (!(Number.isInteger(merged.hopePort) && merged.hopePort > 1024 && merged.hopePort < 65536)) throw new Error('희망이음 디버깅 포트는 1025~65535 사이 숫자입니다');
@@ -486,7 +506,7 @@ function quitApp() {
 function setupTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'build', 'icon.png')).resize({ width: 16, height: 16 });
   tray = new Tray(icon);
-  tray.setToolTip('사례관리 비서실');
+  tray.setToolTip(appName());
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '비서실 열기', click: openMain },
     { label: '바탕화면 캐릭터 보이기', click: () => deskPet && deskPet.show() },
@@ -579,7 +599,7 @@ function finishScheduled(s, ok) {
     // 기록 실패는 무시
   }
   if (Notification.isSupported()) {
-    new Notification({ title: '사례관리 비서실', body: ok ? `예약 '${s.name}'을 마쳤습니다. 앱에서 결과를 확인하세요.` : `예약 '${s.name}'이 끝나지 못했습니다. 앱을 확인하세요.` }).show();
+    new Notification({ title: appName(), body: ok ? `예약 '${s.name}'을 마쳤습니다. 앱에서 결과를 확인하세요.` : `예약 '${s.name}'이 끝나지 못했습니다. 앱을 확인하세요.` }).show();
   }
 }
 
@@ -602,7 +622,7 @@ function createWindow() {
     height: 780,
     minWidth: 760,
     minHeight: 520,
-    title: '사례관리 비서실',
+    title: appName(),
     backgroundColor: '#07080f',
     // 어두운 화면에 맞춰 기본 흰 제목 표시줄 대신 창 버튼만 겹쳐 그린다 (끌기 영역은 화면의 .titlebar)
     titleBarStyle: 'hidden',
@@ -684,6 +704,7 @@ function registerIpc() {
   ipcMain.handle('settings:get', () => ({ ...loadSettings(), approvalCategories: CATEGORIES }));
   ipcMain.handle('settings:save', async (_e, next) => {
     const saved = saveSettings(next || {});
+    if (tray) tray.setToolTip(appName()); // 이름을 바꾸면 트레이 글자도 바로
     if (next && Array.isArray(next.schedules)) {
       saved.warnings = [...(saved.warnings || []), ...(await syncTasks(saved.schedules, launchInfo()))];
     }
@@ -804,7 +825,7 @@ function installWhenIdle(version) {
       return;
     }
     if (Notification.isSupported()) {
-      new Notification({ title: '사례관리 비서실', body: `새 버전 ${version}을 설치하고 다시 켭니다.` }).show();
+      new Notification({ title: appName(), body: `새 버전 ${version}을 설치하고 다시 켭니다.` }).show();
     }
     sendEvent({ kind: 'notice', text: `⬆️ 새 버전 ${version}을 설치하고 곧 다시 켭니다.` });
     setTimeout(() => {
@@ -841,7 +862,7 @@ app.whenReady().then(async () => {
     requestSaveApproval: (info) => askApproval({ kind: 'record_save', ...info }),
     onLoginNeeded: () => {
       sendEvent({ kind: 'notice', text: '🔐 희망이음 로그인이 필요합니다. 크롬 창에서 공동인증서 또는 간편인증으로 로그인해 주세요.' });
-      if (Notification.isSupported()) new Notification({ title: '사례관리 비서실', body: '희망이음 로그인이 필요합니다. 크롬 창에서 로그인해 주세요.' }).show();
+      if (Notification.isSupported()) new Notification({ title: appName(), body: '희망이음 로그인이 필요합니다. 크롬 창에서 로그인해 주세요.' }).show();
     },
     onSaved: () => {},
   });

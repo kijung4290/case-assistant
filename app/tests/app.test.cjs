@@ -305,3 +305,17 @@ test('사진 첨부 저장: 9장·확장자·용량 검사, 앱이 이름을 새
     fs.rmSync(office, { recursive: true, force: true });
   }
 });
+
+test('비서 이름 바꾸기: 설정 이름이 먼저, 비우면 기본 이름', () => {
+  const { characterFor, setCharacterNames, defaultCharacterName } = require('../renderer/sprites.js');
+  setCharacterNames({ 'performance-entry': '숫자왕', default: '도우미' });
+  assert.equal(characterFor('performance-entry').name, '숫자왕');
+  assert.equal(characterFor('performance-entry').body, '#4fbf8a'); // 색·소품은 그대로
+  assert.equal(characterFor('calendar-entry').name, '일정이');
+  assert.equal(characterFor(null).name, '도우미');
+  assert.equal(characterFor('없는-비서').name, '도우미');
+  assert.equal(defaultCharacterName('performance-entry'), '실적이');
+  setCharacterNames(null);
+  assert.equal(characterFor('performance-entry').name, '실적이');
+  assert.equal(characterFor(null).name, '사례관리 비서');
+});

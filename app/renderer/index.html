@@ -7,14 +7,14 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="titlebar"><span class="titlebar-text">사례관리 비서실 · Agent</span></div>
+  <div class="titlebar"><span id="titlebarText" class="titlebar-text">사례관리 비서실 · Agent</span></div>
   <div class="glow glow-a" aria-hidden="true"></div>
   <div class="glow glow-b" aria-hidden="true"></div>
   <aside class="sidebar">
     <div class="brand">
       <span id="brandSprite" class="brand-sprite" aria-hidden="true"></span>
       <div>
-        <h1>사례관리 비서실</h1>
+        <h1 id="brandName">사례관리 비서실</h1>
         <span class="brand-sub">CASE · AGENT <span class="live-dot" aria-hidden="true"></span> online</span>
       </div>
     </div>
@@ -111,6 +111,7 @@
     <h2>설정</h2>
     <nav class="tabs" role="tablist">
       <button type="button" class="tab active" data-tab="tabBasic">기본</button>
+      <button type="button" class="tab" data-tab="tabNames">이름</button>
       <button type="button" class="tab" data-tab="tabSheets">데이터 연결 (구글 시트)</button>
       <button type="button" class="tab" data-tab="tabTemplates">양식 연결 (한글)</button>
       <button type="button" class="tab" data-tab="tabPerf">실적 웹앱</button>
@@ -156,6 +157,17 @@
       <label class="field">claude.exe 경로 (비우면 자동으로 찾음)
         <input id="setClaudePath" type="text">
       </label>
+    </section>
+
+    <section id="tabNames" class="tab-panel" hidden>
+      <p class="muted">화면에 보이는 이름만 바뀝니다(하는 일·규칙은 그대로). 비워 두면 기본 이름을 씁니다.</p>
+      <label class="field">앱 이름 (20자까지)
+        <input id="setAppName" type="text" maxlength="20" placeholder="사례관리 비서실">
+      </label>
+      <table class="grid names-table">
+        <thead><tr><th></th><th>하는 일</th><th>비서 이름 (12자까지)</th></tr></thead>
+        <tbody id="nameRows"></tbody>
+      </table>
     </section>
 
     <section id="tabSheets" class="tab-panel" hidden>

@@ -355,3 +355,8 @@ body.empty .composer textarea { min-height: 120px; font-size: 16px; }
 .gallery-body { max-height: 220px; overflow-y: auto; white-space: pre-wrap; }
 .warn-line { margin: 10px 0 0; padding: 8px 12px; border-radius: 10px; font-size: 13px; color: #fcd34d; background: rgba(251, 191, 36, .08); border: 1px solid rgba(251, 191, 36, .25); }
 .sub-title { margin: 18px 0 6px; font-size: 13px; color: var(--muted); }
+
+/* 설정 → 이름 */
+.names-table td { vertical-align: middle; }
+.names-table .name-face { width: 36px; }
+.names-table input { width: 100%; }

@@ -77,7 +77,7 @@ function setAgent(skill) {
   window.office.agentChanged(state.agent || ''); // 바탕화면 캐릭터도 같은 비서로
   const ch = characterFor(state.agent);
   $('agentAvatar').replaceChildren(renderSprite(state.agent, 30));
-  $('agentName').textContent = skill ? `${ch.name} (${skill.label})` : `사례관리 ${ch.name}`;
+  $('agentName').textContent = skill ? `${ch.name} (${skill.label})` : ch.name;
   $('agentRole').textContent = skill ? roleOf(skill) : '무엇이든 물어보세요';
   $('heroSprite').replaceChildren(renderSprite(state.agent, 120));
   $('heroTitle').textContent = skill ? `${skill.label} 담당 ${ch.name}예요` : '무엇을 도와드릴까요?';
@@ -704,6 +704,8 @@ $('openSettings').addEventListener('click', async () => {
   $('setPerfHidden').checked = s.perfHidden !== false;
   $('setAutoUpdate').value = s.autoUpdate || 'idle';
   $('setDeskPet').checked = s.deskPet !== false;
+  $('setAppName').value = (s.names && s.names.app) || '';
+  renderNameRows(s.names);
   $('setHopePhone').value = s.hopePhone || '';
   $('setHopeProxy').value = s.hopeProxy || '';
   $('setHopePort').value = s.hopePort || 9222;
@@ -738,6 +740,7 @@ $('settingsSave').addEventListener('click', async () => {
       perfHidden: $('setPerfHidden').checked,
       autoUpdate: $('setAutoUpdate').value,
       deskPet: $('setDeskPet').checked,
+      names: collectNames(),
       hopePhone: $('setHopePhone').value,
       hopeProxy: $('setHopeProxy').value,
       hopePort: Number($('setHopePort').value),
@@ -751,12 +754,12 @@ $('settingsSave').addEventListener('click', async () => {
         ? { name: name.value, source: source.value, skill: skill.value, purpose: purpose.value } : null)),
       schedules: collectSchedules(),
     });
+    await init(); // 이름·업무 목록 등 저장한 값을 화면에 바로 반영 (확인할 점이 있어도)
     if (saved.warnings && saved.warnings.length) {
       $('settingsMsg').textContent = `저장했습니다. 확인할 점: ${saved.warnings.join(' / ')}`;
       return;
     }
     $('settings').close();
-    await init();
   } catch (err) {
     $('settingsMsg').textContent = cleanError(err);
   }
@@ -775,6 +778,51 @@ $('updateInstall').addEventListener('click', async () => {
   }
 });
 
+// ── 이름 (설정 → 이름) ──────────────────────────────────────────
+const DEFAULT_APP_NAME = '사례관리 비서실';
+
+function applyNames(s) {
+  const names = (s && s.names) || {};
+  setCharacterNames(names.agents || {});
+  const appName = names.app || DEFAULT_APP_NAME;
+  document.title = appName;
+  $('titlebarText').textContent = `${appName} · Agent`;
+  $('brandName').textContent = appName;
+}
+
+function renderNameRows(names) {
+  const body = $('nameRows');
+  body.textContent = '';
+  const agents = (names && names.agents) || {};
+  const rows = [{ name: 'default', label: '기본 비서 (비서를 고르지 않았을 때)' }, ...state.skills];
+  for (const r of rows) {
+    const tr = el('tr');
+    const face = el('td', 'name-face');
+    face.appendChild(renderSprite(r.name === 'default' ? null : r.name, 26));
+    tr.appendChild(face);
+    tr.appendChild(el('td', '', r.label));
+    const td = el('td');
+    const input = el('input');
+    input.type = 'text';
+    input.maxLength = 12;
+    input.dataset.key = r.name;
+    input.placeholder = defaultCharacterName(r.name === 'default' ? null : r.name);
+    input.value = agents[r.name] || '';
+    td.appendChild(input);
+    tr.appendChild(td);
+    body.appendChild(tr);
+  }
+}
+
+function collectNames() {
+  const agents = {};
+  for (const input of $('nameRows').querySelectorAll('input[data-key]')) {
+    const v = input.value.trim();
+    if (v) agents[input.dataset.key] = v;
+  }
+  return { app: $('setAppName').value.trim(), agents };
+}
+
 // ── 시작 ────────────────────────────────────────────────────────
 async function init() {
   const st = await window.office.status();
@@ -786,6 +834,7 @@ async function init() {
   $('appVersion').textContent = st.version ? `버전 ${st.version}` : '';
   const s = await window.office.getSettings();
   $('modelQuick').value = s.model || '';
+  applyNames(s);
   await loadSkills();
   $('brandSprite').replaceChildren(renderSprite(null, 34));
   const current = state.skills.find((x) => x.name === state.agent);
