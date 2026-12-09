@@ -118,6 +118,38 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {} },
     route: '/hope/save',
   },
+  {
+    name: 'gallery_status',
+    description: '복지관 홈페이지 관리자(포토갤러리) 연결·로그인 상태를 확인한다. 로그인 화면이면 앱이 저장한 계정으로 로그인해 보고, 안 되면 크롬 창을 띄워 사용자에게 로그인을 부탁한다(비밀번호를 묻거나 받지 않는다).',
+    inputSchema: { type: 'object', properties: {} },
+    route: '/gallery/status',
+  },
+  {
+    name: 'gallery_wait_login',
+    description: '사용자가 홈페이지 관리자에 로그인할 때까지 기다린다(최대 waitSeconds초, 기본 300).',
+    inputSchema: { type: 'object', properties: { waitSeconds: { type: 'integer', description: '최대 대기 초 (10~600)' } } },
+    route: '/gallery/wait_login',
+  },
+  {
+    name: 'gallery_fill',
+    description: '홈페이지 [자료실>포토갤러리] 글쓰기 화면을 열어 제목·본문·사진을 채운다. 등록하지 않는다. 제목이 [로 시작하지 않으면 앞에 [설정 팀명]을 붙인다. 사진은 대화 끝의 [첨부 사진 N장] 줄에 있는 경로를 그대로 넘긴다(1~9장).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: '글 제목. 예: "김장나눔 진행" 또는 "[행복2팀] 김장나눔 진행"' },
+        body: { type: 'string', description: '본문 평문. 줄마다 "1. 프로그램명 : …" 형식, 빈 줄은 문단 사이. 이용자 이름·연락처 금지' },
+        photos: { type: 'array', items: { type: 'string' }, description: '[첨부 사진] 줄의 절대 경로들 (첨부 순서대로)' },
+      },
+      required: ['title', 'body', 'photos'],
+    },
+    route: '/gallery/fill',
+  },
+  {
+    name: 'gallery_post',
+    description: '방금 gallery_fill로 채운 포토갤러리 글을 등록한다. 설정 → 승인 방식의 "홈페이지 갤러리 등록"(기본: 확인)에 따라 사용자 확인 창을 띄운다. 등록되면 글 번호·공개 주소를 돌려주고, 앱이 첨부 사진 임시 폴더를 지운다.',
+    inputSchema: { type: 'object', properties: {} },
+    route: '/gallery/post',
+  },
 ];
 
 function callBridge(route, body) {

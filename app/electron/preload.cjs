@@ -12,7 +12,10 @@ function subscribe(channel, cb) {
 contextBridge.exposeInMainWorld('office', {
   status: () => ipcRenderer.invoke('app:status'),
   listSkills: () => ipcRenderer.invoke('skills:list'),
-  send: (text) => ipcRenderer.invoke('chat:send', String(text)),
+  // images(선택): [{ name, type, data: Uint8Array }] — 포토갤러리용 사진 첨부. 기존 send(text)는 그대로 동작
+  send: (text, images) => ipcRenderer.invoke('chat:send', String(text), Array.isArray(images)
+    ? images.slice(0, 9).map((i) => ({ name: String(i.name || ''), type: String(i.type || ''), data: i.data instanceof Uint8Array ? i.data : new Uint8Array(0) }))
+    : undefined),
   newChat: () => ipcRenderer.invoke('chat:new'),
   stop: () => ipcRenderer.invoke('chat:stop'),
   respondApproval: (id, allow) => ipcRenderer.invoke('approval:respond', { id: String(id), allow: allow === true }),
@@ -25,6 +28,10 @@ contextBridge.exposeInMainWorld('office', {
   runScheduleNow: (id) => ipcRenderer.invoke('schedule:run-now', String(id)),
   perfLogin: () => ipcRenderer.invoke('perf:login'),
   hopeLogin: () => ipcRenderer.invoke('hope:login'),
+  galleryLogin: () => ipcRenderer.invoke('gallery:login'),
+  galleryAccount: () => ipcRenderer.invoke('gallery:account'),
+  galleryAccountSave: (user, password) => ipcRenderer.invoke('gallery:account-save', String(user), String(password)),
+  galleryAccountRemove: () => ipcRenderer.invoke('gallery:account-remove'),
   onUpdateReady: (cb) => subscribe('update:ready', cb),
   installUpdate: () => ipcRenderer.invoke('update:install'),
   agentChanged: (name) => ipcRenderer.send('agent:changed', name ? String(name) : ''),

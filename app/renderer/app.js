@@ -141,15 +141,105 @@ async function loadSkills() {
   }
 }
 
+// ── 사진 첨부 (포토갤러리) ───────────────────────────────────────
+const MAX_ATTACH = 9;
+const ATTACH_MAX_BYTES = 20 * 1024 * 1024;
+const ATTACH_TYPES = ['image/jpeg', 'image/png', 'image/gif'];
+state.attachments = []; // { file, url }
+
+function renderAttachments() {
+  const box = $('attachments');
+  box.textContent = '';
+  box.hidden = !state.attachments.length;
+  state.attachments.forEach((a, i) => {
+    const item = el('div', 'attach-item');
+    const img = el('img');
+    img.src = a.url;
+    img.alt = a.file.name;
+    const x = el('button', 'attach-remove', '×');
+    x.type = 'button';
+    x.title = '빼기';
+    x.setAttribute('aria-label', `${a.file.name} 빼기`);
+    x.addEventListener('click', () => {
+      URL.revokeObjectURL(a.url);
+      state.attachments.splice(i, 1);
+      renderAttachments();
+    });
+    item.append(img, x);
+    box.appendChild(item);
+  });
+  if (state.attachments.length) box.appendChild(el('span', 'attach-count', `사진 ${state.attachments.length}/${MAX_ATTACH}장`));
+}
+
+function addFiles(list) {
+  const files = Array.from(list || []).filter((f) => f && f.type && f.type.startsWith('image/'));
+  const bad = files.filter((f) => !ATTACH_TYPES.includes(f.type));
+  const big = files.filter((f) => f.size > ATTACH_MAX_BYTES);
+  const ok = files.filter((f) => ATTACH_TYPES.includes(f.type) && f.size <= ATTACH_MAX_BYTES);
+  const room = MAX_ATTACH - state.attachments.length;
+  if (bad.length) addMessage('system', `jpg·png·gif 사진만 첨부할 수 있습니다 (${bad.map((f) => f.name).join(', ')})`);
+  if (big.length) addMessage('system', '20MB가 넘는 사진은 뺐습니다.');
+  if (ok.length > room) addMessage('system', `사진은 ${MAX_ATTACH}장까지입니다. ${ok.length - Math.max(0, room)}장은 넣지 않았습니다.`);
+  for (const file of ok.slice(0, Math.max(0, room))) state.attachments.push({ file, url: URL.createObjectURL(file) });
+  renderAttachments();
+}
+
+function clearAttachments() {
+  for (const a of state.attachments) URL.revokeObjectURL(a.url);
+  state.attachments = [];
+  renderAttachments();
+}
+
+$('attach').addEventListener('click', () => $('attachInput').click());
+$('attachInput').addEventListener('change', (e) => {
+  addFiles(e.target.files);
+  e.target.value = '';
+});
+$('input').addEventListener('paste', (e) => {
+  const files = Array.from(e.clipboardData ? e.clipboardData.files : []);
+  if (files.length) {
+    e.preventDefault();
+    addFiles(files);
+  }
+});
+for (const target of [$('composer'), $('attachments')]) {
+  target.addEventListener('dragover', (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
+      e.preventDefault();
+      $('composer').classList.add('drop');
+    }
+  });
+  target.addEventListener('dragleave', () => $('composer').classList.remove('drop'));
+  target.addEventListener('drop', (e) => {
+    e.preventDefault();
+    $('composer').classList.remove('drop');
+    addFiles(e.dataTransfer.files);
+  });
+}
+// 창 다른 곳에 떨어뜨려도 사진이 열리며 화면이 바뀌지 않게
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
+
+async function attachmentPayload() {
+  return Promise.all(state.attachments.map(async (a) => ({ name: a.file.name, type: a.file.type, data: new Uint8Array(await a.file.arrayBuffer()) })));
+}
+
 async function send(text) {
   const prompt = String(text || '').trim();
-  if (!prompt || state.busy) return;
+  const count = state.attachments.length;
+  if ((!prompt && !count) || state.busy) return;
   $('help').hidden = true; // 요청을 보내면 도움말은 접는다 (업무 버튼으로 다시 열 수 있음)
-  addMessage('user', prompt);
+  addMessage('user', count ? `${prompt}${prompt ? '\n' : ''}📎 사진 ${count}장` : prompt);
   $('input').value = '';
   setBusy(true);
   try {
-    await window.office.send(prompt);
+    if (count) {
+      const images = await attachmentPayload();
+      clearAttachments();
+      await window.office.send(prompt || '포토갤러리에 올려줘', images);
+    } else {
+      await window.office.send(prompt);
+    }
   } catch (err) {
     addMessage('error', cleanError(err));
     setBusy(false);
@@ -240,7 +330,31 @@ window.office.onApprovalCancelAll(() => {
 function showApproval(req) {
   const body = $('approvalBody');
   body.textContent = '';
-  if (req.kind === 'perf_save' || req.kind === 'record_save') {
+  if (req.kind === 'gallery_post') {
+    $('approvalTitle').textContent = '홈페이지 포토갤러리에 등록할까요?';
+    body.appendChild(el('p', 'muted', '복지관 홈페이지에 공개됩니다. 크롬 글쓰기 화면에 실제로 채운 내용입니다.'));
+    const table = el('table', 'kv');
+    for (const [k, v] of [['제목', req.title], ['사진', `${req.count}장`]]) {
+      const tr = el('tr');
+      tr.appendChild(el('th', '', k));
+      tr.appendChild(el('td', '', v || ''));
+      table.appendChild(tr);
+    }
+    body.appendChild(table);
+    const thumbs = el('div', 'thumbs');
+    for (const src of req.thumbs || []) {
+      if (!/^data:image\//.test(src)) continue;
+      const img = el('img');
+      img.src = src;
+      img.alt = '첨부 사진';
+      thumbs.appendChild(img);
+    }
+    body.appendChild(thumbs);
+    body.appendChild(el('pre', 'code gallery-body', req.body || ''));
+    body.appendChild(el('p', 'warn-line', '⚠️ 얼굴이 나온 이용자의 초상권 동의를 확인하셨나요?'));
+    $('approvalAllow').textContent = '등록';
+    $('approvalDeny').textContent = '취소';
+  } else if (req.kind === 'perf_save' || req.kind === 'record_save') {
     $('approvalTitle').textContent = req.title || '이 실적을 저장할까요?';
     body.appendChild(el('p', 'muted', '지금 웹앱 칸에 실제로 들어간 내용입니다.'));
     const table = el('table', 'kv');
@@ -520,6 +634,49 @@ $('hopeLogin').addEventListener('click', async () => {
     $('hopeLoginMsg').textContent = cleanError(err);
   }
 });
+// ── 포토갤러리 설정: 계정은 Windows 자격 증명 관리자에 (비밀번호는 화면으로 다시 오지 않음) ──
+async function refreshGalleryAccount() {
+  $('galleryPass').value = '';
+  try {
+    const r = await window.office.galleryAccount();
+    $('galleryUser').value = r.user || '';
+    $('galleryAccountState').textContent = r.user ? `저장됨: ${r.user} (비밀번호는 보이지 않습니다)` : '저장된 계정이 없습니다. 저장하지 않으면 로그인은 크롬 창에서 직접 합니다.';
+  } catch (err) {
+    $('galleryAccountState').textContent = cleanError(err);
+  }
+}
+$('galleryAccountSave').addEventListener('click', async () => {
+  const user = $('galleryUser').value.trim();
+  const pass = $('galleryPass').value;
+  if (!user || !pass) {
+    $('galleryMsg').textContent = '아이디와 비밀번호를 모두 적어 주세요.';
+    return;
+  }
+  try {
+    await window.office.galleryAccountSave(user, pass);
+    $('galleryMsg').textContent = '저장했습니다.';
+  } catch (err) {
+    $('galleryMsg').textContent = cleanError(err);
+  }
+  refreshGalleryAccount();
+});
+$('galleryAccountRemove').addEventListener('click', async () => {
+  try {
+    await window.office.galleryAccountRemove();
+    $('galleryMsg').textContent = '지웠습니다.';
+  } catch (err) {
+    $('galleryMsg').textContent = cleanError(err);
+  }
+  refreshGalleryAccount();
+});
+$('galleryLogin').addEventListener('click', async () => {
+  $('galleryMsg').textContent = '여는 중…';
+  try {
+    $('galleryMsg').textContent = (await window.office.galleryLogin()).text;
+  } catch (err) {
+    $('galleryMsg').textContent = cleanError(err);
+  }
+});
 $('perfLogin').addEventListener('click', async () => {
   $('perfLoginMsg').textContent = '여는 중…';
   // 방금 고친 주소로 열 수 있게 주소만 먼저 저장한다
@@ -550,6 +707,9 @@ $('openSettings').addEventListener('click', async () => {
   $('setHopeProxy').value = s.hopeProxy || '';
   $('setHopePort').value = s.hopePort || 9222;
   $('hopeLoginMsg').textContent = '';
+  $('setGalleryTeam').value = (s.gallery && s.gallery.team) || '행복2팀';
+  $('galleryMsg').textContent = '';
+  refreshGalleryAccount();
   renderApprovalRows(s.approvalCategories || [], s.approvals || {});
   $('perfLoginMsg').textContent = '';
   $('setOfficeDir').value = s.officeDir;
@@ -580,6 +740,7 @@ $('settingsSave').addEventListener('click', async () => {
       hopePhone: $('setHopePhone').value,
       hopeProxy: $('setHopeProxy').value,
       hopePort: Number($('setHopePort').value),
+      gallery: { team: $('setGalleryTeam').value },
       approvals: collectApprovals(),
       officeDir: $('setOfficeDir').value,
       claudePath: $('setClaudePath').value,

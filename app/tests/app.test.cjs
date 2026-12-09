@@ -48,7 +48,7 @@ test('claude 실행 인자: 구독·승인 도구·이어 쓰기', () => {
 test('스킬 목록: 비서실 폴더의 스킬이 버튼이 된다', () => {
   const skills = listSkills(OFFICE);
   const names = skills.map((s) => s.name);
-  assert.deepEqual(names, ['performance-entry', 'calendar-entry', 'attendance', 'form-fill', 'case-note']); // app.json order
+  assert.deepEqual(names, ['performance-entry', 'calendar-entry', 'attendance', 'form-fill', 'gallery-post', 'case-note']); // app.json order
   assert.equal(skills[0].icon, '📊');
   // 버튼을 누르면 보여 줄 사용 방법은 HELP.md 고정 글 (모든 업무에 있어야 함)
   for (const s of skills) assert.match(s.help, /^# /, `${s.name} HELP.md`);
@@ -197,7 +197,7 @@ test('MCP 서버: 도구 목록, 승인 전달, 앱 연결이 끊기면 거절(f
       { id: 4, method: 'tools/call', params: { name: 'perf_fill', arguments: { participant: 'a', date: '2026-12-09', gender: '여성' } } },
     ]);
     assert.equal(init.result.serverInfo.name, 'office');
-    assert.deepEqual(list.result.tools.map((t) => t.name), ['approve', 'perf_open', 'perf_options', 'perf_fill', 'perf_save', 'hope_status', 'hope_wait_login', 'hope_fill_vacation', 'hope_fill_trip', 'hope_save']);
+    assert.deepEqual(list.result.tools.map((t) => t.name), ['approve', 'perf_open', 'perf_options', 'perf_fill', 'perf_save', 'hope_status', 'hope_wait_login', 'hope_fill_vacation', 'hope_fill_trip', 'hope_save', 'gallery_status', 'gallery_wait_login', 'gallery_fill', 'gallery_post']);
     assert.deepEqual(JSON.parse(approve.result.content[0].text), { behavior: 'allow', updatedInput: { command: 'x' } });
     assert.equal(approveBody.tool_name, 'Bash');
     assert.equal(fill.result.isError, true);
@@ -208,5 +208,100 @@ test('MCP 서버: 도구 목록, 승인 전달, 앱 연결이 끊기면 거절(f
     assert.equal(JSON.parse(denied.result.content[0].text).behavior, 'deny');
   } finally {
     bridge.close();
+  }
+});
+
+// ── 포토갤러리 ────────────────────────────────────────────────────
+test('포토갤러리 승인: 홈페이지 등록은 web_post, 기본값은 확인(ask)', () => {
+  const { categorize, normalizePolicy, CATEGORIES } = require('../electron/approval-policy.cjs');
+  assert.equal(categorize('mcp__office__gallery_post'), 'web_post');
+  assert.equal(categorize('mcp__office__gallery_fill'), 'other');
+  assert.ok(CATEGORIES.some((c) => c.key === 'web_post'));
+  assert.equal(normalizePolicy({}).web_post, 'ask'); // 저장값이 없으면 확인
+  assert.equal(normalizePolicy({ web_post: 'yes' }).web_post, 'ask'); // 이상한 값도 확인으로
+  assert.equal(normalizePolicy({ web_post: 'auto' }).web_post, 'auto'); // 사용자가 직접 고른 값은 따른다
+  assert.equal(normalizePolicy({}).perf_save, 'auto'); // 다른 종류의 기본값은 그대로 자동
+});
+
+test('포토갤러리 글 정리: 팀명·사진 장수·확장자·위치·개인정보', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const { normalizePost } = require('../electron/gallery-browser.cjs');
+  const office = fs.mkdtempSync(path.join(os.tmpdir(), 'gallery-'));
+  const dir = path.join(office, 'inbox', '갤러리', '20261209_150000');
+  fs.mkdirSync(dir, { recursive: true });
+  const photo = (n, ext = '.jpg') => { const f = path.join(dir, `${n}${ext}`); fs.writeFileSync(f, 'x'); return f; };
+  const opts = { team: '행복2팀', galleryDir: path.join(office, 'inbox', '갤러리') };
+  try {
+    const ok = normalizePost({ title: '김장나눔 진행', body: '1. 프로그램명 : 김장나눔', photos: [photo('01'), photo('02')] }, opts);
+    assert.equal(ok.ok, true, ok.errors.join());
+    assert.equal(ok.value.title, '[행복2팀] 김장나눔 진행');
+    assert.equal(ok.value.photos.length, 2);
+    assert.equal(normalizePost({ title: '[이음팀] 후원', body: 'x', photos: [photo('03')] }, opts).value.title, '[이음팀] 후원'); // 이미 팀명이 있으면 그대로
+    assert.equal(normalizePost({ title: '행사', body: 'x', photos: [photo('04')] }, { ...opts, team: '[행복1팀]' }).value.title, '[행복1팀] 행사');
+    // 사진: 없음 / 10장 / 확장자 / inbox/갤러리 밖 / 없는 파일
+    assert.match(normalizePost({ title: 't', body: 'b', photos: [] }, opts).errors.join(), /사진이 없습니다/);
+    const ten = Array.from({ length: 10 }, (_, i) => photo(`1${i}`));
+    assert.match(normalizePost({ title: 't', body: 'b', photos: ten }, opts).errors.join(), /9장까지/);
+    assert.match(normalizePost({ title: 't', body: 'b', photos: [photo('05', '.bmp')] }, opts).errors.join(), /jpg/);
+    const outside = path.join(office, 'secret.jpg');
+    fs.writeFileSync(outside, 'x');
+    assert.match(normalizePost({ title: 't', body: 'b', photos: [outside] }, opts).errors.join(), /inbox\/갤러리/);
+    assert.match(normalizePost({ title: 't', body: 'b', photos: [path.join(dir, 'nope.jpg')] }, opts).errors.join(), /찾을 수 없습니다/);
+    // 제목·본문 필수, 길이, 공개 게시판에 연락처·주민번호 금지
+    assert.match(normalizePost({ title: '', body: '', photos: [photo('06')] }, opts).errors.join(), /제목.*본문|본문/);
+    assert.match(normalizePost({ title: 'x'.repeat(120), body: 'b', photos: [photo('07')] }, opts).errors.join(), /100자/);
+    assert.match(normalizePost({ title: 't', body: '문의 010-1234-5678', photos: [photo('08')] }, opts).errors.join(), /휴대전화/);
+    assert.match(normalizePost({ title: 't', body: '900101-1234567', photos: [photo('09')] }, opts).errors.join(), /주민등록번호/);
+    assert.equal(normalizePost({ title: 't', body: '2. 일시 : 2026. 12. 9. (수) 10:00~12:00', photos: [photo('20')] }, opts).ok, true); // 날짜·시간은 개인정보로 보지 않음
+  } finally {
+    fs.rmSync(office, { recursive: true, force: true });
+  }
+});
+
+test('포토갤러리 본문: 줄마다 <div>, 빈 줄은 &nbsp;, HTML 이스케이프', () => {
+  const { bodyToHtml } = require('../electron/gallery-browser.cjs');
+  assert.equal(bodyToHtml('1. 프로그램명 : 김장\n5. 내용 :\n\n<b>감사</b> & 나눔\n'), '<div>1. 프로그램명 : 김장</div>\n<div>5. 내용 :</div>\n<div>&nbsp;</div>\n<div>&lt;b&gt;감사&lt;/b&gt; &amp; 나눔</div>');
+  assert.equal(bodyToHtml('\n\n한 줄\r\n'), '<div>한 줄</div>'); // 앞뒤 빈 줄은 없앰, CRLF도 처리
+  assert.equal(bodyToHtml(''), '');
+});
+
+test('포토갤러리 주소: 포토갤러리 글쓰기·보기·로그인만 허용, 새 글 번호 읽기', () => {
+  const { isAllowedUrl, numFromUrl } = require('../electron/gallery-browser.cjs');
+  assert.equal(isAllowedUrl('https://wonjubokji.or.kr/jAdmin/board_list.php?b_id=down3&cmd=write&page=0'), true);
+  assert.equal(isAllowedUrl('https://wonjubokji.or.kr/jAdmin/board_list.php?b_id=down3'), true);
+  assert.equal(isAllowedUrl('https://wonjubokji.or.kr/jAdmin/my_login.php'), true);
+  assert.equal(isAllowedUrl('https://wonjubokji.or.kr/jAdmin/board_list.php?b_id=down3&cmd=delete&num=1'), false);
+  assert.equal(isAllowedUrl('https://wonjubokji.or.kr/jAdmin/board_list.php?b_id=down3&cmd=edit&num=1'), false);
+  assert.equal(isAllowedUrl('https://wonjubokji.or.kr/jAdmin/board_list.php?b_id=sps'), false);
+  assert.equal(isAllowedUrl('http://wonjubokji.or.kr/jAdmin/my_login.php'), false);
+  assert.equal(isAllowedUrl('https://evil.example/jAdmin/my_login.php'), false);
+  assert.equal(numFromUrl('https://wonjubokji.or.kr/jAdmin/board_list.php?b_id=down3&cmd=view&num=2311&page=0'), 2311);
+  assert.equal(numFromUrl('https://wonjubokji.or.kr/jAdmin/board_list.php?b_id=down3'), null);
+});
+
+test('사진 첨부 저장: 9장·확장자·용량 검사, 앱이 이름을 새로 붙임', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const { checkImages, savePhotos, attachmentLine } = require('../electron/photo-inbox.cjs');
+  const img = (name, type = 'image/jpeg', size = 10) => ({ name, type, data: new Uint8Array(size) });
+  assert.equal(checkImages([img('a.jpg'), img('b.png', 'image/png')]).ok, true);
+  assert.match(checkImages(Array.from({ length: 10 }, (_, i) => img(`${i}.jpg`))).errors.join(), /9장까지/);
+  assert.match(checkImages([img('a.bmp', 'image/bmp')]).errors.join(), /jpg·png·gif/);
+  assert.match(checkImages([img('x.exe', '')]).errors.join(), /jpg·png·gif/);
+  assert.match(checkImages([img('a.jpg', 'image/jpeg', 0)]).errors.join(), /빈 파일/);
+  assert.match(checkImages([{ name: 'big.jpg', type: 'image/jpeg', data: { byteLength: 21 * 1024 * 1024 } }]).errors.join(), /20MB/);
+  const office = fs.mkdtempSync(path.join(os.tmpdir(), 'photos-'));
+  try {
+    const now = new Date(2026, 11, 9, 15, 30, 0);
+    const { dir, files } = savePhotos(office, [img('홍길동_얼굴.jpg'), img('b.png', 'image/png')], { now });
+    assert.equal(path.relative(office, dir), path.join('inbox', '갤러리', '20261209_153000'));
+    assert.deepEqual(files.map((f) => path.basename(f)), ['01.jpg', '02.png']); // 원래 이름(이용자 이름일 수 있음)은 쓰지 않는다
+    assert.equal(savePhotos(office, [img('c.jpg')], { now }).dir.endsWith('20261209_153000_2'), true); // 같은 시각이면 새 폴더
+    assert.throws(() => savePhotos(office, [img('a.bmp', 'image/bmp')], { now }), /jpg·png·gif/);
+    assert.equal(attachmentLine(files), `[첨부 사진 2장] ${files[0]} | ${files[1]}`);
+    assert.equal(attachmentLine([]), '');
+  } finally {
+    fs.rmSync(office, { recursive: true, force: true });
   }
 });

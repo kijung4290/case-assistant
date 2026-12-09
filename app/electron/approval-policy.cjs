@@ -9,6 +9,7 @@ const MODES = ['auto', 'ask', 'deny'];
 const CATEGORIES = [
   { key: 'perf_save', label: '실적 저장', hint: '실적 웹앱에 한 건 저장할 때' },
   { key: 'hope_save', label: '희망이음 신청 저장', hint: '희망이음에 휴가·출장 신청을 저장할 때' },
+  { key: 'web_post', label: '홈페이지 갤러리 등록', hint: '복지관 홈페이지 포토갤러리에 글을 올릴 때 (공개)' },
   { key: 'calendar_write', label: '일정 등록·수정', hint: '구글 캘린더에 일정을 넣거나 고칠 때' },
   { key: 'calendar_delete', label: '일정 삭제', hint: '구글 캘린더 일정을 지울 때' },
   { key: 'doc_write', label: '양식 작성 (문서 저장)', hint: '한글 양식을 채워 output 폴더에 저장할 때' },
@@ -20,6 +21,8 @@ const CATEGORIES = [
   { key: 'other', label: '그 밖의 도구', hint: '위에 없는 도구를 쓸 때' },
 ];
 const KEYS = CATEGORIES.map((c) => c.key);
+// 종류별 기본값. 없으면 auto(사용자 결정 2026-12-09). 공개 게시는 확인이 기본이고, auto는 사용자가 설정에서 직접 고를 때만
+const DEFAULTS = { web_post: 'ask' };
 
 const SHEET_WRITE = /(update|append|write|clear|batch|create|delete|insert|copy|move|format|set|add|remove|rename|duplicate|sort|merge|edit|modify|put|replace)/i;
 
@@ -29,6 +32,7 @@ function categorize(toolName, input) {
   const action = name.split('__').pop();
   if (name === 'mcp__office__perf_save') return 'perf_save';
   if (name === 'mcp__office__hope_save') return 'hope_save';
+  if (name === 'mcp__office__gallery_post') return 'web_post';
   if (/calendar/i.test(name)) {
     if (/delete_event$/.test(name)) return 'calendar_delete';
     if (/(create|update)_event$/.test(name)) return 'calendar_write';
@@ -43,12 +47,12 @@ function categorize(toolName, input) {
   return 'other';
 }
 
-/** 저장된 값 정리: 모르는 종류·값은 버리고, 없는 종류는 기본값(auto) */
+/** 저장된 값 정리: 모르는 종류·값은 버리고, 없는 종류는 기본값(DEFAULTS, 없으면 auto) */
 function normalizePolicy(saved) {
   const out = {};
   for (const key of KEYS) {
     const v = saved && saved[key];
-    out[key] = MODES.includes(v) ? v : 'auto';
+    out[key] = MODES.includes(v) ? v : DEFAULTS[key] || 'auto';
   }
   return out;
 }
@@ -58,4 +62,4 @@ function decide(policy, toolName, input) {
   return { key, mode: normalizePolicy(policy)[key] };
 }
 
-module.exports = { CATEGORIES, MODES, categorize, normalizePolicy, decide };
+module.exports = { CATEGORIES, MODES, DEFAULTS, categorize, normalizePolicy, decide };

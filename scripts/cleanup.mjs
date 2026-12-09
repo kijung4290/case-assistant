@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 시스템 입력이 끝난 상담의 메모·초안을 지운다 (PRD 개인정보 보호: 자료 정리).
 // drafts/<코드>_<상담일>_* 파일과, 함께 넘긴 inbox/ 메모 파일만 지운다.
+// 포토갤러리: `--gallery <폴더>`로 inbox/갤러리/<폴더> (앱이 저장한 첨부 사진, 등록을 취소한 경우)를 지운다.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,10 +30,34 @@ export function targets(code, session, extra = []) {
   return [...new Set([...drafts, ...others])];
 }
 
+/** inbox/갤러리/<폴더> 경로 (앱이 붙인 이름 YYYYMMDD_HHmmss[_n]만) */
+export function galleryTarget(name) {
+  const folder = String(name || '').replace(/^inbox[\\/]갤러리[\\/]/, '').replace(/[\\/]+$/, '');
+  if (!/^\d{8}_\d{6}(_\d{1,3})?$/.test(folder)) throw new Error(`앱이 만든 사진 폴더 이름(YYYYMMDD_HHmmss)이 아닙니다: ${name}`);
+  return path.join(ROOT, 'inbox', '갤러리', folder);
+}
+
 function main(argv) {
+  if (argv[2] === '--gallery') {
+    try {
+      const dir = galleryTarget(argv[3]);
+      if (!fs.existsSync(dir)) {
+        console.log('지울 사진 폴더가 없습니다');
+        return 0;
+      }
+      // 사진 폴더는 한 단계뿐이다. fs.rmSync(recursive)는 Node 23에서 한글 경로에 멈추는 문제가 있어 하나씩 지운다
+      for (const name of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, name));
+      fs.rmdirSync(dir);
+      console.log(`지움: ${path.relative(ROOT, dir)}`);
+      return 0;
+    } catch (err) {
+      console.error(`오류: ${err.message}`);
+      return 1;
+    }
+  }
   const [code, session, ...extra] = argv.slice(2);
   if (!code || !session) {
-    console.error('사용법: node scripts/cleanup.mjs <구분 코드> <상담일 YYYY-MM-DD> [inbox/메모파일 ...]');
+    console.error('사용법: node scripts/cleanup.mjs <구분 코드> <상담일 YYYY-MM-DD> [inbox/메모파일 ...]\n       node scripts/cleanup.mjs --gallery <inbox/갤러리 폴더 이름>');
     return 2;
   }
   try {

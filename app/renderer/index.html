@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'">
   <title>사례관리 비서실</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -66,9 +66,12 @@
         <span id="savedCount"></span>
         <button type="button" id="savedOpen" class="btn btn-ghost btn-small">보기·고치기</button>
       </div>
+    <div id="attachments" class="attachments" aria-label="첨부한 사진" hidden></div>
     <form id="composer" class="composer">
       <textarea id="input" rows="3" placeholder="무엇을 도와드릴까요?  ·  Enter 보내기 · Shift+Enter 줄바꿈"></textarea>
       <div class="composer-actions">
+        <button type="button" id="attach" class="btn btn-ghost btn-attach" title="사진 첨부 (최대 9장 · 끌어다 놓기 · Ctrl+V)" aria-label="사진 첨부">📎</button>
+        <input id="attachInput" type="file" accept="image/jpeg,image/png,image/gif" multiple hidden>
         <label class="model-pick" title="이 요청에 쓸 모델">
           <span class="model-dot" aria-hidden="true"></span>
           <select id="modelQuick">
@@ -112,6 +115,7 @@
       <button type="button" class="tab" data-tab="tabTemplates">양식 연결 (한글)</button>
       <button type="button" class="tab" data-tab="tabPerf">실적 웹앱</button>
       <button type="button" class="tab" data-tab="tabHope">희망이음</button>
+      <button type="button" class="tab" data-tab="tabGallery">포토갤러리</button>
       <button type="button" class="tab" data-tab="tabSchedule">예약 실행</button>
       <button type="button" class="tab" data-tab="tabApprovals">승인 방식</button>
     </nav>
@@ -207,6 +211,27 @@
         <button type="button" id="hopeLogin" class="btn btn-ghost btn-small">희망이음 로그인 창 열기</button>
         <span id="hopeLoginMsg" class="muted"></span>
       </div>
+    </section>
+
+    <section id="tabGallery" class="tab-panel" hidden>
+      <p class="muted">복지관 홈페이지 [자료실 → 포토갤러리]에 글을 올릴 때 쓰는 값입니다.</p>
+      <label class="field">제목 앞 팀명 (예: 행복2팀 → [행복2팀] 김장나눔 진행)
+        <input id="setGalleryTeam" type="text" maxlength="20" placeholder="행복2팀">
+      </label>
+      <h3 class="sub-title">홈페이지 관리자 계정</h3>
+      <p class="muted"><b>이 PC의 Windows 자격 증명 관리자</b>에만 암호화해 저장합니다. 파일·설정·기록·AI에게는 남기지 않고, 로그인 화면이 나오면 앱이 직접 채웁니다. 지우려면 아래 [지우기] 또는 제어판 → 자격 증명 관리자.</p>
+      <p id="galleryAccountState" class="muted"></p>
+      <div class="row">
+        <input id="galleryUser" type="text" autocomplete="off" placeholder="아이디">
+        <input id="galleryPass" type="password" autocomplete="new-password" placeholder="비밀번호 (바꿀 때만 입력)">
+      </div>
+      <div class="row-actions">
+        <button type="button" id="galleryAccountSave" class="btn btn-ghost btn-small">계정 저장</button>
+        <button type="button" id="galleryAccountRemove" class="btn btn-ghost btn-small">지우기</button>
+        <button type="button" id="galleryLogin" class="btn btn-ghost btn-small">홈페이지 로그인</button>
+        <span id="galleryMsg" class="muted"></span>
+      </div>
+      <p class="muted">등록 전에는 기본으로 확인 창이 뜹니다(설정 → 승인 방식 → 홈페이지 갤러리 등록).</p>
     </section>
 
     <section id="tabSchedule" class="tab-panel" hidden>

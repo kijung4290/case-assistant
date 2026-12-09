@@ -12,6 +12,9 @@ const { startBridge } = require('./bridge.cjs');
 const { listSkills } = require('./skills.cjs');
 const { PerfBrowser } = require('./perf-browser.cjs');
 const { HopeBrowser } = require('./hope-browser.cjs');
+const { GalleryBrowser, DEFAULT_TEAM } = require('./gallery-browser.cjs');
+const { savePhotos, attachmentLine, makeEncoder } = require('./photo-inbox.cjs');
+const credentials = require('./credential-store.cjs');
 const { normalizeSchedules, describeSchedule, syncTasks } = require('./scheduler.cjs');
 const { CATEGORIES, normalizePolicy, decide } = require('./approval-policy.cjs');
 
@@ -22,6 +25,9 @@ let win = null;
 let bridge = null;
 let perf = null;
 let hope = null;
+let gallery = null;
+// 홈페이지 관리자 계정은 Windows 자격 증명 관리자에 이 이름으로 둔다 (사용자 결정 2026-12-09)
+const GALLERY_CREDENTIAL = '사례관리비서실-홈페이지';
 let run = null;
 let sessionId = null;
 const pending = new Map();
@@ -105,6 +111,7 @@ function loadSettings() {
     hopeProxy: typeof saved.hopeProxy === 'string' ? saved.hopeProxy : '',
     autoUpdate: saved.autoUpdate === 'onquit' ? 'onquit' : 'idle', // 기본: 받으면 쉬는 때 바로 설치
     deskPet: saved.deskPet !== false, // 기본: 닫거나 최소화하면 바탕화면 캐릭터로
+    gallery: { team: saved.gallery && typeof saved.gallery.team === 'string' && saved.gallery.team.trim() ? saved.gallery.team.trim() : DEFAULT_TEAM },
   };
 }
 
@@ -205,6 +212,7 @@ function saveSettings(next) {
     hopeProxy: typeof next.hopeProxy === 'string' ? next.hopeProxy.trim().slice(0, 20) : cur.hopeProxy,
     autoUpdate: next.autoUpdate === 'onquit' || next.autoUpdate === 'idle' ? next.autoUpdate : cur.autoUpdate,
     deskPet: typeof next.deskPet === 'boolean' ? next.deskPet : cur.deskPet,
+    gallery: { team: next.gallery && typeof next.gallery.team === 'string' ? next.gallery.team.trim().replace(/^\[|\]$/g, '').slice(0, 20) || DEFAULT_TEAM : cur.gallery.team },
   };
   if (!(Number.isInteger(merged.hopePort) && merged.hopePort > 1024 && merged.hopePort < 65536)) throw new Error('희망이음 디버깅 포트는 1025~65535 사이 숫자입니다');
   if (!MODELS.includes(merged.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
@@ -299,8 +307,7 @@ function askApproval(request) {
       resolve(allow);
     });
     win.webContents.send('approval:request', { id, ...request });
-    if (win.isMinimized()) win.restore();
-    win.focus();
+    openMain(); // 바탕화면 캐릭터로 숨어 있어도 확인 창이 보이게
   });
 }
 
@@ -332,10 +339,63 @@ function hopeRoute(fn) {
   };
 }
 
+function galleryRoute(fn) {
+  return async (body) => {
+    try {
+      return await fn(body || {});
+    } catch (err) {
+      return { ok: false, text: `홈페이지 조작 중 문제가 생겼습니다: ${err.message}` };
+    }
+  };
+}
+
+// ── 포토갤러리 ──────────────────────────────────────────────────────
+const galleryDir = () => path.join(loadSettings().officeDir, 'inbox', '갤러리');
+
+/** 확인 창용 작은 썸네일 (사진 원본을 화면으로 보내지 않는다) */
+function thumbnails(files) {
+  return files.map((f) => {
+    try {
+      const img = nativeImage.createFromPath(f);
+      return img.isEmpty() ? '' : img.resize({ width: 160, quality: 'good' }).toDataURL();
+    } catch {
+      return '';
+    }
+  });
+}
+
+// 등록이 끝나면 앱이 사진 임시 폴더를 지우고 기록을 남긴다 (기록에는 글 번호·사진 장수만)
+function onGalleryPosted(info) {
+  const root = galleryDir();
+  const dirs = new Set(info.photos.map((f) => path.dirname(f)));
+  for (const dir of dirs) {
+    const rel = path.relative(root, dir);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || rel.includes(path.sep)) continue;
+    // 사진 폴더는 한 단계뿐. fs.rmSync(recursive)는 최신 Node에서 한글 경로에 멈추는 문제가 있어 하나씩 지운다
+    try {
+      for (const name of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, name));
+      fs.rmdirSync(dir);
+    } catch (err) {
+      console.error('사진 폴더 정리 실패:', err.message);
+    }
+  }
+  try {
+    const at = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19) + '+09:00';
+    const file = path.join(loadSettings().officeDir, 'logs', 'runs.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify({ at, skill: 'gallery-post', event: 'entered', num: info.num, photos: info.count, runId: `G_${info.num}`, source: 'app' }) + '\n');
+  } catch (err) {
+    console.error('갤러리 기록 실패:', err.message);
+  }
+}
+
 function routes() {
   return {
     '/approve': async (body) => {
       const toolName = String(body.tool_name || '');
+      // 갤러리 등록은 도구 안(gallery-browser.post)에서 승인 방식('홈페이지 갤러리 등록')대로 썸네일이 있는 확인 창을 띄운다.
+      // 여기서 또 묻으면 확인 창이 두 번 뜨므로 도구 실행만 통과시킨다 (막기·확인은 도구 안에서 그대로 적용됨)
+      if (toolName === 'mcp__office__gallery_post') return { behavior: 'allow', updatedInput: body.input || {} };
       // 일의 종류별 설정대로: 자동 허용(대화창에 기록만) / 막기 / 확인 창.
       // (settings.json의 deny 규칙과 훅은 이 경로보다 먼저 적용되므로 그대로 막힌다)
       const { key, mode } = decide(loadSettings().approvals, toolName, body.input);
@@ -366,6 +426,10 @@ function routes() {
     '/hope/fill_vacation': hopeRoute((b) => hope.exclusive(() => hope.fillVacation(b))),
     '/hope/fill_trip': hopeRoute((b) => hope.exclusive(() => hope.fillTrip(b))),
     '/hope/save': hopeRoute(() => hope.exclusive(() => hope.save())),
+    '/gallery/status': galleryRoute(() => gallery.exclusive(() => gallery.status())),
+    '/gallery/wait_login': galleryRoute((b) => gallery.exclusive(() => gallery.waitLogin(b.waitSeconds))),
+    '/gallery/fill': galleryRoute((b) => gallery.exclusive(() => gallery.fill(b))),
+    '/gallery/post': galleryRoute(() => gallery.exclusive(() => gallery.post())),
   };
 }
 
@@ -588,8 +652,14 @@ function registerIpc() {
     return true;
   });
   ipcMain.handle('skills:list', () => listSkills(loadSettings().officeDir));
-  ipcMain.handle('chat:send', (_e, text) => {
-    startChat(text);
+  ipcMain.handle('chat:send', (_e, text, images) => {
+    let prompt = String(text || '');
+    if (Array.isArray(images) && images.length) {
+      if (run) throw new Error('이전 요청이 아직 진행 중입니다');
+      const { files } = savePhotos(loadSettings().officeDir, images, { encode: makeEncoder(nativeImage) });
+      prompt = `${prompt.trim()}\n\n${attachmentLine(files)}`.trim();
+    }
+    startChat(prompt);
     return true;
   });
   ipcMain.handle('chat:new', () => {
@@ -618,6 +688,30 @@ function registerIpc() {
       saved.warnings = [...(saved.warnings || []), ...(await syncTasks(saved.schedules, launchInfo()))];
     }
     return saved;
+  });
+  ipcMain.handle('gallery:login', async () => {
+    try {
+      return await gallery.exclusive(() => gallery.openForLogin());
+    } catch (err) {
+      return { ok: false, text: `크롬을 열지 못했습니다: ${err.message}` };
+    }
+  });
+  // 계정: 화면에는 아이디만 돌려준다. 비밀번호는 저장만 하고 다시 화면으로 보내지 않는다
+  ipcMain.handle('gallery:account', async () => {
+    try {
+      const c = await credentials.readUser(GALLERY_CREDENTIAL);
+      return { ok: true, user: c ? c.user : '' };
+    } catch (err) {
+      return { ok: false, user: '', text: err.message };
+    }
+  });
+  ipcMain.handle('gallery:account-save', async (_e, user, password) => {
+    await credentials.saveCredential(GALLERY_CREDENTIAL, user, password);
+    return { ok: true };
+  });
+  ipcMain.handle('gallery:account-remove', async () => {
+    await credentials.removeCredential(GALLERY_CREDENTIAL);
+    return { ok: true };
   });
   ipcMain.handle('hope:login', async () => {
     try {
@@ -751,6 +845,17 @@ app.whenReady().then(async () => {
     },
     onSaved: () => {},
   });
+  gallery = new GalleryBrowser({
+    getTeam: () => loadSettings().gallery.team,
+    getGalleryDir: galleryDir,
+    saveMode: () => loadSettings().approvals.web_post,
+    requestPostApproval: (info) => askApproval({ kind: 'gallery_post', title: info.title, body: info.body, count: info.photos.length, thumbs: thumbnails(info.photos) }),
+    getCredential: () => credentials.readCredential(GALLERY_CREDENTIAL),
+    onLoginNeeded: () => {
+      sendEvent({ kind: 'notice', text: '🔐 홈페이지 관리자 로그인이 필요합니다. 크롬 창에서 로그인해 주세요.' });
+    },
+    onPosted: onGalleryPosted,
+  });
   registerIpc();
   if (SMOKE) {
     // 점검용: 창 없이 요청 하나를 돌리고 사건을 출력한 뒤 끝낸다. 승인 요청은 모두 거절한다.
@@ -782,6 +887,7 @@ app.on('before-quit', () => {
   forgetSessions();
   if (perf) perf.close();
   if (hope) hope.close(); // 연결만 끊고 크롬(로그인)은 그대로 둔다
+  if (gallery) gallery.close();
   if (bridge) bridge.close();
   try {
     fs.rmSync(mcpConfigFile(), { force: true }); // 토큰이 든 파일은 남기지 않는다

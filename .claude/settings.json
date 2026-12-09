@@ -29,7 +29,11 @@
       "mcp__office__hope_wait_login",
       "mcp__office__hope_fill_vacation",
       "mcp__office__hope_fill_trip",
-      "mcp__office__hope_save"
+      "mcp__office__hope_save",
+      "mcp__office__gallery_status",
+      "mcp__office__gallery_wait_login",
+      "mcp__office__gallery_fill",
+      "mcp__office__gallery_post"
     ],
     "ask": [
       "Bash(node scripts/cleanup.mjs:*)",

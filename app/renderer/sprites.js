@@ -24,6 +24,7 @@ const ACCESSORIES = {
   pen: ['........AB..', '.......AB...', '......AB....'],
   clock: ['....AAAA....', '...AB.BA....', '....AAAA....'],
   heart: ['...AA.AA....', '...AAAAA....', '.....A......'],
+  camera: ['.....AA.....', '...AAAAAA...', '...AABBAA...'],
 };
 
 const CHARACTERS = {
@@ -32,6 +33,7 @@ const CHARACTERS = {
   'calendar-entry': { name: '일정이', body: '#5b9df0', shade: '#3a72c2', acc: 'calendar', a: '#f26d6d', b: '#ffffff' },
   attendance: { name: '근태', body: '#3fc1c9', shade: '#2a8f96', acc: 'palm', a: '#5fd068', b: '#a8743f' },
   'form-fill': { name: '양식이', body: '#9b7bf0', shade: '#7055c7', acc: 'pen', a: '#ffd27a', b: '#4b4b5c' },
+  'gallery-post': { name: '사진이', body: '#f2a13b', shade: '#c47a1f', acc: 'camera', a: '#4b4b5c', b: '#9fd8ff' },
   'case-note': { name: '상담이', body: '#f07aa6', shade: '#c4507d', acc: 'heart', a: '#ff4f7b', b: '#ffffff' },
 };
 

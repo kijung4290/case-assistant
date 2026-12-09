@@ -126,6 +126,22 @@ test('실적 입력 기록: 명령줄로는 정해진 사유의 실패만, 저�
   assert.throws(() => buildEntry({ skill: 'performance', event: 'failed', session: '2026-12-09', reason: '저장 실패', participant: '홍길동' }, config), /허용하지 않은 칸/);
 });
 
+test('포토갤러리 기록: 명령줄로는 정해진 사유의 실패만, 등록 기록은 앱만', () => {
+  assert.equal(buildEntry({ skill: 'gallery-post', event: 'failed', reason: '로그인 필요' }, config).runId.startsWith('G_failed_'), true);
+  assert.throws(() => buildEntry({ skill: 'gallery-post', event: 'entered' }, config), /앱만/);
+  assert.throws(() => buildEntry({ skill: 'gallery-post', event: 'failed', reason: '김장나눔 사진 3장' }, config), /다음 중 하나/);
+  assert.throws(() => buildEntry({ skill: 'gallery-post', event: 'failed', reason: '등록 실패', session: '2026-12-09' }, config), /reason만/);
+});
+
+test('정리 스크립트: 포토갤러리 사진 폴더는 앱이 붙인 이름만', async () => {
+  const { galleryTarget } = await import('../scripts/cleanup.mjs');
+  assert.ok(galleryTarget('20261209_153000').endsWith(path.join('inbox', '갤러리', '20261209_153000')));
+  assert.ok(galleryTarget('inbox/갤러리/20261209_153000_2/').endsWith('20261209_153000_2'));
+  assert.throws(() => galleryTarget('../../config'), /폴더 이름/);
+  assert.throws(() => galleryTarget('20261209_153000/../../x'), /폴더 이름/);
+  assert.throws(() => galleryTarget(''), /폴더 이름/);
+});
+
 test('실패 기록: 코드·주를 몰라도 남는다', () => {
   const w = buildEntry({ skill: 'weekly-plan', event: 'failed', reason: '캘린더 연결 실패' }, config, at('2026-12-11T06:00:00Z'));
   assert.equal(w.week, '2026-12-07');

@@ -334,3 +334,24 @@ body.empty .hero p { display: none; }
 body.empty .dock { max-width: 900px; margin-bottom: auto; padding-bottom: 8vh; }
 body.empty .composer { padding: 16px 14px 14px 22px; border-radius: 22px; }
 body.empty .composer textarea { min-height: 120px; font-size: 16px; }
+
+/* ── 사진 첨부 (포토갤러리) ─────────────────── */
+.btn-attach { width: 38px; height: 34px; padding: 0; font-size: 16px; border-radius: 10px; }
+.attachments { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
+.attach-item { position: relative; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; border: 1px solid var(--line-strong); background: rgba(255, 255, 255, .04); }
+.attach-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach-remove {
+  position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; padding: 0; border-radius: 50%; border: none; cursor: pointer;
+  font-size: 13px; line-height: 20px; color: #fff; background: rgba(7, 8, 15, .78);
+}
+.attach-remove:hover { background: var(--error); }
+.attach-remove:focus-visible { outline: 2px solid var(--violet); outline-offset: 1px; }
+.attach-count { font-size: 12px; color: var(--muted); margin-left: 4px; }
+.composer.drop { border-color: var(--violet); box-shadow: 0 0 0 4px rgba(139, 92, 246, .25); }
+
+/* 등록 확인 창 */
+.thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.thumbs img { width: 96px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line-strong); }
+.gallery-body { max-height: 220px; overflow-y: auto; white-space: pre-wrap; }
+.warn-line { margin: 10px 0 0; padding: 8px 12px; border-radius: 10px; font-size: 13px; color: #fcd34d; background: rgba(251, 191, 36, .08); border: 1px solid rgba(251, 191, 36, .25); }
+.sub-title { margin: 18px 0 6px; font-size: 13px; color: var(--muted); }
