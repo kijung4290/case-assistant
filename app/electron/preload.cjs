@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('office', {
   hopeLogin: () => ipcRenderer.invoke('hope:login'),
   onUpdateReady: (cb) => subscribe('update:ready', cb),
   installUpdate: () => ipcRenderer.invoke('update:install'),
+  agentChanged: (name) => ipcRenderer.send('agent:changed', name ? String(name) : ''),
   onEvent: (cb) => subscribe('agent:event', cb),
   onApproval: (cb) => subscribe('approval:request', cb),
   onApprovalCancelAll: (cb) => subscribe('approval:cancel-all', cb),

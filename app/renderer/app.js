@@ -49,6 +49,7 @@ function roleOf(skill) {
 /** 지금 일할 비서를 바꾼다: 위 이름표·가운데 캐릭터·생각 중 표시·답변 옆 얼굴 */
 function setAgent(skill) {
   state.agent = skill ? skill.name : null;
+  window.office.agentChanged(state.agent || ''); // 바탕화면 캐릭터도 같은 비서로
   const ch = characterFor(state.agent);
   $('agentAvatar').replaceChildren(renderSprite(state.agent, 30));
   $('agentName').textContent = skill ? `${skill.label} · ${ch.name}` : `사례관리 ${ch.name}`;
@@ -517,6 +518,7 @@ $('openSettings').addEventListener('click', async () => {
   $('setPerfSheetUrl').value = s.perfSheetUrl || '';
   $('setPerfHidden').checked = s.perfHidden !== false;
   $('setAutoUpdate').value = s.autoUpdate || 'idle';
+  $('setDeskPet').checked = s.deskPet !== false;
   $('setHopePhone').value = s.hopePhone || '';
   $('setHopeProxy').value = s.hopeProxy || '';
   $('setHopePort').value = s.hopePort || 9222;
@@ -547,6 +549,7 @@ $('settingsSave').addEventListener('click', async () => {
       perfSheetUrl: $('setPerfSheetUrl').value,
       perfHidden: $('setPerfHidden').checked,
       autoUpdate: $('setAutoUpdate').value,
+      deskPet: $('setDeskPet').checked,
       hopePhone: $('setHopePhone').value,
       hopeProxy: $('setHopeProxy').value,
       hopePort: Number($('setHopePort').value),

@@ -17,8 +17,7 @@
 |---|---|
 | 📊 실적 입력 | 하루치 실적을 실적 웹앱에 한 건씩 입력 (창 없이 뒤에서) |
 | 📆 일정 | 구글 캘린더 일정 등록·수정 |
-| 📄 양식 작성 | 연결한 한글 양식(주간업무일지 등)을 서식 그대로 채워 저장 |
-| 📅 주간업무 정리 | 캘린더로 주간업무 초안 (금요일 자동은 [Apps Script판](apps-script/README.md)) |
+| 📄 양식 작성 | 연결한 한글 양식(주간업무일지 등)을 서식 그대로 채워 저장. 주간업무일지도 여기서 씁니다 |
 | 📝 상담일지 | 등록한 구글 시트 '상담일지' 탭에 8칸 입력 |
 
 앱 사용법·구조는 [app/README.md](app/README.md), 비서 규칙은 [CLAUDE.md](CLAUDE.md)와 `.claude/skills/`에 있습니다.
@@ -43,40 +42,19 @@ cd app; npm install; npm test; npm start
    [Environment]::GetEnvironmentVariable('ANTHROPIC_API_KEY','User')   # 비어 있어야 함
    ```
 2. **`config/office.json` 채우기** (비서는 이 파일을 고칠 수 없습니다)
-   - `사례관리자`: 내 이름 (일지·주간업무 작성자 칸)
+   - `사례관리자`: 내 이름 (일지·양식 작성자 칸)
    - `구분코드_형식`: 이용자 구분 코드 규칙. 기본은 `C-012` 같은 영문 1~3자 + 숫자
    - `캘린더.상담_표시`: 상담 일정 제목 앞에 붙이는 표시. 기본 `[상담]` → 캘린더에 `[상담] C-012 가정방문`처럼 적어 두면 밀린 일지를 찾을 수 있습니다
-   - `주간업무.양식_문서ID`: 기관 주간업무표 구글 문서 ID (비우면 `.claude/skills/weekly-plan/template.md` 양식 사용)
-   - `주간업무.저장_폴더ID`: 초안을 올릴 구글 드라이브 폴더 ID (비우면 내 드라이브 첫 화면)
-3. **구글 연결 승인 (필수)**: 2026-12-08 확인 결과 이 폴더의 새 세션에서는 구글 캘린더·드라이브가 **연결만 되어 있고 승인 전**이라 주간업무 비서가 일정을 읽을 수 없습니다. 이 폴더에서 `claude`를 열고 `/mcp` → `claude.ai Google Calendar`, `claude.ai Google Drive`를 각각 승인(Authenticate)하세요(또는 claude.ai 설정 → 커넥터). 기관 계정에서 외부 앱 연결이 막혀 있으면 정보 담당자에게 문의하세요.
+3. **구글 연결 승인 (필수)**: 2026-12-08 확인 결과 이 폴더의 새 세션에서는 구글 캘린더·드라이브가 **연결만 되어 있고 승인 전**이라 비서가 일정을 읽을 수 없습니다. 이 폴더에서 `claude`를 열고 `/mcp` → `claude.ai Google Calendar`, `claude.ai Google Drive`를 각각 승인(Authenticate)하세요(또는 claude.ai 설정 → 커넥터). 기관 계정에서 외부 앱 연결이 막혀 있으면 정보 담당자에게 문의하세요.
    - 승인 뒤 도구 이름이 `.claude/settings.json` 허용 목록(`list_events`, `search_files`, `read_file_content`, `create_file`)과 다르면 헤드리스 실행이 거절됩니다. 대화형으로 한 번 돌려 보고, 물어보는 도구가 있으면 허용 목록에 추가하세요.
 
 ## 쓰는 법
 
 이 폴더에서 `claude`를 연 뒤 말로 부릅니다.
 
-### 주간업무 정리 비서
+### 주간업무일지
 
-```
-주간업무 정리해줘          → 초안을 drafts/와 구글 문서로 만듦
-(구글 문서를 직접 고친 뒤)
-주간업무 확정              → 수정 비율을 재서 기록
-```
-
-예약 없이 한 번만 헤드리스로 돌리기:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\run-weekly-plan.ps1
-```
-
-**매주 금요일 예약(W4)** 은 2주 이상 손으로 돌려 보고 결과가 괜찮을 때 등록하세요.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\register-schedule.ps1 -At 15:00
-# 해제: Unregister-ScheduledTask -TaskName '사례관리비서실_주간업무' -Confirm:$false
-```
-
-PC가 켜져 있고 로그인된 상태에서만 실행됩니다. 마지막 실행 결과는 `drafts/_예약실행_마지막결과.txt`에 남습니다.
+따로 비서를 두지 않고 **양식 작성**으로 씁니다. 앱 설정 → 양식 연결에 주간업무일지 한글 양식을 넣고 "이번 주 주간업무일지 써줘"라고 하면 됩니다. 매주 자동으로 받으려면 앱 설정 → 예약 실행의 [주간업무일지 예약 넣기]를 쓰세요.
 
 ### 상담일지 비서 (기관 확인 뒤)
 

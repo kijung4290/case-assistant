@@ -48,7 +48,7 @@ test('claude 실행 인자: 구독·승인 도구·이어 쓰기', () => {
 test('스킬 목록: 비서실 폴더의 스킬이 버튼이 된다', () => {
   const skills = listSkills(OFFICE);
   const names = skills.map((s) => s.name);
-  assert.deepEqual(names, ['performance-entry', 'calendar-entry', 'attendance', 'form-fill', 'weekly-plan', 'case-note']); // app.json order
+  assert.deepEqual(names, ['performance-entry', 'calendar-entry', 'attendance', 'form-fill', 'case-note']); // app.json order
   assert.equal(skills[0].icon, '📊');
   // 버튼을 누르면 보여 줄 사용 방법은 HELP.md 고정 글 (모든 업무에 있어야 함)
   for (const s of skills) assert.match(s.help, /^# /, `${s.name} HELP.md`);

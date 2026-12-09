@@ -32,7 +32,6 @@ const CHARACTERS = {
   'calendar-entry': { name: '일정이', body: '#5b9df0', shade: '#3a72c2', acc: 'calendar', a: '#f26d6d', b: '#ffffff' },
   attendance: { name: '근태', body: '#3fc1c9', shade: '#2a8f96', acc: 'palm', a: '#5fd068', b: '#a8743f' },
   'form-fill': { name: '양식이', body: '#9b7bf0', shade: '#7055c7', acc: 'pen', a: '#ffd27a', b: '#4b4b5c' },
-  'weekly-plan': { name: '주간이', body: '#f2b84b', shade: '#c88f27', acc: 'clock', a: '#ffffff', b: '#4b4b5c' },
   'case-note': { name: '상담이', body: '#f07aa6', shade: '#c4507d', acc: 'heart', a: '#ff4f7b', b: '#ffffff' },
 };
 

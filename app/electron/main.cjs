@@ -2,7 +2,8 @@
 // 화면(renderer) ↔ 이 파일 ↔ Claude Code(claude -p, 비서실 폴더) ↔ MCP 서버 ↔ 로컬 다리(bridge) ↔ 이 파일
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Tray, Menu, nativeImage } = require('electron');
+const { DeskPet } = require('./desk-pet.cjs');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -103,6 +104,7 @@ function loadSettings() {
     hopePhone: typeof saved.hopePhone === 'string' ? saved.hopePhone : '',
     hopeProxy: typeof saved.hopeProxy === 'string' ? saved.hopeProxy : '',
     autoUpdate: saved.autoUpdate === 'onquit' ? 'onquit' : 'idle', // 기본: 받으면 쉬는 때 바로 설치
+    deskPet: saved.deskPet !== false, // 기본: 닫거나 최소화하면 바탕화면 캐릭터로
   };
 }
 
@@ -202,6 +204,7 @@ function saveSettings(next) {
     hopePhone: typeof next.hopePhone === 'string' ? next.hopePhone.replace(/[^\d-]/g, '').slice(0, 13) : cur.hopePhone,
     hopeProxy: typeof next.hopeProxy === 'string' ? next.hopeProxy.trim().slice(0, 20) : cur.hopeProxy,
     autoUpdate: next.autoUpdate === 'onquit' || next.autoUpdate === 'idle' ? next.autoUpdate : cur.autoUpdate,
+    deskPet: typeof next.deskPet === 'boolean' ? next.deskPet : cur.deskPet,
   };
   if (!(Number.isInteger(merged.hopePort) && merged.hopePort > 1024 && merged.hopePort < 65536)) throw new Error('희망이음 디버깅 포트는 1025~65535 사이 숫자입니다');
   if (!MODELS.includes(merged.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
@@ -389,6 +392,44 @@ const SMOKE = process.argv.includes('--smoke');
 function sendEvent(ev) {
   if (SMOKE) console.log('[event]', JSON.stringify(ev));
   if (win && !win.isDestroyed()) win.webContents.send('agent:event', ev);
+  // 창이 숨어 있으면 바탕화면 캐릭터가 말풍선으로 알린다
+  if (deskPet && deskPet.isVisible()) {
+    if (ev.kind === 'notice') deskPet.set({ bubble: String(ev.text).slice(0, 70), sticky: true });
+    else if (ev.kind === 'schedule') deskPet.set({ bubble: `⏰ ${ev.name} 하는 중` });
+    else if (ev.kind === 'tool' && ev.label) deskPet.set({ bubble: ev.label });
+  }
+}
+
+// ── 바탕화면 캐릭터·트레이 ─────────────────────────────────────────
+let deskPet = null;
+let tray = null;
+let isQuitting = false;
+const petEnabled = () => !SMOKE && loadSettings().deskPet !== false;
+
+function openMain() {
+  if (!win || win.isDestroyed()) createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (deskPet) deskPet.hide();
+}
+
+function quitApp() {
+  isQuitting = true;
+  app.quit();
+}
+
+function setupTray() {
+  const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'build', 'icon.png')).resize({ width: 16, height: 16 });
+  tray = new Tray(icon);
+  tray.setToolTip('사례관리 비서실');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '비서실 열기', click: openMain },
+    { label: '바탕화면 캐릭터 보이기', click: () => deskPet && deskPet.show() },
+    { type: 'separator' },
+    { label: '종료', click: quitApp },
+  ]));
+  tray.on('click', openMain);
 }
 
 function startChat(text, opts = {}) {
@@ -410,9 +451,11 @@ function startChat(text, opts = {}) {
     }
     sendEvent(ev);
   });
+  if (deskPet) deskPet.set({ busy: true, bubble: '생각하는 중' });
   run.on('close', () => {
     run = null;
     sendEvent({ kind: 'idle' });
+    if (deskPet) deskPet.set(deskPet.isVisible() ? { busy: false, bubble: '끝났어요! 눌러서 확인하세요', sticky: true } : { busy: false });
     setTimeout(runNextScheduled, 500); // 기다리던 예약이 있으면 이어서
   });
 }
@@ -514,13 +557,33 @@ function createWindow() {
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  // 닫거나 최소화하면 창을 숨기고 바탕화면 캐릭터로 (진짜 종료는 트레이·캐릭터 메뉴의 '종료')
+  win.on('close', (e) => {
+    if (isQuitting || !petEnabled()) return;
+    e.preventDefault();
+    win.hide();
+    deskPet.show();
+  });
+  win.on('closed', () => {
+    win = null;
+    if (!isQuitting) quitApp();
+  });
+  win.on('minimize', () => {
+    if (!petEnabled()) return;
+    win.hide();
+    deskPet.show();
+  });
 }
 
 function registerIpc() {
+  ipcMain.on('agent:changed', (e, name) => {
+    if (deskPet && win && e.sender === win.webContents) deskPet.set({ agent: typeof name === 'string' && /^[a-z0-9-]{1,40}$/.test(name) ? name : null });
+  });
   ipcMain.handle('app:status', () => ({ ...officeStatus(loadSettings().officeDir), perfAllowed: perfAllowed(), version: app.getVersion() }));
   ipcMain.handle('update:install', () => {
     if (!updater) return false;
     if (run) throw new Error('진행 중인 요청이 끝난 뒤 다시 시작해 주세요');
+    isQuitting = true;
     setImmediate(() => updater.quitAndInstall());
     return true;
   });
@@ -608,12 +671,9 @@ if (!gotLock) {
   app.quit();
 } else if (!SMOKE) {
   app.on('second-instance', (_e, argv, _cwd, data) => {
-    if (win && !win.isDestroyed()) {
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
-    }
     const id = (data && /^[a-z0-9]{8}$/.test(String(data.scheduled || '')) && data.scheduled) || scheduledIdFrom(argv);
+    // 예약 실행은 캐릭터로 있을 때 그대로 두고 말풍선으로만 알린다. 사람이 다시 켠 것이면 창을 연다
+    if (!(id && deskPet && deskPet.isVisible())) openMain();
     if (id) queueScheduled(id);
   });
 }
@@ -653,7 +713,10 @@ function installWhenIdle(version) {
       new Notification({ title: '사례관리 비서실', body: `새 버전 ${version}을 설치하고 다시 켭니다.` }).show();
     }
     sendEvent({ kind: 'notice', text: `⬆️ 새 버전 ${version}을 설치하고 곧 다시 켭니다.` });
-    setTimeout(() => updater.quitAndInstall(true, true), 4000); // 조용히 설치 + 설치 후 다시 실행
+    setTimeout(() => {
+      isQuitting = true; // 창 닫기를 캐릭터로 바꾸지 않게
+      updater.quitAndInstall(true, true); // 조용히 설치 + 설치 후 다시 실행
+    }, 4000);
   };
   installTimer = setTimeout(tryInstall, 5000);
 }
@@ -696,6 +759,13 @@ app.whenReady().then(async () => {
     run.on('close', () => app.quit());
     return;
   }
+  deskPet = new DeskPet({
+    preload: path.join(__dirname, 'preload-pet.cjs'),
+    html: path.join(__dirname, '..', 'renderer', 'pet.html'),
+    onOpen: openMain,
+    onQuit: quitApp,
+  });
+  setupTray();
   createWindow();
   // 작업 스케줄러가 앱을 켰으면 화면이 뜬 뒤 그 예약을 실행한다
   const scheduledId = scheduledIdFrom(process.argv);
@@ -705,6 +775,9 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => app.quit());
 
 app.on('before-quit', () => {
+  isQuitting = true;
+  if (deskPet) deskPet.destroy();
+  if (tray) tray.destroy();
   stopChat();
   forgetSessions();
   if (perf) perf.close();
