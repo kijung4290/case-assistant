@@ -77,7 +77,7 @@ function setAgent(skill) {
   window.office.agentChanged(state.agent || ''); // 바탕화면 캐릭터도 같은 비서로
   const ch = characterFor(state.agent);
   $('agentAvatar').replaceChildren(renderSprite(state.agent, 30));
-  $('agentName').textContent = skill ? `${skill.label} · ${ch.name}` : `사례관리 ${ch.name}`;
+  $('agentName').textContent = skill ? `${ch.name} (${skill.label})` : `사례관리 ${ch.name}`;
   $('agentRole').textContent = skill ? roleOf(skill) : '무엇이든 물어보세요';
   $('heroSprite').replaceChildren(renderSprite(state.agent, 120));
   $('heroTitle').textContent = skill ? `${skill.label} 담당 ${ch.name}예요` : '무엇을 도와드릴까요?';
@@ -133,8 +133,9 @@ async function loadSkills() {
     icon.appendChild(renderSprite(s.name, 26));
     b.appendChild(icon);
     const text = el('span', 'skill-text');
-    text.appendChild(el('span', 'skill-label', s.label));
-    text.appendChild(el('span', 'skill-sub', characterFor(s.name).name));
+    // 캐릭터 이름이 먼저, 하는 일은 괄호로 (예: 실적이 / (실적 입력))
+    text.appendChild(el('span', 'skill-label', characterFor(s.name).name));
+    text.appendChild(el('span', 'skill-sub', `(${s.label})`));
     b.appendChild(text);
     b.addEventListener('click', () => showHelp(s));
     box.appendChild(b);
