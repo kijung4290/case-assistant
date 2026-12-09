@@ -18,9 +18,34 @@ function scrollDown() {
   $('stage').scrollTop = $('stage').scrollHeight;
 }
 
-// 대화가 시작되면 가운데 환영 화면(큰 캐릭터)을 숨긴다
+// 대화가 시작되면 가운데 환영 화면을 숨긴다. 대화도 도움말도 없으면 채팅창만 가운데 크게 둔다
 function syncHero() {
-  $('hero').hidden = $('messages').childElementCount > 0;
+  const talking = $('messages').childElementCount > 0;
+  $('hero').hidden = talking || !$('help').hidden; // 도움말을 볼 때는 큰 캐릭터 대신 도움말만
+  document.body.classList.toggle('empty', !talking && $('help').hidden);
+}
+
+// 왼쪽 비서 목록 접기·펴기 (상태는 이 PC에만 기억)
+function setSidebar(open) {
+  document.body.classList.toggle('nav-collapsed', !open);
+  $('toggleSidebar').setAttribute('aria-expanded', String(open));
+  try {
+    localStorage.setItem('sidebarOpen', open ? '1' : '0');
+  } catch {
+    // 저장 못 해도 동작에는 문제없음
+  }
+}
+$('toggleSidebar').addEventListener('click', () => setSidebar(document.body.classList.contains('nav-collapsed')));
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+    e.preventDefault();
+    setSidebar(document.body.classList.contains('nav-collapsed'));
+  }
+});
+try {
+  if (localStorage.getItem('sidebarOpen') === '0') setSidebar(false);
+} catch {
+  // 무시
 }
 
 function addMessage(role, text) {
@@ -85,11 +110,13 @@ function showHelp(skill) {
   setAgent(skill);
   renderHelp($('helpBody'), skill.help, useExample);
   $('help').hidden = false;
+  syncHero();
   $('stage').scrollTop = 0;
 }
 
 $('helpClose').addEventListener('click', () => {
   $('help').hidden = true;
+  syncHero();
 });
 
 async function loadSkills() {

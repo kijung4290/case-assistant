@@ -311,3 +311,26 @@ body.busy .agent-status { color: #a5b4fc; }
 /* 도움말: 무대 전체가 스크롤되므로 카드 안 스크롤은 없앤다. 제목은 그라데이션 글자 대신 일반 글자(이모지가 색 블록이 되지 않게) */
 .help { max-height: none; overflow: visible; }
 .help h2 { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: var(--text); }
+
+/* ── 비서 목록 접기 ─────────────────────── */
+.sidebar { transition: margin-left .22s ease, opacity .18s ease; }
+body.nav-collapsed .sidebar { margin-left: -250px; opacity: 0; pointer-events: none; }
+.nav-toggle {
+  width: 34px; height: 34px; flex-shrink: 0; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, .03); cursor: pointer; transition: background .15s, border-color .15s;
+}
+.nav-toggle:hover { background: rgba(255, 255, 255, .07); border-color: var(--line-strong); }
+.nav-toggle:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+.nav-toggle span { width: 15px; height: 2px; border-radius: 1px; background: var(--muted); }
+
+/* ── 처음 화면: 채팅창만 가운데 크게 ─────────── */
+body.empty .stage { margin-top: auto; }
+body.empty .stage { flex: 0 0 auto; overflow: visible; }
+body.empty .column { padding-bottom: 0; }
+body.empty .hero { padding: 0 0 22px; }
+body.empty .hero-sprite { width: 140px; height: 140px; margin-bottom: 10px; border-radius: 34px; }
+body.empty .hero h2 { font-size: 28px; margin: 0; }
+body.empty .hero p { display: none; }
+body.empty .dock { max-width: 900px; margin-bottom: auto; padding-bottom: 8vh; }
+body.empty .composer { padding: 16px 14px 14px 22px; border-radius: 22px; }
+body.empty .composer textarea { min-height: 120px; font-size: 16px; }
