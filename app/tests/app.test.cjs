@@ -374,7 +374,7 @@ test('claude 실행 인자: API 연결은 회사별 모델 이름을 넘긴다',
 // ── 휴대폰 웹 화면 ─────────────────────────────────────────────────
 test('휴대폰 웹: Tailscale 주소·Host 검사, index.html 웹용 변환', () => {
   const { isTailscaleAddress, tailscaleIp, allowedHost, webIndex } = require('../electron/web-remote.cjs');
-  assert.equal(isTailscaleAddress('100.68.127.124'), true);
+  assert.equal(isTailscaleAddress('100.101.102.103'), true);
   assert.equal(isTailscaleAddress('::ffff:100.100.1.2'), true);
   assert.equal(isTailscaleAddress('100.63.0.1'), false); // 100.64/10 밖
   assert.equal(isTailscaleAddress('100.128.0.1'), false);
