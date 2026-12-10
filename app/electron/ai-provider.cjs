@@ -1,0 +1,170 @@
+// AI 연결 방식: Claude 구독(기본) 또는 API 키.
+// 어느 쪽이든 엔진은 Claude Code(claude -p) 그대로다. 바뀌는 것은 넘기는 환경 변수와 모델 이름뿐이라
+// 스킬·승인 창·MCP 도구(실적·희망이음·홈페이지)가 그대로 동작한다.
+// - API 키는 Windows 자격 증명 관리자에 연결 방식별로 둔다(credential-store.cjs). 설정 파일·기록에는 남기지 않는다.
+// - 다른 회사 모델은 각 회사가 공개한 'Anthropic 호환 주소'로 붙는다(ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN).
+'use strict';
+
+/** 연결 방식 목록 (화면에 보이는 순서). models는 예시일 뿐, 사용자가 직접 적을 수 있다 */
+const PROVIDERS = [
+  {
+    id: 'subscription',
+    label: 'Claude 구독 (기본 · 추가 요금 없음)',
+    kind: 'subscription',
+    hint: '이 PC에 로그인된 Claude Pro/Max 구독으로 실행합니다.',
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic API 키 (Claude · 사용량 요금)',
+    kind: 'anthropic',
+    models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'],
+    keyUrl: 'https://console.anthropic.com/settings/keys',
+    hint: 'console.anthropic.com에서 만든 API 키. 쓴 만큼 요금이 나갑니다.',
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter (GPT·Gemini·Claude 등 여러 모델)',
+    kind: 'compatible',
+    baseUrl: 'https://openrouter.ai/api',
+    models: ['anthropic/claude-sonnet-5.5', 'openai/gpt-5', 'google/gemini-2.5-pro'],
+    keyUrl: 'https://openrouter.ai/keys',
+    modelsUrl: 'https://openrouter.ai/models',
+    hint: '한 키로 여러 회사 모델을 씁니다. 모델 이름은 openrouter.ai/models에서 복사하세요.',
+  },
+  {
+    id: 'zai',
+    label: 'Z.ai GLM',
+    kind: 'compatible',
+    baseUrl: 'https://api.z.ai/api/anthropic',
+    models: ['glm-4.6'],
+    keyUrl: 'https://z.ai/manage-apikey/apikey-list',
+    hint: 'GLM 모델. 해외(중국) 업체라 개인정보가 들어가는 업무는 기관 기준을 꼭 확인하세요.',
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    kind: 'compatible',
+    baseUrl: 'https://api.deepseek.com/anthropic',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    keyUrl: 'https://platform.deepseek.com/api_keys',
+    hint: '해외(중국) 업체라 개인정보가 들어가는 업무는 기관 기준을 꼭 확인하세요.',
+  },
+  {
+    id: 'moonshot',
+    label: 'Moonshot Kimi',
+    kind: 'compatible',
+    baseUrl: 'https://api.moonshot.ai/anthropic',
+    models: ['kimi-k2-turbo-preview'],
+    keyUrl: 'https://platform.moonshot.ai/console/api-keys',
+    hint: '해외(중국) 업체라 개인정보가 들어가는 업무는 기관 기준을 꼭 확인하세요.',
+  },
+  {
+    id: 'custom',
+    label: '직접 입력 (Anthropic 호환 주소 · LiteLLM 등)',
+    kind: 'compatible',
+    hint: 'Anthropic 메시지 API와 같은 형식을 받는 주소. 예: LiteLLM 프록시 http://127.0.0.1:4000',
+  },
+];
+const IDS = PROVIDERS.map((p) => p.id);
+const SUBSCRIPTION_MODELS = ['', 'opus', 'sonnet', 'haiku'];
+const MODEL_RE = /^[\w.:/@+-]{1,100}$/;
+
+const providerOf = (id) => PROVIDERS.find((p) => p.id === id) || PROVIDERS[0];
+const credentialName = (id) => `사례관리비서실-ai-${id}`;
+
+/** 주소 검사: https만, 내 PC(localhost·127.0.0.1)만 http 허용 */
+function validBaseUrl(u) {
+  try {
+    const url = new URL(String(u || ''));
+    if (url.username || url.password) return false;
+    if (url.protocol === 'https:') return true;
+    return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** 저장된 값 정리 (모르는 값은 구독으로) */
+function normalizeAi(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const provider = IDS.includes(r.provider) ? r.provider : 'subscription';
+  const clean = (v) => (typeof v === 'string' && MODEL_RE.test(v.trim()) ? v.trim() : '');
+  const baseUrl = typeof r.baseUrl === 'string' && validBaseUrl(r.baseUrl.trim()) ? r.baseUrl.trim().replace(/\/+$/, '') : '';
+  return { provider, model: clean(r.model), fastModel: clean(r.fastModel), baseUrl };
+}
+
+/** 저장 전 검사: 고칠 점 목록 (빈 배열이면 통과) */
+function checkAi(ai) {
+  const p = providerOf(ai.provider);
+  const errors = [];
+  if (p.kind !== 'subscription' && !ai.model) errors.push('AI 연결: 모델 이름을 적어 주세요 (예: ' + ((p.models && p.models[0]) || 'model-name') + ')');
+  if (p.id === 'custom' && !ai.baseUrl) errors.push('AI 연결: 주소는 https:// 로 시작해야 합니다 (내 PC는 http://127.0.0.1 허용)');
+  return errors;
+}
+
+const baseUrlOf = (ai) => (ai.provider === 'custom' ? ai.baseUrl : providerOf(ai.provider).baseUrl || '');
+
+// Claude Code가 읽는 인증·모델 환경 변수. 이 PC의 다른 설정이 섞이지 않도록 매번 모두 지우고 다시 넣는다
+const CLEARED = [
+  'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_SUBAGENT_MODEL',
+];
+
+/**
+ * claude -p 에 넘길 환경 변수.
+ * @param {object} baseEnv process.env
+ * @param {{provider, model, fastModel, baseUrl}} ai normalizeAi 값
+ * @param {string} key API 키 (구독이면 무시)
+ */
+function buildEnv(baseEnv, ai, key) {
+  const env = { ...baseEnv };
+  for (const k of CLEARED) delete env[k];
+  delete env.ELECTRON_RUN_AS_NODE;
+  const p = providerOf(ai.provider);
+  if (p.kind === 'subscription') return env; // API 키가 없어야 구독 한도로 실행된다
+  if (!key) throw new Error('API 키가 없습니다. 설정 → AI 연결에서 키를 저장해 주세요.');
+  if (p.kind === 'anthropic') {
+    env.ANTHROPIC_API_KEY = key;
+  } else {
+    env.ANTHROPIC_BASE_URL = baseUrlOf(ai);
+    env.ANTHROPIC_AUTH_TOKEN = key;
+    env.ANTHROPIC_API_KEY = ''; // 비워 두지 않으면 Anthropic 서버 인증으로 돌아가는 경우가 있다(OpenRouter 안내)
+    env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+  }
+  // 하위 작업·빠른 작업도 같은 회사 모델로 (Claude 이름이 다른 회사로 가지 않게)
+  const fast = ai.fastModel || ai.model;
+  env.ANTHROPIC_MODEL = ai.model;
+  env.ANTHROPIC_DEFAULT_OPUS_MODEL = ai.model;
+  env.ANTHROPIC_DEFAULT_SONNET_MODEL = ai.model;
+  env.ANTHROPIC_DEFAULT_HAIKU_MODEL = fast;
+  env.ANTHROPIC_SMALL_FAST_MODEL = fast;
+  return env;
+}
+
+/** --model 인자: 구독은 opus·sonnet·haiku(또는 기본), API는 설정한 모델 이름 */
+function modelArg(ai, chosen) {
+  if (providerOf(ai.provider).kind === 'subscription') return SUBSCRIPTION_MODELS.includes(chosen) ? chosen : '';
+  return ai.model;
+}
+
+/** 연결 시험용 요청 (Claude Code가 보내는 것과 같은 주소·인증 방식) */
+function testRequest(ai, key) {
+  const p = providerOf(ai.provider);
+  if (p.kind === 'subscription') return null;
+  const base = p.kind === 'anthropic' ? 'https://api.anthropic.com' : baseUrlOf(ai);
+  const headers = { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' };
+  if (p.kind === 'anthropic') headers['x-api-key'] = key;
+  else headers.authorization = `Bearer ${key}`;
+  return {
+    url: `${base.replace(/\/+$/, '')}/v1/messages`,
+    init: { method: 'POST', headers, body: JSON.stringify({ model: ai.model, max_tokens: 16, messages: [{ role: 'user', content: '연결 시험입니다. "확인"이라고만 답해 주세요.' }] }) },
+  };
+}
+
+/** 화면에 보여 줄 목록 (키는 넣지 않는다) */
+function publicProviders() {
+  return PROVIDERS.map(({ id, label, kind, models, keyUrl, modelsUrl, hint, baseUrl }) => ({ id, label, kind, models: models || [], keyUrl: keyUrl || '', modelsUrl: modelsUrl || '', hint, baseUrl: baseUrl || '' }));
+}
+
+module.exports = { PROVIDERS, SUBSCRIPTION_MODELS, providerOf, credentialName, normalizeAi, checkAi, buildEnv, modelArg, testRequest, publicProviders, validBaseUrl };

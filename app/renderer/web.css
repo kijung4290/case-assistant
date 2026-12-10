@@ -1,0 +1,63 @@
+/* 휴대폰·브라우저 웹 화면 (앱 창 style.css 위에 덧입힘). html.web 은 web-office.js가 붙인다 */
+
+/* 창 제목 표시줄은 Electron 창에만 있다 */
+html.web .titlebar { display: none; }
+html.web body { padding-top: 0; height: 100dvh; }
+
+/* PC에서만 하는 일은 숨긴다 */
+html.web #openSettings,
+html.web #openFolder,
+html.web #updateBar,
+html.web #savedOpen { display: none !important; }
+
+/* 연결이 끊기면 위에 띠를 보여 준다 */
+html.web.offline body::before {
+  content: "PC와 연결이 끊겼습니다 · 다시 붙는 중…";
+  position: fixed; inset: 0 0 auto 0; z-index: 50; padding: 6px 12px; text-align: center; font-size: 12.5px;
+  color: #fcd34d; background: rgba(60, 40, 0, .85); border-bottom: 1px solid rgba(251, 191, 36, .35);
+}
+
+/* ── 휴대폰 폭 ─────────────────────────────── */
+@media (max-width: 760px) {
+  html.web .glow { display: none; } /* 휴대폰은 배경 빛을 빼서 가볍게 */
+  /* 비서 목록은 화면 위에 덮이는 서랍으로 */
+  html.web .sidebar {
+    position: fixed; inset: 0 auto 0 0; z-index: 30; width: min(82vw, 300px); margin-left: 0;
+    padding-top: calc(16px + env(safe-area-inset-top)); padding-bottom: calc(14px + env(safe-area-inset-bottom));
+    background: rgba(10, 12, 22, .97); box-shadow: 12px 0 40px rgba(0, 0, 0, .5);
+  }
+  html.web body.nav-collapsed .sidebar { margin-left: calc(-1 * min(82vw, 300px)); }
+  html.web body:not(.nav-collapsed):not(.pair-page)::after {
+    content: ""; position: fixed; inset: 0; z-index: 25; background: rgba(0, 0, 0, .45);
+  }
+  html.web .agent-bar { padding: calc(10px + env(safe-area-inset-top)) 14px 10px; gap: 10px; }
+  html.web .agent-role { max-width: 52vw; }
+  html.web .column { padding: 14px 14px 6px; }
+  html.web .dock { padding: 0 10px calc(10px + env(safe-area-inset-bottom)); }
+  html.web .composer { padding: 8px 8px 8px 14px; border-radius: 16px; }
+  html.web .composer textarea { font-size: 16px; } /* 16px 미만이면 아이폰이 확대해 버린다 */
+  html.web body.empty .composer textarea { min-height: 96px; }
+  html.web body.empty .hero-sprite { width: 110px; height: 110px; }
+  html.web body.empty .hero h2 { font-size: 22px; }
+  html.web body.empty .dock { padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+  html.web .msg-row .msg { max-width: calc(100vw - 80px); }
+  html.web .model-pick select { max-width: 110px; }
+  html.web .dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 40px); padding: 18px 16px; }
+  html.web .thumbs img { width: 30%; height: auto; aspect-ratio: 4 / 3; }
+}
+
+/* ── 연결 코드 화면 ─────────────────────────── */
+.pair-page { display: grid; place-items: center; min-height: 100dvh; padding: 20px; box-sizing: border-box; }
+.pair-card {
+  width: min(420px, 100%); padding: 26px 22px; border-radius: 20px; background: rgba(18, 20, 33, .8);
+  border: 1px solid var(--line-strong); box-shadow: 0 20px 60px rgba(0, 0, 0, .5);
+}
+.pair-card h1 { margin: 0 0 8px; font-size: 22px; }
+.pair-form { display: flex; flex-direction: column; gap: 12px; margin: 18px 0; }
+.pair-form input { font-size: 18px; }
+#pairCode { font-family: var(--mono); letter-spacing: .3em; text-align: center; font-size: 26px; }
+.pair-card .small { font-size: 12px; }
+/* 카드가 휴대폰 폭을 넘지 않게 (입력칸 기본 폭 때문에 넘치던 것) */
+.pair-page { width: 100%; overflow-y: auto; }
+.pair-card { box-sizing: border-box; min-width: 0; }
+.pair-form .field, .pair-form input, .pair-form .btn { width: 100%; min-width: 0; box-sizing: border-box; }

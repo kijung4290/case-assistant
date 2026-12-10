@@ -319,3 +319,159 @@ test('비서 이름 바꾸기: 설정 이름이 먼저, 비우면 기본 이름'
   assert.equal(characterFor('performance-entry').name, '실적이');
   assert.equal(characterFor(null).name, '사례관리 비서');
 });
+
+// ── AI 연결 ───────────────────────────────────────────────────────
+test('AI 연결: 저장값 정리·검사, 구독이면 API 키를 모두 뺀다', () => {
+  const ai = require('../electron/ai-provider.cjs');
+  assert.deepEqual(ai.normalizeAi({}), { provider: 'subscription', model: '', fastModel: '', baseUrl: '' });
+  assert.equal(ai.normalizeAi({ provider: 'evil' }).provider, 'subscription');
+  assert.equal(ai.normalizeAi({ provider: 'openrouter', model: 'openai/gpt-5' }).model, 'openai/gpt-5');
+  assert.equal(ai.normalizeAi({ provider: 'openrouter', model: 'a b; rm -rf' }).model, ''); // 이상한 모델 이름은 버림
+  assert.equal(ai.normalizeAi({ provider: 'custom', baseUrl: 'http://evil.example' }).baseUrl, ''); // http는 내 PC만
+  assert.equal(ai.normalizeAi({ provider: 'custom', baseUrl: 'http://127.0.0.1:4000/' }).baseUrl, 'http://127.0.0.1:4000');
+  assert.equal(ai.normalizeAi({ provider: 'custom', baseUrl: 'https://user:pw@x.example' }).baseUrl, '');
+  assert.deepEqual(ai.checkAi(ai.normalizeAi({})), []);
+  assert.match(ai.checkAi(ai.normalizeAi({ provider: 'openrouter' })).join(), /모델 이름/);
+  assert.match(ai.checkAi(ai.normalizeAi({ provider: 'custom', model: 'm' })).join(), /주소/);
+
+  const base = { ANTHROPIC_API_KEY: 'old', ANTHROPIC_BASE_URL: 'x', ANTHROPIC_AUTH_TOKEN: 'y', ELECTRON_RUN_AS_NODE: '1', PATH: 'p' };
+  const sub = ai.buildEnv(base, ai.normalizeAi({}), '');
+  assert.equal(sub.ANTHROPIC_API_KEY, undefined); // 구독: 키가 있으면 요금이 나가므로 뺀다
+  assert.equal(sub.ANTHROPIC_BASE_URL, undefined);
+  assert.equal(sub.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(sub.PATH, 'p');
+
+  const anth = ai.buildEnv(base, ai.normalizeAi({ provider: 'anthropic', model: 'claude-sonnet-5-5' }), 'sk-ant-1');
+  assert.equal(anth.ANTHROPIC_API_KEY, 'sk-ant-1');
+  assert.equal(anth.ANTHROPIC_BASE_URL, undefined);
+  assert.equal(anth.ANTHROPIC_MODEL, 'claude-sonnet-5-5');
+
+  const or = ai.buildEnv(base, ai.normalizeAi({ provider: 'openrouter', model: 'openai/gpt-5', fastModel: 'openai/gpt-5-mini' }), 'sk-or-1');
+  assert.equal(or.ANTHROPIC_BASE_URL, 'https://openrouter.ai/api');
+  assert.equal(or.ANTHROPIC_AUTH_TOKEN, 'sk-or-1');
+  assert.equal(or.ANTHROPIC_API_KEY, ''); // 비워 둬야 Anthropic 인증으로 돌아가지 않는다
+  assert.equal(or.ANTHROPIC_DEFAULT_SONNET_MODEL, 'openai/gpt-5');
+  assert.equal(or.ANTHROPIC_SMALL_FAST_MODEL, 'openai/gpt-5-mini');
+  assert.throws(() => ai.buildEnv(base, ai.normalizeAi({ provider: 'deepseek', model: 'deepseek-chat' }), ''), /API 키가 없습니다/);
+
+  assert.equal(ai.modelArg(ai.normalizeAi({}), 'haiku'), 'haiku');
+  assert.equal(ai.modelArg(ai.normalizeAi({}), 'openai/gpt-5'), ''); // 구독에는 다른 회사 모델 이름을 넘기지 않음
+  assert.equal(ai.modelArg(ai.normalizeAi({ provider: 'zai', model: 'glm-4.6' }), 'opus'), 'glm-4.6');
+
+  const t = ai.testRequest(ai.normalizeAi({ provider: 'zai', model: 'glm-4.6' }), 'k');
+  assert.equal(t.url, 'https://api.z.ai/api/anthropic/v1/messages');
+  assert.equal(t.init.headers.authorization, 'Bearer k');
+  assert.equal(ai.testRequest(ai.normalizeAi({ provider: 'anthropic', model: 'm' }), 'k').init.headers['x-api-key'], 'k');
+  assert.ok(ai.publicProviders().every((p) => !('key' in p)));
+});
+
+test('claude 실행 인자: API 연결은 회사별 모델 이름을 넘긴다', () => {
+  const withApi = buildArgs({ mcpConfigPath: 'm.json', model: 'openai/gpt-5', anyModel: true });
+  assert.equal(withApi[withApi.indexOf('--model') + 1], 'openai/gpt-5');
+  assert.ok(!buildArgs({ mcpConfigPath: 'm.json', model: 'a b', anyModel: true }).includes('--model'));
+});
+
+// ── 휴대폰 웹 화면 ─────────────────────────────────────────────────
+test('휴대폰 웹: Tailscale 주소·Host 검사, index.html 웹용 변환', () => {
+  const { isTailscaleAddress, tailscaleIp, allowedHost, webIndex } = require('../electron/web-remote.cjs');
+  assert.equal(isTailscaleAddress('100.68.127.124'), true);
+  assert.equal(isTailscaleAddress('::ffff:100.100.1.2'), true);
+  assert.equal(isTailscaleAddress('100.63.0.1'), false); // 100.64/10 밖
+  assert.equal(isTailscaleAddress('100.128.0.1'), false);
+  assert.equal(isTailscaleAddress('192.168.0.10'), false);
+  assert.equal(isTailscaleAddress('127.0.0.1'), false);
+  assert.equal(isTailscaleAddress('fd7a:115c:a1e0::1'), true);
+  assert.equal(tailscaleIp({ eth: [{ family: 'IPv4', internal: false, address: '192.168.0.2' }], ts: [{ family: 'IPv4', internal: false, address: '100.70.1.2' }] }), '100.70.1.2');
+  assert.equal(tailscaleIp({ eth: [{ family: 'IPv4', internal: false, address: '192.168.0.2' }] }), null);
+  assert.equal(allowedHost('100.70.1.2:8795', '100.70.1.2', 'node.tail1.ts.net'), true);
+  assert.equal(allowedHost('node.tail1.ts.net:8795', '100.70.1.2', 'node.tail1.ts.net'), true);
+  assert.equal(allowedHost('node:8795', '100.70.1.2', 'node.tail1.ts.net'), true);
+  assert.equal(allowedHost('evil.example:8795', '100.70.1.2', 'node.tail1.ts.net'), false); // 주소 흉내(DNS rebinding) 막기
+  const html = webIndex(require('node:fs').readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8'));
+  assert.ok(html.includes('name="viewport"') && html.includes('href="web.css"'));
+  assert.ok(html.indexOf('web-office.js') < html.indexOf('sprites.js') && html.indexOf('sprites.js') < html.indexOf('app.js'));
+});
+
+test('휴대폰 웹: 코드로 연결, 열쇠 없으면 거절, 웹에서 못 하는 일은 거절', async (t) => {
+  const { WebRemote, tailscaleIp } = require('../electron/web-remote.cjs');
+  const ip = tailscaleIp();
+  if (!ip) return t.skip('이 PC에 Tailscale 주소가 없어 건너뜀');
+  let devices = [];
+  const calls = [];
+  const web = new WebRemote({
+    rendererDir: path.join(__dirname, '..', 'renderer'),
+    getDevices: () => devices,
+    saveDevices: (d) => { devices = d; },
+    history: () => ({ events: [{ kind: 'text', text: '안녕' }], approvals: [], busy: false }),
+    call: async (method, args) => {
+      calls.push(method);
+      if (method === 'status') return { ok: true };
+      throw new Error('웹 화면에서는 할 수 없는 일입니다');
+    },
+  });
+  const port = 18000 + Math.floor(Math.random() * 1000);
+  const started = await web.start(port);
+  assert.equal(started.ok, true, started.text);
+  const base = `http://${ip}:${port}`;
+  try {
+    const home = await fetch(`${base}/`);
+    assert.match(await home.text(), /연결 코드/); // 열쇠가 없으면 코드 화면
+    assert.equal((await fetch(`${base}/api/history`)).status, 401);
+    const post = (p, body, headers = {}) => fetch(`${base}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-office': '1', ...headers }, body: JSON.stringify(body) });
+    assert.equal((await post('/api/pair', { code: '123456' })).status, 401); // 코드를 만들기 전
+    const { code } = web.newCode();
+    const wrong = code === '000000' ? '111111' : '000000';
+    assert.equal((await post('/api/pair', { code: wrong })).status, 401);
+    assert.equal((await fetch(`${base}/api/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) })).status, 403); // 머리글 없는 요청(다른 사이트)
+    const ok = await post('/api/pair', { code, name: '시험 폰' });
+    assert.equal(ok.status, 200);
+    const cookie = ok.headers.get('set-cookie').split(';')[0];
+    assert.match(ok.headers.get('set-cookie'), /HttpOnly/);
+    assert.equal(devices.length, 1);
+    assert.equal(devices[0].name, '시험 폰');
+    assert.ok(!JSON.stringify(devices).includes(cookie.split('=')[1])); // 열쇠 자체는 저장하지 않음(해시만)
+    assert.equal((await post('/api/pair', { code })).status, 401); // 코드는 한 번만
+    const app = await (await fetch(`${base}/`, { headers: { cookie } })).text();
+    assert.ok(app.includes('web-office.js'));
+    const hist = await (await fetch(`${base}/api/history`, { headers: { cookie } })).json();
+    assert.equal(hist.events[0].text, '안녕');
+    const st = await (await post('/api/call', { method: 'status' }, { cookie })).json();
+    assert.deepEqual(st, { ok: true, result: { ok: true } });
+    const bad = await (await post('/api/call', { method: 'saveSettings' }, { cookie })).json();
+    assert.equal(bad.ok, false);
+    assert.equal((await fetch(`${base}/../electron/main.cjs`, { headers: { cookie } })).status, 404);
+    // fetch는 Host 머리글을 못 바꾸므로 http로 직접 (다른 이름으로 들어온 요청은 거절)
+    const spoofed = await new Promise((resolve, reject) => {
+      http.get({ host: ip, port, path: '/index.html', headers: { cookie, host: 'evil.example' } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+    });
+    assert.equal(spoofed, 403);
+    const out = await post('/api/logout', {}, { cookie });
+    assert.equal(out.status, 200);
+    assert.equal(devices.length, 0);
+  } finally {
+    await web.stop();
+  }
+});
+
+test('휴대폰 웹: 잘못된 쿠키는 무시, 끊은 기기에는 보내지 않음, 멈추면 연결 코드도 없어짐', async () => {
+  const { WebRemote, parseCookies } = require('../electron/web-remote.cjs');
+  assert.deepEqual(parseCookies('a=%E0%A4%A; office_remote=abc'), { office_remote: 'abc' }); // 잘못된 % 인코딩은 건너뜀
+  let devices = [{ id: 'd1' }, { id: 'd2' }];
+  const web = new WebRemote({ rendererDir: '.', getDevices: () => devices, saveDevices: (d) => { devices = d; }, history: () => ({}), call: async () => null });
+  const sent = { d1: [], d2: [] };
+  const ended = [];
+  const client = (id) => ({ deviceId: id, res: { write: (t) => sent[id].push(t), end: () => ended.push(id) } });
+  web.clients.add(client('d1'));
+  web.clients.add(client('d2'));
+  web.broadcast('agent:event', { kind: 'text', text: '1' });
+  assert.equal(sent.d1.length + sent.d2.length, 2);
+  devices = [{ id: 'd1' }]; // PC에서 d2를 끊음
+  web.broadcast('agent:event', { kind: 'text', text: '2' });
+  assert.equal(sent.d2.length, 1); // 끊은 뒤로는 받지 않음
+  assert.deepEqual(ended, ['d2']);
+  web.dropDevice('d1');
+  assert.equal(web.clients.size, 0);
+  web.newCode();
+  await web.stop();
+  assert.equal(web.code, null); // 다시 열어도 예전 코드는 못 씀
+});

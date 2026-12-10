@@ -1,0 +1,325 @@
+// 휴대폰·다른 기기에서 쓰는 웹 화면 (Tailscale 전용).
+// - 이 PC의 Tailscale 주소(100.x)에만 문을 연다. 일반 인터넷·같은 와이파이에서는 보이지 않는다.
+// - 처음 쓰는 기기는 PC 설정 화면에 뜬 6자리 코드를 넣어야 한다. 통과하면 기기별 열쇠(쿠키)를 준다.
+// - 화면은 앱 창과 같은 renderer 파일을 그대로 보내고, window.office만 웹용(web-office.js)으로 바꾼다.
+// - 실제 일(Claude 실행·브라우저 조작·비밀번호)은 모두 PC 안에서 하고, 웹으로는 대화 글과 승인 답만 오간다.
+'use strict';
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { execFile } = require('node:child_process');
+
+const COOKIE = 'office_remote';
+const CODE_TTL_MS = 10 * 60 * 1000;
+const CODE_MAX_FAILS = 5;
+const BODY_MAX = 40 * 1024 * 1024; // 사진 9장(휴대폰에서 줄여 보냄)
+const MAX_DEVICES = 10;
+
+// 웹으로 내보내는 파일 (이 목록 밖은 보내지 않는다)
+const STATIC = {
+  'style.css': 'text/css; charset=utf-8',
+  'web.css': 'text/css; charset=utf-8',
+  'app.js': 'text/javascript; charset=utf-8',
+  'sprites.js': 'text/javascript; charset=utf-8',
+  'help-render.js': 'text/javascript; charset=utf-8',
+  'web-office.js': 'text/javascript; charset=utf-8',
+  'pair.js': 'text/javascript; charset=utf-8',
+};
+
+// ── 주소 확인 (테스트 가능한 순수 함수) ───────────────────────────────
+/** Tailscale 주소인지 (IPv4 100.64.0.0/10, IPv6 fd7a:115c:a1e0::/48) */
+function isTailscaleAddress(addr) {
+  const a = String(addr || '').replace(/^::ffff:/i, '');
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a);
+  if (m) return Number(m[1]) === 100 && Number(m[2]) >= 64 && Number(m[2]) <= 127;
+  return /^fd7a:115c:a1e0:/i.test(a);
+}
+
+/** 이 PC의 Tailscale IPv4 주소 (없으면 null) */
+function tailscaleIp(interfaces = os.networkInterfaces()) {
+  for (const list of Object.values(interfaces)) {
+    for (const i of list || []) {
+      if (i.family === 'IPv4' && !i.internal && isTailscaleAddress(i.address)) return i.address;
+    }
+  }
+  return null;
+}
+
+/** Host 머리글 검사: 이 PC의 Tailscale IP나 *.ts.net 이름으로 들어온 요청만 (다른 사이트가 주소를 흉내 내지 못하게) */
+function allowedHost(hostHeader, ip, dnsName) {
+  const host = String(hostHeader || '').toLowerCase().replace(/:\d+$/, '');
+  if (!host) return false;
+  if (host === ip) return true;
+  if (dnsName && host === dnsName.toLowerCase()) return true;
+  if (dnsName && host === dnsName.toLowerCase().split('.')[0]) return true; // MagicDNS 짧은 이름
+  return false;
+}
+
+const sha256 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
+
+function parseCookies(header) {
+  const out = {};
+  for (const part of String(header || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i <= 0) continue;
+    try {
+      out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      // 다른 서비스가 심은 잘못된 쿠키는 무시
+    }
+  }
+  return out;
+}
+
+/** 앱 창 index.html을 웹용으로: 휴대폰 화면 맞춤, web.css·web-office.js 추가 */
+function webIndex(html) {
+  return html
+    .replace('<meta charset="utf-8">', '<meta charset="utf-8">\n  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">')
+    .replace('<link rel="stylesheet" href="style.css">', '<link rel="stylesheet" href="style.css">\n  <link rel="stylesheet" href="web.css">')
+    .replace('<script src="sprites.js"></script>', '<script src="web-office.js"></script>\n  <script src="sprites.js"></script>');
+}
+
+function tailscaleDnsName() {
+  const exe = ['C:\\Program Files\\Tailscale\\tailscale.exe', 'tailscale'].find((p) => p === 'tailscale' || fs.existsSync(p));
+  return new Promise((resolve) => {
+    execFile(exe, ['status', '--json'], { windowsHide: true, timeout: 5000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
+      if (err) return resolve('');
+      try {
+        resolve(String(JSON.parse(stdout).Self.DNSName || '').replace(/\.$/, ''));
+      } catch {
+        resolve('');
+      }
+    });
+  });
+}
+
+class WebRemote {
+  /**
+   * @param {{ rendererDir: string, getDevices: () => Array, saveDevices: (list) => void,
+   *           history: () => object, call: (method: string, args: any) => Promise<any>, onChange?: () => void }} opts
+   */
+  constructor(opts) {
+    this.opts = opts;
+    this.server = null;
+    this.ip = null;
+    this.dnsName = '';
+    this.port = 0;
+    this.clients = new Set();
+    this.code = null; // { value, expires, fails }
+    this.ping = null;
+  }
+
+  running() {
+    return !!this.server;
+  }
+
+  urls() {
+    if (!this.server) return [];
+    const list = [];
+    if (this.dnsName) list.push(`http://${this.dnsName}:${this.port}`);
+    list.push(`http://${this.ip}:${this.port}`);
+    return list;
+  }
+
+  async start(port) {
+    await this.stop();
+    const ip = tailscaleIp();
+    if (!ip) return { ok: false, text: 'Tailscale 주소를 찾지 못했습니다. 이 PC에서 Tailscale이 켜져 있는지 확인해 주세요.' };
+    this.ip = ip;
+    this.port = port;
+    this.dnsName = await tailscaleDnsName();
+    const server = http.createServer((req, res) => this.handle(req, res).catch((err) => this.send(res, 500, { error: err.message })));
+    server.requestTimeout = 120000;
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, ip, resolve); // Tailscale 주소에만 연다
+    }).catch((err) => {
+      throw new Error(err.code === 'EADDRINUSE' ? `포트 ${port}를 다른 프로그램이 쓰고 있습니다. 설정에서 포트를 바꿔 주세요.` : err.message);
+    });
+    this.server = server;
+    this.ping = setInterval(() => this.broadcastRaw(': ping\n\n'), 25000);
+    return { ok: true, text: '휴대폰 웹 화면을 열었습니다.', urls: this.urls() };
+  }
+
+  async stop() {
+    clearInterval(this.ping);
+    this.code = null; // 끊고 다시 열면 예전 코드는 못 쓴다
+    for (const c of this.clients) c.res.end();
+    this.clients.clear();
+    if (this.server) await new Promise((r) => this.server.close(() => r()));
+    this.server = null;
+  }
+
+  /** 새 연결 코드 (10분, 틀리면 5번까지) */
+  newCode() {
+    const value = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    this.code = { value, expires: Date.now() + CODE_TTL_MS, fails: 0 };
+    return { code: value, expires: this.code.expires };
+  }
+
+  broadcast(channel, payload) {
+    this.broadcastRaw(`data: ${JSON.stringify({ channel, payload })}\n\n`);
+  }
+
+  broadcastRaw(text) {
+    // 보낼 때마다 그 기기가 아직 연결돼 있는지 본다 (PC에서 끊은 기기에는 보내지 않고 닫는다)
+    const ids = new Set(this.opts.getDevices().map((d) => d.id));
+    for (const c of [...this.clients]) {
+      if (!ids.has(c.deviceId)) {
+        c.res.end();
+        this.clients.delete(c);
+      } else c.res.write(text);
+    }
+  }
+
+  /** 한 기기의 열린 연결 닫기 */
+  dropDevice(id) {
+    for (const c of [...this.clients]) {
+      if (c.deviceId === id) {
+        c.res.end();
+        this.clients.delete(c);
+      }
+    }
+  }
+
+  /** 지금 Tailscale 주소가 연 주소와 같은지 (바뀌었으면 다시 열어야 함) */
+  currentIpMatches() {
+    return tailscaleIp() === this.ip;
+  }
+
+  // ── 요청 처리 ──────────────────────────────────────────────────
+  send(res, status, body, headers = {}) {
+    const isJson = typeof body !== 'string' && !Buffer.isBuffer(body);
+    res.writeHead(status, {
+      'content-type': isJson ? 'application/json; charset=utf-8' : headers['content-type'] || 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'x-frame-options': 'DENY',
+      'referrer-policy': 'no-referrer',
+      ...headers,
+    });
+    res.end(isJson ? JSON.stringify(body) : body);
+  }
+
+  device(req) {
+    const token = parseCookies(req.headers.cookie)[COOKIE];
+    if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
+    const hash = sha256(token);
+    return this.opts.getDevices().find((d) => d.hash === hash) || null;
+  }
+
+  readBody(req) {
+    return new Promise((resolve, reject) => {
+      let size = 0;
+      const chunks = [];
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > BODY_MAX) {
+          reject(new Error('보낸 내용이 너무 큽니다'));
+          req.destroy();
+        } else chunks.push(c);
+      });
+      req.on('end', () => {
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
+        } catch {
+          reject(new Error('잘못된 요청'));
+        }
+      });
+      req.on('error', reject);
+    });
+  }
+
+  async handle(req, res) {
+    // 1) Tailscale 기기에서, 2) 이 PC 이름으로 들어온 요청만
+    if (!isTailscaleAddress(req.socket.remoteAddress)) return this.send(res, 403, { error: 'Tailscale 기기에서만 열 수 있습니다' });
+    if (!allowedHost(req.headers.host, this.ip, this.dnsName)) return this.send(res, 403, { error: '잘못된 주소' });
+    const url = new URL(req.url, 'http://x');
+    const p = url.pathname;
+    const isPost = req.method === 'POST';
+    // 다른 사이트가 몰래 보내는 요청 막기: POST는 우리 화면만 붙이는 머리글이 있어야 한다
+    if (isPost && req.headers['x-office'] !== '1') return this.send(res, 403, { error: '잘못된 요청' });
+
+    if (p === '/api/pair' && isPost) return this.pair(req, res);
+    const dev = this.device(req);
+
+    if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
+      if (!dev) return this.sendFile(res, 'pair.html', 'text/html; charset=utf-8');
+      const html = webIndex(fs.readFileSync(path.join(this.opts.rendererDir, 'index.html'), 'utf8'));
+      return this.send(res, 200, html, { 'content-type': 'text/html; charset=utf-8' });
+    }
+    if (req.method === 'GET' && STATIC[p.slice(1)]) return this.sendFile(res, p.slice(1), STATIC[p.slice(1)]);
+    if (p === '/favicon.ico') return this.send(res, 204, '');
+
+    if (!p.startsWith('/api/')) return this.send(res, 404, { error: '없는 주소' });
+    if (!dev) return this.send(res, 401, { error: '연결 코드가 필요합니다' });
+    this.touch(dev);
+
+    if (p === '/api/events' && req.method === 'GET') return this.events(req, res, dev.id);
+    if (p === '/api/history' && req.method === 'GET') return this.send(res, 200, this.opts.history());
+    if (p === '/api/logout' && isPost) {
+      this.opts.saveDevices(this.opts.getDevices().filter((d) => d.id !== dev.id));
+      this.dropDevice(dev.id);
+      return this.send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
+    }
+    if (p === '/api/call' && isPost) {
+      const body = await this.readBody(req);
+      try {
+        const result = await this.opts.call(String(body.method || ''), body.args);
+        return this.send(res, 200, { ok: true, result: result === undefined ? null : result });
+      } catch (err) {
+        return this.send(res, 200, { ok: false, error: err.message });
+      }
+    }
+    return this.send(res, 404, { error: '없는 주소' });
+  }
+
+  sendFile(res, name, type) {
+    const file = path.join(this.opts.rendererDir, name);
+    return this.send(res, 200, fs.readFileSync(file), { 'content-type': type });
+  }
+
+  async pair(req, res) {
+    const body = await this.readBody(req);
+    const c = this.code;
+    if (!c || Date.now() > c.expires) return this.send(res, 401, { error: 'PC에서 연결 코드를 먼저 만들어 주세요 (설정 → 휴대폰 연결)' });
+    if (c.fails >= CODE_MAX_FAILS) return this.send(res, 401, { error: '코드를 여러 번 틀렸습니다. PC에서 새 코드를 만들어 주세요' });
+    const given = String(body.code || '').replace(/\D/g, '');
+    const ok = given.length === 6 && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(c.value));
+    if (!ok) {
+      c.fails += 1;
+      return this.send(res, 401, { error: `코드가 맞지 않습니다 (${CODE_MAX_FAILS - c.fails}번 남음)` });
+    }
+    this.code = null; // 한 번 쓰면 끝
+    const token = crypto.randomBytes(32).toString('hex');
+    const name = String(body.name || '').replace(/[^\w가-힣 .()/-]/g, '').slice(0, 40) || '기기';
+    const devices = [...this.opts.getDevices(), { id: crypto.randomUUID(), name, hash: sha256(token), created: new Date().toISOString(), lastSeen: new Date().toISOString() }];
+    this.opts.saveDevices(devices.slice(-MAX_DEVICES));
+    if (this.opts.onChange) this.opts.onChange();
+    return this.send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` });
+  }
+
+  touch(dev) {
+    // 마지막 접속 시각은 10분에 한 번만 저장
+    if (Date.now() - Date.parse(dev.lastSeen || 0) < 10 * 60 * 1000) return;
+    this.opts.saveDevices(this.opts.getDevices().map((d) => (d.id === dev.id ? { ...d, lastSeen: new Date().toISOString() } : d)));
+  }
+
+  events(req, res, deviceId) {
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      connection: 'keep-alive',
+      'x-content-type-options': 'nosniff',
+    });
+    res.write(': hello\n\n');
+    const client = { res, deviceId };
+    this.clients.add(client);
+    req.on('close', () => this.clients.delete(client));
+  }
+}
+
+module.exports = { WebRemote, isTailscaleAddress, tailscaleIp, allowedHost, webIndex, parseCookies, sha256 };

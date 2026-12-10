@@ -112,11 +112,13 @@
     <nav class="tabs" role="tablist">
       <button type="button" class="tab active" data-tab="tabBasic">기본</button>
       <button type="button" class="tab" data-tab="tabNames">이름</button>
+      <button type="button" class="tab" data-tab="tabAi">AI 연결</button>
       <button type="button" class="tab" data-tab="tabSheets">데이터 연결 (구글 시트)</button>
       <button type="button" class="tab" data-tab="tabTemplates">양식 연결 (한글)</button>
       <button type="button" class="tab" data-tab="tabPerf">실적 웹앱</button>
       <button type="button" class="tab" data-tab="tabHope">희망이음</button>
       <button type="button" class="tab" data-tab="tabGallery">포토갤러리</button>
+      <button type="button" class="tab" data-tab="tabRemote">휴대폰 연결</button>
       <button type="button" class="tab" data-tab="tabSchedule">예약 실행</button>
       <button type="button" class="tab" data-tab="tabApprovals">승인 방식</button>
     </nav>
@@ -168,6 +170,59 @@
         <thead><tr><th></th><th>하는 일</th><th>비서 이름 (12자까지)</th></tr></thead>
         <tbody id="nameRows"></tbody>
       </table>
+    </section>
+
+    <section id="tabAi" class="tab-panel" hidden>
+      <p class="muted">비서를 움직이는 AI를 고릅니다. 어느 쪽이든 비서·스킬·확인 창·실적·홈페이지 조작은 그대로입니다.</p>
+      <label class="field">연결 방식
+        <select id="setAiProvider"></select>
+      </label>
+      <p id="aiHint" class="muted"></p>
+      <div id="aiApiFields">
+        <label class="field" id="aiBaseRow">주소 (Anthropic 메시지 API와 같은 형식)
+          <input id="setAiBaseUrl" type="url" placeholder="https://… (내 PC는 http://127.0.0.1:4000 처럼)">
+        </label>
+        <label class="field">모델 이름
+          <input id="setAiModel" type="text" list="aiModelList" autocomplete="off" spellcheck="false">
+          <datalist id="aiModelList"></datalist>
+        </label>
+        <label class="field">빠른 작업용 모델 (비우면 위 모델을 씀)
+          <input id="setAiFastModel" type="text" list="aiModelList" autocomplete="off" spellcheck="false">
+        </label>
+        <h3 class="sub-title">API 키</h3>
+        <p class="muted"><b>이 PC의 Windows 자격 증명 관리자</b>에만 연결 방식별로 저장합니다. 설정 파일·기록·화면에는 남지 않습니다.</p>
+        <p id="aiKeyState" class="muted"></p>
+        <div class="row"><input id="aiKey" type="password" autocomplete="off" spellcheck="false" placeholder="API 키 붙여넣기"></div>
+        <div class="row-actions">
+          <button type="button" id="aiKeySave" class="btn btn-ghost btn-small">키 저장</button>
+          <button type="button" id="aiKeyRemove" class="btn btn-ghost btn-small">키 지우기</button>
+          <button type="button" id="aiTest" class="btn btn-ghost btn-small">연결 시험</button>
+          <a id="aiKeyLink" class="muted" href="#" target="_blank" rel="noopener">키 만들기 ↗</a>
+          <a id="aiModelsLink" class="muted" href="#" target="_blank" rel="noopener">모델 목록 ↗</a>
+        </div>
+        <p id="aiMsg" class="muted"></p>
+        <p class="warn-line">⚠️ 구독이 아닌 연결은 요청 내용(실적의 이름·상담 내용 포함)이 그 회사로 보내지고 쓴 만큼 요금이 나갑니다. 기관 개인정보 기준을 먼저 확인하세요. 구글 캘린더·시트(claude.ai 커넥터)는 구독 로그인에서만 연결되어, API 연결에서는 일정·상담일지 비서가 동작하지 않을 수 있습니다.</p>
+      </div>
+    </section>
+
+    <section id="tabRemote" class="tab-panel" hidden>
+      <p class="muted">휴대폰·노트북 브라우저에서 이 비서를 쓰는 화면입니다. <b>내 Tailscale에 로그인한 기기에서만</b> 열리고 일반 인터넷에서는 보이지 않습니다. 실제 일은 이 PC가 하므로 PC와 앱이 켜져 있어야 합니다(창을 닫아도 바탕화면 캐릭터로 켜져 있음).</p>
+      <label class="check"><input id="setRemoteEnabled" type="checkbox"> 휴대폰 웹 화면 켜기</label>
+      <label class="field">포트 (보통 그대로)
+        <input id="setRemotePort" type="number" min="1025" max="65535">
+      </label>
+      <p class="muted">켜거나 포트를 바꾼 뒤에는 아래 [저장]을 누르세요.</p>
+      <div id="remoteState" class="remote-state"></div>
+      <div class="row-actions">
+        <button type="button" id="remoteCode" class="btn btn-ghost btn-small">연결 코드 만들기</button>
+        <span id="remoteCodeView" class="remote-code" aria-live="polite"></span>
+      </div>
+      <p class="muted">처음 쓰는 기기에서 위 주소를 열면 코드를 묻습니다. 코드는 10분 동안 한 번만 쓸 수 있습니다.</p>
+      <h3 class="sub-title">연결한 기기</h3>
+      <ul id="remoteDevices" class="remote-devices"></ul>
+      <div class="row-actions">
+        <button type="button" id="remoteRemoveAll" class="btn btn-ghost btn-small">모든 기기 연결 끊기</button>
+      </div>
     </section>
 
     <section id="tabSheets" class="tab-panel" hidden>

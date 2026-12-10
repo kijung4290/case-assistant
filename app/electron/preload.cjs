@@ -38,6 +38,18 @@ contextBridge.exposeInMainWorld('office', {
   onEvent: (cb) => subscribe('agent:event', cb),
   onApproval: (cb) => subscribe('approval:request', cb),
   onApprovalCancelAll: (cb) => subscribe('approval:cancel-all', cb),
+  onApprovalResolved: (cb) => subscribe('approval:resolved', cb),
+  // AI 연결 (키는 저장·삭제만, 화면으로 돌아오지 않는다)
+  aiProviders: () => ipcRenderer.invoke('ai:providers'),
+  aiKeyStatus: (provider) => ipcRenderer.invoke('ai:key-status', String(provider)),
+  aiKeySave: (provider, key) => ipcRenderer.invoke('ai:key-save', String(provider), String(key)),
+  aiKeyRemove: (provider) => ipcRenderer.invoke('ai:key-remove', String(provider)),
+  aiTest: (draft) => ipcRenderer.invoke('ai:test', draft),
+  // 휴대폰 웹 화면 (Tailscale)
+  remoteStatus: () => ipcRenderer.invoke('remote:status'),
+  remoteNewCode: () => ipcRenderer.invoke('remote:new-code'),
+  remoteRemoveDevice: (id) => ipcRenderer.invoke('remote:remove-device', String(id)),
+  remoteRemoveAll: () => ipcRenderer.invoke('remote:remove-all'),
   onPerfSaved: (cb) => subscribe('perf:saved', cb),
   openSheet: () => ipcRenderer.invoke('sheet:open'),
 });

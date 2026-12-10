@@ -363,3 +363,19 @@ body.empty .composer textarea { min-height: 120px; font-size: 16px; }
 
 /* 왼쪽 위 작은 줄의 앱 이름: 한글이라 고정폭·자간을 쓰지 않는다 */
 .brand-app { font-family: "Pretendard", "Malgun Gothic", "Segoe UI", system-ui, sans-serif; font-size: 11.5px; letter-spacing: 0; color: var(--muted); }
+
+/* 설정 → 휴대폰 연결 */
+.remote-state { margin: 10px 0; }
+.remote-state p { margin: 0 0 6px; }
+.remote-url { display: block; margin: 4px 0; padding: 8px 12px; border-radius: 10px; font-family: var(--mono); font-size: 13px; color: #c4b5fd; background: rgba(0, 0, 0, .35); border: 1px solid var(--line); user-select: all; }
+.remote-code { font-family: var(--mono); font-size: 20px; letter-spacing: .12em; color: var(--text); }
+.remote-devices { list-style: none; margin: 0; padding: 0; }
+.remote-devices li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+
+/* 설정 안 줄(.row) 입력칸·이름표 입력칸도 다른 입력칸과 같은 모양 (API 키·홈페이지 계정 등) */
+.tab-panel .row > input, .names-table input {
+  flex: 1; min-width: 0; font: inherit; font-size: 13.5px; padding: 8px 11px; border-radius: 9px; outline: none; color: var(--text);
+  background: rgba(0, 0, 0, .3); border: 1px solid var(--line); transition: border-color .15s, box-shadow .15s;
+}
+.tab-panel .row > input:focus, .names-table input:focus { border-color: rgba(139, 92, 246, .6); box-shadow: 0 0 0 3px rgba(139, 92, 246, .15); }
+.remote-code small { font-family: "Pretendard", "Malgun Gothic", "Segoe UI", system-ui, sans-serif; font-size: 12px; letter-spacing: 0; color: var(--muted); margin-left: 8px; }

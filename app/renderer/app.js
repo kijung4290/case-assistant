@@ -230,26 +230,40 @@ async function send(text) {
   const count = state.attachments.length;
   if ((!prompt && !count) || state.busy) return;
   $('help').hidden = true; // 요청을 보내면 도움말은 접는다 (업무 버튼으로 다시 열 수 있음)
-  addMessage('user', count ? `${prompt}${prompt ? '\n' : ''}📎 사진 ${count}장` : prompt);
   $('input').value = '';
   setBusy(true);
   try {
     if (count) {
       const images = await attachmentPayload();
-      clearAttachments();
       await window.office.send(prompt || '포토갤러리에 올려줘', images);
+      clearAttachments();
     } else {
       await window.office.send(prompt);
     }
   } catch (err) {
+    if (!$('input').value) $('input').value = prompt; // 못 보냈으면 적은 글을 돌려 둔다
     addMessage('error', cleanError(err));
     setBusy(false);
   }
 }
 
+function clearChatView() {
+  $('messages').textContent = '';
+  state.tools.clear();
+  $('help').hidden = true;
+  syncHero();
+}
+
 // ── 에이전트 사건 ────────────────────────────────────────────────
 window.office.onEvent((ev) => {
-  if (ev.kind === 'schedule') {
+  if (ev.kind === 'user_message') {
+    $('help').hidden = true;
+    addMessage('user', ev.text);
+    setBusy(true);
+  } else if (ev.kind === 'cleared') {
+    // 다른 화면(앱 창·휴대폰)에서 새 대화를 시작함
+    clearChatView();
+  } else if (ev.kind === 'schedule') {
     // 예약이 시작되면 새 대화로 보여 준다
     $('help').hidden = true;
     $('messages').textContent = '';
@@ -384,6 +398,18 @@ function showApproval(req) {
   if (!$('approval').open) $('approval').showModal();
 }
 
+if (window.office.onApprovalResolved) {
+  window.office.onApprovalResolved(({ id }) => {
+    const i = state.approvals.findIndex((r) => r.id === id);
+    if (i < 0) return;
+    state.approvals.splice(i, 1);
+    if (i === 0) {
+      if (state.approvals.length) showApproval(state.approvals[0]);
+      else if ($('approval').open) $('approval').close();
+    }
+  });
+}
+
 function answerApproval(allow) {
   const req = state.approvals.shift();
   if (!req) return;
@@ -419,9 +445,7 @@ $('modelQuick').addEventListener('change', async () => {
 $('stop').addEventListener('click', () => window.office.stop());
 $('newChat').addEventListener('click', async () => {
   await window.office.newChat();
-  $('messages').textContent = '';
-  state.tools.clear();
-  $('help').hidden = true;
+  clearChatView();
   setAgent(null);
   syncHero();
   $('input').focus();
@@ -705,6 +729,11 @@ $('openSettings').addEventListener('click', async () => {
   $('setAutoUpdate').value = s.autoUpdate || 'idle';
   $('setDeskPet').checked = s.deskPet !== false;
   $('setAppName').value = (s.names && s.names.app) || '';
+  await fillAiSettings(s.ai);
+  $('setRemoteEnabled').checked = !!(s.remote && s.remote.enabled);
+  $('setRemotePort').value = (s.remote && s.remote.port) || 8795;
+  $('remoteCodeView').textContent = '';
+  refreshRemote();
   renderNameRows(s.names);
   $('setHopePhone').value = s.hopePhone || '';
   $('setHopeProxy').value = s.hopeProxy || '';
@@ -741,6 +770,8 @@ $('settingsSave').addEventListener('click', async () => {
       autoUpdate: $('setAutoUpdate').value,
       deskPet: $('setDeskPet').checked,
       names: collectNames(),
+      ai: collectAi(),
+      remote: { enabled: $('setRemoteEnabled').checked, port: Number($('setRemotePort').value) },
       hopePhone: $('setHopePhone').value,
       hopeProxy: $('setHopeProxy').value,
       hopePort: Number($('setHopePort').value),
@@ -776,6 +807,176 @@ $('updateInstall').addEventListener('click', async () => {
   } catch (err) {
     $('updateText').textContent = cleanError(err);
   }
+});
+
+// ── AI 연결 (설정 → AI 연결) ─────────────────────────────────────
+const SUBSCRIPTION_OPTIONS = $('modelQuick').innerHTML;
+state.providers = [];
+
+// 대화창 아래 모델 칸: 구독이면 기본·Opus·Sonnet·Haiku, API면 설정한 모델 이름만
+function applyModelQuick(s) {
+  const ai = (s && s.ai) || { provider: 'subscription' };
+  const sel = $('modelQuick');
+  if (ai.provider === 'subscription') {
+    sel.innerHTML = SUBSCRIPTION_OPTIONS;
+    sel.disabled = false;
+    sel.value = s.model || '';
+    sel.title = '';
+  } else {
+    sel.textContent = '';
+    const o = el('option', '', ai.model || 'API');
+    o.value = '';
+    sel.appendChild(o);
+    sel.disabled = true;
+    sel.title = '설정 → AI 연결에서 바꿉니다';
+  }
+}
+
+function providerById(id) {
+  return state.providers.find((p) => p.id === id) || state.providers[0] || { id: 'subscription', kind: 'subscription', models: [] };
+}
+
+async function fillAiSettings(ai) {
+  if (!state.providers.length) state.providers = await window.office.aiProviders();
+  const sel = $('setAiProvider');
+  sel.textContent = '';
+  for (const p of state.providers) {
+    const o = el('option', '', p.label);
+    o.value = p.id;
+    sel.appendChild(o);
+  }
+  const a = ai || { provider: 'subscription' };
+  sel.value = a.provider || 'subscription';
+  $('setAiModel').value = a.model || '';
+  $('setAiFastModel').value = a.fastModel || '';
+  $('setAiBaseUrl').value = a.baseUrl || '';
+  $('aiKey').value = '';
+  $('aiMsg').textContent = '';
+  renderAiFields();
+}
+
+function renderAiFields() {
+  const p = providerById($('setAiProvider').value);
+  $('aiHint').textContent = p.hint || '';
+  $('aiApiFields').hidden = p.kind === 'subscription';
+  $('aiBaseRow').hidden = p.id !== 'custom';
+  $('setAiModel').placeholder = p.models && p.models.length ? `예: ${p.models[0]}` : '모델 이름';
+  const list = $('aiModelList');
+  list.textContent = '';
+  for (const m of p.models || []) {
+    const o = el('option');
+    o.value = m;
+    list.appendChild(o);
+  }
+  $('aiKeyLink').hidden = !p.keyUrl;
+  $('aiKeyLink').href = p.keyUrl || '#';
+  $('aiModelsLink').hidden = !p.modelsUrl;
+  $('aiModelsLink').href = p.modelsUrl || '#';
+  refreshAiKey();
+}
+
+async function refreshAiKey() {
+  const p = providerById($('setAiProvider').value);
+  if (p.kind === 'subscription') return;
+  $('aiKeyState').textContent = '확인 중…';
+  try {
+    const r = await window.office.aiKeyStatus(p.id);
+    $('aiKeyState').textContent = r.saved ? '✅ 이 연결 방식의 키가 저장돼 있습니다 (키는 보이지 않습니다)' : '저장된 키가 없습니다.';
+  } catch (err) {
+    $('aiKeyState').textContent = cleanError(err);
+  }
+}
+
+function collectAi() {
+  return { provider: $('setAiProvider').value, model: $('setAiModel').value.trim(), fastModel: $('setAiFastModel').value.trim(), baseUrl: $('setAiBaseUrl').value.trim() };
+}
+
+$('setAiProvider').addEventListener('change', () => {
+  $('aiMsg').textContent = '';
+  renderAiFields();
+});
+$('aiKeySave').addEventListener('click', async () => {
+  const key = $('aiKey').value.trim();
+  if (!key) {
+    $('aiMsg').textContent = 'API 키를 붙여 넣어 주세요.';
+    return;
+  }
+  try {
+    await window.office.aiKeySave($('setAiProvider').value, key);
+    $('aiKey').value = '';
+    $('aiMsg').textContent = '키를 저장했습니다. [연결 시험]으로 확인해 보세요.';
+  } catch (err) {
+    $('aiMsg').textContent = cleanError(err);
+  }
+  refreshAiKey();
+});
+$('aiKeyRemove').addEventListener('click', async () => {
+  try {
+    await window.office.aiKeyRemove($('setAiProvider').value);
+    $('aiMsg').textContent = '키를 지웠습니다.';
+  } catch (err) {
+    $('aiMsg').textContent = cleanError(err);
+  }
+  refreshAiKey();
+});
+$('aiTest').addEventListener('click', async () => {
+  $('aiMsg').textContent = '시험하는 중…';
+  try {
+    const r = await window.office.aiTest(collectAi());
+    $('aiMsg').textContent = `${r.ok ? '✅' : '⚠️'} ${r.text}`;
+  } catch (err) {
+    $('aiMsg').textContent = cleanError(err);
+  }
+});
+
+// ── 휴대폰 연결 (설정 → 휴대폰 연결) ─────────────────────────────
+async function refreshRemote() {
+  const box = $('remoteState');
+  box.textContent = '';
+  let st;
+  try {
+    st = await window.office.remoteStatus();
+  } catch (err) {
+    box.textContent = cleanError(err);
+    return;
+  }
+  if (st.running && st.urls.length) {
+    box.appendChild(el('p', '', '휴대폰 브라우저에서 이 주소를 여세요:'));
+    for (const u of st.urls) box.appendChild(el('code', 'remote-url', u));
+  } else {
+    box.appendChild(el('p', 'muted', st.enabled ? '켜져 있지만 열지 못했습니다. Tailscale이 켜져 있는지 확인하고 다시 저장해 주세요.' : '지금은 꺼져 있습니다.'));
+  }
+  const list = $('remoteDevices');
+  list.textContent = '';
+  if (!st.devices.length) list.appendChild(el('li', 'muted', '연결한 기기가 없습니다.'));
+  for (const d of st.devices) {
+    const li = el('li');
+    const when = d.lastSeen ? new Date(d.lastSeen).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    li.appendChild(el('span', '', `${d.name}${when ? ` · 마지막 접속 ${when}` : ''}`));
+    const b = el('button', 'btn btn-ghost btn-small', '끊기');
+    b.type = 'button';
+    b.addEventListener('click', async () => {
+      await window.office.remoteRemoveDevice(d.id);
+      refreshRemote();
+    });
+    li.appendChild(b);
+    list.appendChild(li);
+  }
+}
+$('remoteCode').addEventListener('click', async () => {
+  try {
+    const r = await window.office.remoteNewCode();
+    const until = new Date(r.expires).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+    $('remoteCodeView').textContent = `${r.code.slice(0, 3)} ${r.code.slice(3)}`;
+    $('remoteCodeView').appendChild(el('small', '', `${until}까지`));
+    refreshRemote();
+  } catch (err) {
+    $('remoteCodeView').textContent = cleanError(err);
+  }
+});
+$('remoteRemoveAll').addEventListener('click', async () => {
+  await window.office.remoteRemoveAll();
+  refreshRemote();
 });
 
 // ── 이름 (설정 → 이름) ──────────────────────────────────────────
@@ -835,7 +1036,7 @@ async function init() {
   $('notice').textContent = notes.join('\n');
   $('appVersion').textContent = st.version ? `버전 ${st.version}` : '';
   const s = await window.office.getSettings();
-  $('modelQuick').value = s.model || '';
+  applyModelQuick(s);
   applyNames(s);
   await loadSkills();
   $('brandSprite').replaceChildren(renderSprite(null, 34));

@@ -1,5 +1,5 @@
 // 메시지 하나마다 Claude Code(claude -p)를 비서실 폴더에서 실행하고, 진행 사건을 내보낸다.
-// 구독으로 돌도록 ANTHROPIC_API_KEY는 넘기지 않는다. 대화는 --resume 으로 이어 간다.
+// 인증 환경 변수는 main이 ai-provider.cjs로 만들어 넘긴다(구독이면 API 키를 모두 뺀다). 대화는 --resume 으로 이어 간다.
 'use strict';
 
 const { spawn, execFileSync } = require('node:child_process');
@@ -25,7 +25,9 @@ function findClaude(configured) {
 // 앱 설정에서 고를 수 있는 모델 (빈 값이면 Claude Code 기본 설정을 따름)
 const MODELS = ['', 'opus', 'sonnet', 'haiku'];
 
-function buildArgs({ mcpConfigPath, sessionId, model }) {
+// anyModel: API 연결일 때는 회사별 모델 이름(예: openai/gpt-5)을 그대로 넘긴다
+const API_MODEL_RE = /^[\w.:/@+-]{1,100}$/;
+function buildArgs({ mcpConfigPath, sessionId, model, anyModel }) {
   const args = [
     '-p',
     '--output-format', 'stream-json',
@@ -35,26 +37,29 @@ function buildArgs({ mcpConfigPath, sessionId, model }) {
     '--mcp-config', mcpConfigPath,
     '--permission-prompt-tool', 'mcp__office__approve',
   ];
-  if (model && MODELS.includes(model)) args.push('--model', model);
+  if (model && (MODELS.includes(model) || (anyModel && API_MODEL_RE.test(model)))) args.push('--model', model);
   if (sessionId) args.push('--resume', sessionId);
   return args;
 }
 
 class AgentRun extends EventEmitter {
-  constructor({ claudePath, cwd, mcpConfigPath, sessionId, prompt, model }) {
+  constructor({ claudePath, cwd, mcpConfigPath, sessionId, prompt, model, anyModel, env }) {
     super();
-    this.opts = { claudePath, cwd, mcpConfigPath, sessionId, prompt, model };
+    this.opts = { claudePath, cwd, mcpConfigPath, sessionId, prompt, model, anyModel, env };
     this.child = null;
     this.finished = false;
     this.stderrTail = '';
   }
 
   start() {
-    const { claudePath, cwd, mcpConfigPath, sessionId, prompt, model } = this.opts;
-    const env = { ...process.env };
-    delete env.ANTHROPIC_API_KEY; // 있으면 API 요금으로 과금되므로 이 실행에서는 뺀다
-    delete env.ELECTRON_RUN_AS_NODE;
-    this.child = spawn(claudePath, buildArgs({ mcpConfigPath, sessionId, model }), { cwd, env, windowsHide: true });
+    const { claudePath, cwd, mcpConfigPath, sessionId, prompt, model, anyModel } = this.opts;
+    let env = this.opts.env;
+    if (!env) {
+      env = { ...process.env };
+      delete env.ANTHROPIC_API_KEY; // 있으면 API 요금으로 과금되므로 이 실행에서는 뺀다
+      delete env.ELECTRON_RUN_AS_NODE;
+    }
+    this.child = spawn(claudePath, buildArgs({ mcpConfigPath, sessionId, model, anyModel }), { cwd, env, windowsHide: true });
     // 프롬프트는 표준 입력으로 넘긴다 (명령줄 인자의 한글 깨짐 방지)
     this.child.stdin.end(prompt, 'utf8');
 

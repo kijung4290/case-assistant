@@ -15,6 +15,8 @@ const { HopeBrowser } = require('./hope-browser.cjs');
 const { GalleryBrowser, DEFAULT_TEAM } = require('./gallery-browser.cjs');
 const { savePhotos, attachmentLine, makeEncoder } = require('./photo-inbox.cjs');
 const credentials = require('./credential-store.cjs');
+const aiProvider = require('./ai-provider.cjs');
+const { WebRemote } = require('./web-remote.cjs');
 const { normalizeSchedules, describeSchedule, syncTasks } = require('./scheduler.cjs');
 const { CATEGORIES, normalizePolicy, decide } = require('./approval-policy.cjs');
 
@@ -26,6 +28,7 @@ let bridge = null;
 let perf = null;
 let hope = null;
 let gallery = null;
+let web = null; // 휴대폰 웹 화면 (Tailscale 전용)
 // 홈페이지 관리자 계정은 Windows 자격 증명 관리자에 이 이름으로 둔다 (사용자 결정 2026-12-09)
 const GALLERY_CREDENTIAL = '사례관리비서실-홈페이지';
 let run = null;
@@ -104,6 +107,16 @@ function normalizeNames(raw) {
 
 const appName = () => loadSettings().names.app || DEFAULT_APP_NAME;
 
+const REMOTE_PORT = 8795; // pii-shield(8790·8791)와 겹치지 않게
+function normalizeRemote(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const port = Number(r.port);
+  const devices = (Array.isArray(r.devices) ? r.devices : [])
+    .filter((d) => d && /^[a-f0-9]{64}$/.test(String(d.hash)) && typeof d.id === 'string')
+    .map((d) => ({ id: d.id, name: String(d.name || '기기').slice(0, 40), hash: d.hash, created: String(d.created || ''), lastSeen: String(d.lastSeen || '') }));
+  return { enabled: r.enabled === true, port: Number.isInteger(port) && port > 1024 && port < 65536 ? port : REMOTE_PORT, devices };
+}
+
 function loadSettings() {
   let saved = {};
   try {
@@ -130,6 +143,8 @@ function loadSettings() {
     autoUpdate: saved.autoUpdate === 'onquit' ? 'onquit' : 'idle', // 기본: 받으면 쉬는 때 바로 설치
     deskPet: saved.deskPet !== false, // 기본: 닫거나 최소화하면 바탕화면 캐릭터로
     names: normalizeNames(saved.names), // 설정 → 이름: 앱 이름·비서 이름 (비우면 기본 이름)
+    ai: aiProvider.normalizeAi(saved.ai), // 설정 → AI 연결: 구독(기본) 또는 API 키 (키는 자격 증명 관리자에)
+    remote: normalizeRemote(saved.remote), // 설정 → 휴대폰 연결: Tailscale 웹 화면 (기본 꺼짐)
     gallery: { team: saved.gallery && typeof saved.gallery.team === 'string' && saved.gallery.team.trim() ? saved.gallery.team.trim() : DEFAULT_TEAM },
   };
 }
@@ -232,10 +247,15 @@ function saveSettings(next) {
     autoUpdate: next.autoUpdate === 'onquit' || next.autoUpdate === 'idle' ? next.autoUpdate : cur.autoUpdate,
     deskPet: typeof next.deskPet === 'boolean' ? next.deskPet : cur.deskPet,
     names: next.names && typeof next.names === 'object' ? normalizeNames(next.names) : cur.names,
+    ai: next.ai && typeof next.ai === 'object' ? aiProvider.normalizeAi(next.ai) : cur.ai,
+    // 연결한 기기 목록은 화면에서 덮어쓰지 않는다 (켜기·포트만)
+    remote: next.remote && typeof next.remote === 'object' ? normalizeRemote({ ...next.remote, devices: cur.remote.devices }) : cur.remote,
     gallery: { team: next.gallery && typeof next.gallery.team === 'string' ? next.gallery.team.trim().replace(/^\[|\]$/g, '').slice(0, 20) || DEFAULT_TEAM : cur.gallery.team },
   };
   if (!(Number.isInteger(merged.hopePort) && merged.hopePort > 1024 && merged.hopePort < 65536)) throw new Error('희망이음 디버깅 포트는 1025~65535 사이 숫자입니다');
   if (!MODELS.includes(merged.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
+  const aiErrors = aiProvider.checkAi(merged.ai);
+  if (aiErrors.length) throw new Error(aiErrors.join(' / '));
   if (merged.perfSheetUrl && !/^https:\/\/docs\.google\.com\/spreadsheets\//.test(merged.perfSheetUrl)) {
     throw new Error('실적 시트 주소는 https://docs.google.com/spreadsheets/ 으로 시작해야 합니다');
   }
@@ -269,9 +289,7 @@ function perfAllowed() {
 // 실적을 저장하면: 화면의 '저장 내역'에 보여 주고(사용자가 나중에 시트에서 고칠 수 있게),
 // 실행 기록에는 날짜만 남긴다(이름·내용은 남기지 않음).
 function onPerformanceSaved(values, status) {
-  if (win && !win.isDestroyed()) {
-    win.webContents.send('perf:saved', { values, status, at: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) });
-  }
+  broadcast('perf:saved', { values, status, at: new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) });
   if (status === 'saved') logPerformanceSaved(values);
 }
 
@@ -314,19 +332,22 @@ function deleteSessionFile(id) {
 const usedSessions = new Set();
 
 // ── 승인 창 ────────────────────────────────────────────────────────
+const pendingInfo = new Map(); // 승인 요청 내용 (휴대폰에서 다시 들어와도 보이게)
 function askApproval(request) {
-  if (!win || win.isDestroyed()) return Promise.resolve(false);
+  if ((!win || win.isDestroyed()) && !(web && web.running())) return Promise.resolve(false);
   return new Promise((resolve) => {
     const id = crypto.randomUUID();
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      resolve(false);
-    }, APPROVAL_TIMEOUT_MS);
-    pending.set(id, (allow) => {
+    const done = (allow) => {
       clearTimeout(timer);
+      pending.delete(id);
+      pendingInfo.delete(id);
+      broadcast('approval:resolved', { id });
       resolve(allow);
-    });
-    win.webContents.send('approval:request', { id, ...request });
+    };
+    const timer = setTimeout(() => done(false), APPROVAL_TIMEOUT_MS);
+    pending.set(id, done);
+    pendingInfo.set(id, { id, ...request });
+    broadcast('approval:request', { id, ...request });
     openMain(); // 바탕화면 캐릭터로 숨어 있어도 확인 창이 보이게
   });
 }
@@ -473,9 +494,43 @@ function writeMcpConfig() {
 // ── 대화 ───────────────────────────────────────────────────────────
 const SMOKE = process.argv.includes('--smoke');
 
-function sendEvent(ev) {
+// 화면(앱 창·휴대폰 웹) 모두에 보낸다
+function broadcast(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  if (web) web.broadcast(channel, payload);
+}
+
+// 지금 대화의 화면 사건. 휴대폰에서 나중에 들어와도 같은 대화를 보게 한다 (앱을 끄면 사라짐)
+const transcript = [];
+const TRANSCRIPT_MAX = 400;
+function remember(ev) {
+  if (ev.kind === 'cleared' || ev.kind === 'schedule') transcript.length = 0;
+  if (ev.kind === 'cleared' || ev.kind === 'session') return;
+  transcript.push(ev);
+  if (transcript.length > TRANSCRIPT_MAX) transcript.splice(0, transcript.length - TRANSCRIPT_MAX);
+}
+
+// 에이전트가 환경 변수를 출력하는 등으로 API 키가 글에 섞여 나오면 가린다 (화면·휴대폰·기록 모두)
+function redactKeys(ev) {
+  const keys = [activeKey, ...keyCache.values()].filter((k) => k && k.length >= 8);
+  if (!keys.length) return ev;
+  let text = JSON.stringify(ev);
+  let changed = false;
+  for (const k of keys) {
+    const enc = JSON.stringify(k).slice(1, -1); // JSON 안에서 보이는 모양
+    if (text.includes(enc)) {
+      text = text.split(enc).join('[API 키 가림]');
+      changed = true;
+    }
+  }
+  return changed ? JSON.parse(text) : ev;
+}
+
+function sendEvent(raw) {
+  const ev = redactKeys(raw);
   if (SMOKE) console.log('[event]', JSON.stringify(ev));
-  if (win && !win.isDestroyed()) win.webContents.send('agent:event', ev);
+  remember(ev);
+  broadcast('agent:event', ev);
   // 창이 숨어 있으면 바탕화면 캐릭터가 말풍선으로 알린다
   if (deskPet && deskPet.isVisible()) {
     if (ev.kind === 'notice') deskPet.set({ bubble: String(ev.text).slice(0, 70), sticky: true });
@@ -516,18 +571,53 @@ function setupTray() {
   tray.on('click', openMain);
 }
 
-function startChat(text, opts = {}) {
+let starting = false; // 키를 읽는 동안 두 번 시작하지 않게
+let abortStart = false; // 키를 읽는 동안 '멈춤'·'새 대화'를 누르면 시작하지 않는다
+const keyCache = new Map(); // 연결 방식별 API 키 (메시지마다 PowerShell을 띄우지 않게, 키를 바꾸면 비움)
+let activeKey = ''; // 지금 실행에 쓰는 키 (화면에 보내는 글에서 가리기용)
+let sessionProvider = null; // 대화를 이어 쓸 때 연결 방식이 바뀌었으면 새 대화로
+
+async function startChat(text, opts = {}) {
   const prompt = String(text || '').trim();
   if (!prompt) throw new Error('요청 내용이 비어 있습니다');
   if (prompt.length > MAX_PROMPT) throw new Error(`요청은 ${MAX_PROMPT}자 이내로 적어 주세요`);
-  if (run) throw new Error('이전 요청이 아직 진행 중입니다');
+  if (run || starting) throw new Error('이전 요청이 아직 진행 중입니다');
+  starting = true;
+  abortStart = false;
+  try {
+    return await startChatNow(prompt, opts); // 시작했으면 true, 도중에 멈췄으면 false
+  } finally {
+    starting = false;
+    if (!run) setTimeout(runNextScheduled, 500); // 시작하지 못했어도 기다리던 예약은 이어서
+  }
+}
+
+async function apiKeyFor(provider) {
+  if (keyCache.has(provider)) return keyCache.get(provider);
+  const cred = await credentials.readCredential(aiProvider.credentialName(provider)).catch(() => null);
+  const key = cred ? cred.password : '';
+  if (key) keyCache.set(provider, key);
+  return key;
+}
+
+async function startChatNow(prompt, opts) {
   const settings = loadSettings();
   const status = officeStatus(settings.officeDir);
   if (!status.ok) throw new Error(`비서실 폴더를 찾을 수 없습니다: ${settings.officeDir}`);
   if (!status.claude) throw new Error('Claude Code(claude.exe)를 찾을 수 없습니다. 설정에서 경로를 지정해 주세요');
 
-  const model = opts.model !== undefined && opts.model !== '' ? opts.model : settings.model;
-  run = new AgentRun({ claudePath: status.claude, cwd: settings.officeDir, mcpConfigPath: mcpConfigFile(), sessionId, prompt, model }).start();
+  const ai = settings.ai;
+  const kind = aiProvider.providerOf(ai.provider).kind;
+  const key = kind !== 'subscription' ? await apiKeyFor(ai.provider) : '';
+  const env = aiProvider.buildEnv(process.env, ai, key); // 키가 없으면 여기서 안내 오류
+  if (abortStart) return false; // 키를 읽는 사이에 멈춤·새 대화
+  activeKey = key;
+  const providerKey = `${ai.provider}:${ai.model}:${ai.baseUrl}`;
+  if (sessionProvider !== providerKey) sessionId = null;
+  sessionProvider = providerKey;
+  const chosen = opts.model !== undefined && opts.model !== '' ? opts.model : settings.model;
+  const model = aiProvider.modelArg(ai, chosen);
+  run = new AgentRun({ claudePath: status.claude, cwd: settings.officeDir, mcpConfigPath: mcpConfigFile(), sessionId, prompt, model, anyModel: kind !== 'subscription', env }).start();
   run.on('event', (ev) => {
     if ((ev.kind === 'session' || ev.kind === 'done') && ev.sessionId) {
       sessionId = ev.sessionId;
@@ -542,6 +632,7 @@ function startChat(text, opts = {}) {
     if (deskPet) deskPet.set(deskPet.isVisible() ? { busy: false, bubble: '끝났어요! 눌러서 확인하세요', sticky: true } : { busy: false });
     setTimeout(runNextScheduled, 500); // 기다리던 예약이 있으면 이어서
   });
+  return true;
 }
 
 // ── 예약 실행 ──────────────────────────────────────────────────────
@@ -569,15 +660,15 @@ function queueScheduled(id) {
   if (!run) runNextScheduled();
 }
 
-function runNextScheduled() {
-  if (run || !scheduledQueue.length) return;
+async function runNextScheduled() {
+  if (run || starting || !scheduledQueue.length) return;
   const id = scheduledQueue.shift();
   const s = loadSettings().schedules.find((x) => x.id === id && x.enabled !== false);
   if (!s) return runNextScheduled();
   sessionId = null; // 예약은 항상 새 대화로
   sendEvent({ kind: 'schedule', name: s.name, when: describeSchedule(s) });
   try {
-    startChat(s.prompt, { model: s.model });
+    if (!(await startChat(s.prompt, { model: s.model }))) throw new Error('시작 전에 멈췄습니다');
   } catch (err) {
     finishScheduled(s, false);
     sendEvent({ kind: 'done', ok: false, text: `예약 '${s.name}'을 실행하지 못했습니다: ${err.message}` });
@@ -604,15 +695,161 @@ function finishScheduled(s, ok) {
 }
 
 function stopChat() {
+  if (starting) abortStart = true;
   if (run) run.stop();
-  for (const resolve of pending.values()) resolve(false);
+  for (const resolve of [...pending.values()]) resolve(false);
   pending.clear();
-  if (win && !win.isDestroyed()) win.webContents.send('approval:cancel-all');
+  pendingInfo.clear();
+  broadcast('approval:cancel-all');
 }
 
 function forgetSessions() {
   for (const id of usedSessions) deleteSessionFile(id);
   usedSessions.clear();
+}
+
+// ── 화면 공용 동작 (앱 창·휴대폰 웹이 같은 함수를 쓴다) ──────────────
+async function chatSend(text, images) {
+  let prompt = String(text || '').trim();
+  const count = Array.isArray(images) ? images.length : 0;
+  let savedDir = null;
+  if (count) {
+    if (run || starting) throw new Error('이전 요청이 아직 진행 중입니다');
+    const { dir, files } = savePhotos(loadSettings().officeDir, images, { encode: makeEncoder(nativeImage) });
+    savedDir = dir;
+    prompt = `${prompt}\n\n${attachmentLine(files)}`.trim();
+  }
+  let started;
+  try {
+    started = await startChat(prompt);
+  } catch (err) {
+    if (savedDir) removePhotoDir(savedDir); // 시작하지 못했으면 방금 저장한 사진도 남기지 않는다
+    throw err;
+  }
+  if (!started) {
+    if (savedDir) removePhotoDir(savedDir);
+    return;
+  }
+  // 보낸 글은 모든 화면에 보인다 (사진 경로 대신 장수만)
+  const shown = String(text || '').trim();
+  sendEvent({ kind: 'user_message', text: count ? `${shown}${shown ? '\n' : ''}📎 사진 ${count}장` : shown });
+}
+
+// inbox/갤러리/<폴더> 하나 지우기 (그 안의 파일만, 한 단계)
+function removePhotoDir(dir) {
+  const rel = path.relative(galleryDir(), dir);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || rel.includes(path.sep)) return;
+  try {
+    for (const name of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, name));
+    fs.rmdirSync(dir);
+  } catch (err) {
+    console.error('사진 폴더 정리 실패:', err.message);
+  }
+}
+
+function chatNew() {
+  stopChat();
+  sessionId = null;
+  sendEvent({ kind: 'cleared' });
+  // 진행 중이던 실행이 끝난 뒤 지운다 (실행 중에는 파일이 아직 쓰이는 중일 수 있음)
+  setTimeout(forgetSessions, 3000);
+}
+
+function answerApproval(id, allow) {
+  const done = pending.get(id);
+  if (done) done(allow === true);
+}
+
+// ── 휴대폰 웹 화면 ───────────────────────────────────────────────────
+function webHistory() {
+  return { events: transcript, approvals: [...pendingInfo.values()], busy: !!run || starting };
+}
+
+// 웹에서 부를 수 있는 동작은 이것뿐이다 (설정·폴더·파일 경로를 바꾸는 일은 PC에서만)
+async function webCall(method, args) {
+  const a = args && typeof args === 'object' ? args : {};
+  switch (method) {
+    case 'status': {
+      const st = officeStatus(loadSettings().officeDir);
+      return { ok: st.ok, claude: !!st.claude, version: app.getVersion(), web: true };
+    }
+    case 'listSkills':
+      return listSkills(loadSettings().officeDir);
+    case 'getSettings': {
+      const s = loadSettings();
+      return { model: s.model, names: s.names, ai: { provider: s.ai.provider, model: s.ai.model }, perfSheetUrl: s.perfSheetUrl, web: true };
+    }
+    case 'setModel':
+      if (!MODELS.includes(a.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
+      saveSettings({ model: a.model });
+      return true;
+    case 'send': {
+      const images = (Array.isArray(a.images) ? a.images : []).slice(0, 10).map((i) => ({
+        name: String(i.name || ''), type: String(i.type || ''), data: Buffer.from(String(i.base64 || ''), 'base64'),
+      }));
+      await chatSend(a.text, images);
+      return true;
+    }
+    case 'newChat':
+      chatNew();
+      return true;
+    case 'stop':
+      stopChat();
+      return true;
+    case 'respondApproval':
+      answerApproval(String(a.id || ''), a.allow === true);
+      return true;
+    default:
+      throw new Error('웹 화면에서는 할 수 없는 일입니다 (PC 앱에서 해 주세요)');
+  }
+}
+
+async function applyRemote() {
+  if (SMOKE) return { ok: false, text: '' };
+  const r = loadSettings().remote;
+  if (!r.enabled) {
+    if (web) await web.stop();
+    return { ok: true, text: '휴대폰 웹 화면이 꺼져 있습니다.' };
+  }
+  if (!web) {
+    web = new WebRemote({
+      rendererDir: path.join(__dirname, '..', 'renderer'),
+      getDevices: () => loadSettings().remote.devices,
+      saveDevices: (devices) => saveRemoteDevices(devices),
+      history: webHistory,
+      call: webCall,
+    });
+  }
+  if (web.running() && web.port === r.port) return { ok: true, text: '휴대폰 웹 화면이 열려 있습니다.', urls: web.urls() };
+  try {
+    return await web.start(r.port);
+  } catch (err) {
+    return { ok: false, text: err.message };
+  }
+}
+
+// 기기 목록만 바꿔 저장 (다른 설정은 그대로)
+function saveRemoteDevices(devices) {
+  let saved = {};
+  try {
+    saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+  } catch {
+    // 처음
+  }
+  const remote = normalizeRemote({ ...(saved.remote || {}), devices });
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify({ ...saved, remote }, null, 2));
+}
+
+function remoteStatus() {
+  const r = loadSettings().remote;
+  return {
+    enabled: r.enabled,
+    port: r.port,
+    running: !!(web && web.running()),
+    urls: web && web.running() ? web.urls() : [],
+    devices: r.devices.map(({ id, name, created, lastSeen }) => ({ id, name, created, lastSeen })),
+  };
 }
 
 // ── 창 ─────────────────────────────────────────────────────────────
@@ -672,21 +909,12 @@ function registerIpc() {
     return true;
   });
   ipcMain.handle('skills:list', () => listSkills(loadSettings().officeDir));
-  ipcMain.handle('chat:send', (_e, text, images) => {
-    let prompt = String(text || '');
-    if (Array.isArray(images) && images.length) {
-      if (run) throw new Error('이전 요청이 아직 진행 중입니다');
-      const { files } = savePhotos(loadSettings().officeDir, images, { encode: makeEncoder(nativeImage) });
-      prompt = `${prompt.trim()}\n\n${attachmentLine(files)}`.trim();
-    }
-    startChat(prompt);
+  ipcMain.handle('chat:send', async (_e, text, images) => {
+    await chatSend(text, images);
     return true;
   });
   ipcMain.handle('chat:new', () => {
-    stopChat();
-    sessionId = null;
-    // 진행 중이던 실행이 끝난 뒤 지운다 (실행 중에는 파일이 아직 쓰이는 중일 수 있음)
-    setTimeout(forgetSessions, 3000);
+    chatNew();
     return true;
   });
   ipcMain.handle('chat:stop', () => {
@@ -694,21 +922,83 @@ function registerIpc() {
     return true;
   });
   ipcMain.handle('approval:respond', (_e, msg) => {
-    const resolve = pending.get(msg && msg.id);
-    if (resolve) {
-      pending.delete(msg.id);
-      resolve(msg.allow === true);
-    }
+    if (msg) answerApproval(msg.id, msg.allow);
     return true;
+  });
+  ipcMain.handle('remote:status', () => remoteStatus());
+  ipcMain.handle('remote:new-code', async () => {
+    const res = await applyRemote();
+    if (!web || !web.running()) throw new Error(res.text || '휴대폰 웹 화면을 먼저 켜 주세요');
+    return web.newCode();
+  });
+  ipcMain.handle('remote:remove-device', (_e, id) => {
+    saveRemoteDevices(loadSettings().remote.devices.filter((d) => d.id !== String(id)));
+    if (web) web.dropDevice(String(id));
+    return remoteStatus();
+  });
+  ipcMain.handle('remote:remove-all', async () => {
+    saveRemoteDevices([]);
+    if (web) await web.stop(); // 열려 있던 연결도 끊는다
+    await applyRemote();
+    return remoteStatus();
   });
   ipcMain.handle('settings:get', () => ({ ...loadSettings(), approvalCategories: CATEGORIES }));
   ipcMain.handle('settings:save', async (_e, next) => {
     const saved = saveSettings(next || {});
     if (tray) tray.setToolTip(appName()); // 이름을 바꾸면 트레이 글자도 바로
+    const remote = await applyRemote(); // 휴대폰 웹 화면 켜기·끄기·포트
+    if (next && next.remote && next.remote.enabled && !remote.ok) saved.warnings = [...(saved.warnings || []), remote.text];
     if (next && Array.isArray(next.schedules)) {
       saved.warnings = [...(saved.warnings || []), ...(await syncTasks(saved.schedules, launchInfo()))];
     }
     return saved;
+  });
+  ipcMain.handle('ai:providers', () => aiProvider.publicProviders());
+  ipcMain.handle('ai:key-status', async (_e, provider) => {
+    const p = aiProvider.providerOf(provider);
+    if (p.kind === 'subscription') return { ok: true, saved: false };
+    const c = await credentials.readUser(aiProvider.credentialName(p.id)).catch(() => null);
+    return { ok: true, saved: !!c };
+  });
+  ipcMain.handle('ai:key-save', async (_e, provider, key) => {
+    const p = aiProvider.providerOf(provider);
+    if (p.kind === 'subscription' || p.id !== provider) throw new Error('API 키가 필요 없는 연결 방식입니다');
+    const k = String(key || '').trim();
+    if (k.length < 8 || /\s/.test(k)) throw new Error('API 키를 확인해 주세요');
+    await credentials.saveCredential(aiProvider.credentialName(p.id), 'api-key', k);
+    keyCache.delete(p.id);
+    return { ok: true };
+  });
+  ipcMain.handle('ai:key-remove', async (_e, provider) => {
+    const p = aiProvider.providerOf(provider);
+    if (p.kind !== 'subscription') await credentials.removeCredential(aiProvider.credentialName(p.id));
+    keyCache.delete(p.id);
+    return { ok: true };
+  });
+  // 연결 시험: 저장한 키로 그 회사에 짧은 요청을 하나 보낸다 (Claude Code와 같은 주소·인증)
+  ipcMain.handle('ai:test', async (_e, draft) => {
+    const ai = aiProvider.normalizeAi(draft);
+    const errors = aiProvider.checkAi(ai);
+    if (errors.length) return { ok: false, text: errors.join(' / ') };
+    if (aiProvider.providerOf(ai.provider).kind === 'subscription') return { ok: true, text: '구독 연결은 이 PC의 Claude 로그인을 씁니다. 대화창에서 바로 써 보세요.' };
+    const cred = await credentials.readCredential(aiProvider.credentialName(ai.provider)).catch(() => null);
+    if (!cred) return { ok: false, text: '저장된 API 키가 없습니다. 키를 먼저 저장해 주세요.' };
+    const req = aiProvider.testRequest(ai, cred.password);
+    try {
+      const res = await fetch(req.url, { ...req.init, signal: AbortSignal.timeout(30000) });
+      const body = await res.text();
+      if (res.ok) return { ok: true, text: `연결됐습니다 (${ai.model}).` };
+      let msg = body.slice(0, 200);
+      try {
+        const j = JSON.parse(body);
+        msg = (j.error && (j.error.message || j.error.type)) || j.message || msg;
+      } catch {
+        // 글자 그대로
+      }
+      return { ok: false, text: `연결 실패 (${res.status}): ${String(msg).slice(0, 200)}` };
+    } catch (err) {
+      return { ok: false, text: `연결 실패: ${err.message}` };
+    }
   });
   ipcMain.handle('gallery:login', async () => {
     try {
@@ -806,7 +1096,7 @@ function setupAutoUpdate() {
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true; // 받아 둔 업데이트는 앱을 닫을 때도 설치
   updater.on('update-downloaded', (info) => {
-    if (win && !win.isDestroyed()) win.webContents.send('update:ready', { version: info.version });
+    broadcast('update:ready', { version: info.version });
     if (loadSettings().autoUpdate !== 'onquit') installWhenIdle(info.version);
   });
   updater.on('error', (err) => console.error('업데이트 확인 실패:', err && err.message));
@@ -820,7 +1110,7 @@ let installTimer = null;
 function installWhenIdle(version) {
   if (installTimer) return;
   const tryInstall = () => {
-    if (run || pending.size || scheduledQueue.length) {
+    if (run || starting || pending.size || scheduledQueue.length) {
       installTimer = setTimeout(tryInstall, 30000);
       return;
     }
@@ -881,8 +1171,10 @@ app.whenReady().then(async () => {
   if (SMOKE) {
     // 점검용: 창 없이 요청 하나를 돌리고 사건을 출력한 뒤 끝낸다. 승인 요청은 모두 거절한다.
     const prompt = process.env.OFFICE_SMOKE_PROMPT || 'node scripts/log.mjs week 를 실행해서 오늘 날짜만 한 줄로 알려줘.';
-    startChat(prompt);
-    run.on('close', () => app.quit());
+    startChat(prompt).then(() => run.on('close', () => app.quit())).catch((err) => {
+      console.error(err.message);
+      app.quit();
+    });
     return;
   }
   deskPet = new DeskPet({
@@ -893,6 +1185,13 @@ app.whenReady().then(async () => {
   });
   setupTray();
   createWindow();
+  applyRemote().then((r) => { if (!r.ok && r.text) console.error('휴대폰 웹 화면:', r.text); });
+  // Tailscale이 앱보다 늦게 켜지거나 주소가 바뀌면 30초마다 확인해 다시 연다
+  setInterval(() => {
+    if (!loadSettings().remote.enabled) return;
+    if (web && web.running() && web.currentIpMatches()) return;
+    (web && web.running() ? web.stop() : Promise.resolve()).then(applyRemote).catch(() => {});
+  }, 30000);
   // 작업 스케줄러가 앱을 켰으면 화면이 뜬 뒤 그 예약을 실행한다
   const scheduledId = scheduledIdFrom(process.argv);
   if (scheduledId) win.webContents.once('did-finish-load', () => setTimeout(() => queueScheduled(scheduledId), 800));
@@ -909,6 +1208,7 @@ app.on('before-quit', () => {
   if (perf) perf.close();
   if (hope) hope.close(); // 연결만 끊고 크롬(로그인)은 그대로 둔다
   if (gallery) gallery.close();
+  if (web) web.stop();
   if (bridge) bridge.close();
   try {
     fs.rmSync(mcpConfigFile(), { force: true }); // 토큰이 든 파일은 남기지 않는다
