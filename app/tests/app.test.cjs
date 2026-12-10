@@ -664,3 +664,24 @@ test('대화 기록: 색인을 못 읽어도 다시 만들고, 모두 지우기�
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('잠금: 비밀번호 해시·확인, 비밀번호 없으면 못 켬, 5번 틀리면 30초', () => {
+  const { hashPassword, verifyPassword, normalizeLock, checkNewPassword, Attempts } = require('../electron/app-lock.cjs');
+  const l = { enabled: true, ...hashPassword('비서1234') };
+  assert.ok(!JSON.stringify(l).includes('비서1234')); // 비밀번호 자체는 저장하지 않음
+  assert.equal(verifyPassword('비서1234', l), true);
+  assert.equal(verifyPassword('비서1235', l), false);
+  assert.equal(verifyPassword('x', { salt: 'bad', hash: 'bad' }), false);
+  assert.equal(normalizeLock({ enabled: true }).enabled, false); // 비밀번호 없이는 꺼짐
+  assert.equal(normalizeLock(l).enabled, true);
+  assert.match(checkNewPassword('12'), /4자 이상/);
+  assert.equal(checkNewPassword('1234'), '');
+  let t = 0;
+  const at = new Attempts(() => t);
+  for (let i = 0; i < 4; i++) at.fail();
+  assert.equal(at.waitMs(), 0);
+  at.fail();
+  assert.equal(at.waitMs(), 30000);
+  t = 30001;
+  assert.equal(at.waitMs(), 0);
+});

@@ -11,6 +11,12 @@ function subscribe(channel, cb) {
 
 contextBridge.exposeInMainWorld('office', {
   status: () => ipcRenderer.invoke('app:status'),
+  // 잠금: 켤 때·바탕화면 캐릭터에서 열 때 비밀번호
+  lockStatus: () => ipcRenderer.invoke('lock:status'),
+  lockUnlock: (password) => ipcRenderer.invoke('lock:unlock', String(password)),
+  lockSet: (password) => ipcRenderer.invoke('lock:set', String(password)),
+  lockClear: () => ipcRenderer.invoke('lock:clear'),
+  onLocked: (cb) => subscribe('lock:locked', cb),
   listSkills: () => ipcRenderer.invoke('skills:list'),
   // images(선택): [{ name, type, data: Uint8Array }] — 포토갤러리용 사진 첨부. 기존 send(text)는 그대로 동작
   send: (text, images) => ipcRenderer.invoke('chat:send', String(text), Array.isArray(images)

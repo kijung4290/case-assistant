@@ -59,6 +59,11 @@
   window.office = {
     isWeb: true,
     status: () => call('status'),
+    lockStatus: () => Promise.resolve({ locked: false }),
+    lockUnlock: () => Promise.resolve({ ok: true }),
+    lockSet: () => onlyOnPc(),
+    lockClear: () => onlyOnPc(),
+    onLocked: () => () => {},
     listSkills: () => call('listSkills'),
     getSettings: async () => {
       settingsCache = await call('getSettings');

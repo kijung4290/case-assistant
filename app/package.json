@@ -1,14 +1,14 @@
 {
   "name": "case-assistant",
   "productName": "사례관리 비서실",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "description": "Claude 구독으로 돌아가는 사례관리 업무 비서 (업무 버튼 + 대화창 + 예약 실행)",
   "main": "electron/main.cjs",
   "scripts": {
     "start": "electron .",
     "test": "node --test tests/*.test.cjs",
-    "check": "node --check electron/main.cjs && node --check electron/preload.cjs && node --check electron/agent.cjs && node --check electron/bridge.cjs && node --check electron/perf-browser.cjs && node --check electron/skills.cjs && node --check electron/stream-parser.cjs && node --check electron/approval-policy.cjs && node --check electron/hope-browser.cjs && node --check electron/gallery-browser.cjs && node --check electron/credential-store.cjs && node --check electron/photo-inbox.cjs && node --check electron/ai-provider.cjs && node --check electron/web-remote.cjs && node --check electron/engines.cjs && node --check electron/chat-store.cjs && node --check electron/scheduler.cjs && node --check electron/desk-pet.cjs && node --check electron/preload-pet.cjs && node --check mcp/office-mcp.cjs && node --check renderer/app.js && node --check renderer/help-render.js && node --check renderer/sprites.js && node --check renderer/pet.js && node --check renderer/web-office.js && node --check renderer/pair.js",
+    "check": "node --check electron/main.cjs && node --check electron/preload.cjs && node --check electron/agent.cjs && node --check electron/bridge.cjs && node --check electron/perf-browser.cjs && node --check electron/skills.cjs && node --check electron/stream-parser.cjs && node --check electron/approval-policy.cjs && node --check electron/hope-browser.cjs && node --check electron/gallery-browser.cjs && node --check electron/credential-store.cjs && node --check electron/photo-inbox.cjs && node --check electron/ai-provider.cjs && node --check electron/web-remote.cjs && node --check electron/engines.cjs && node --check electron/chat-store.cjs && node --check electron/app-lock.cjs && node --check electron/scheduler.cjs && node --check electron/desk-pet.cjs && node --check electron/preload-pet.cjs && node --check mcp/office-mcp.cjs && node --check renderer/app.js && node --check renderer/help-render.js && node --check renderer/sprites.js && node --check renderer/pet.js && node --check renderer/web-office.js && node --check renderer/pair.js",
     "pack": "electron-builder --dir --win --x64",
     "dist": "electron-builder --win --x64 --publish never"
   },

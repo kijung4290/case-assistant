@@ -472,7 +472,7 @@ $('savedSheet').addEventListener('click', async () => {
 // ── 승인 창 (삭제처럼 확인이 필요한 일만. 요청이 동시에 와도 하나씩) ──────
 window.office.onApproval((req) => {
   state.approvals.push(req);
-  if (state.approvals.length === 1) showApproval(req);
+  if (state.approvals.length === 1 && !state.locked) showApproval(req);
 });
 
 window.office.onApprovalCancelAll(() => {
@@ -868,6 +868,11 @@ $('openSettings').addEventListener('click', async () => {
   $('setAutoUpdate').value = s.autoUpdate || 'idle';
   $('setDeskPet').checked = s.deskPet !== false;
   $('setChatHistory').value = s.chatHistory || 'keep';
+  $('setLockEnabled').checked = !!(s.lock && s.lock.enabled);
+  $('lockState').textContent = s.lock && s.lock.hasPassword ? '비밀번호가 정해져 있습니다. 바꾸려면 아래에 새로 넣으세요.' : '아직 비밀번호가 없습니다. 먼저 정해야 잠금을 켤 수 있습니다.';
+  $('lockPass1').value = '';
+  $('lockPass2').value = '';
+  $('lockSetMsg').textContent = '';
   $('setAppName').value = (s.names && s.names.app) || '';
   await fillAiSettings(s.ai);
   $('setRemoteEnabled').checked = !!(s.remote && s.remote.enabled);
@@ -910,6 +915,7 @@ $('settingsSave').addEventListener('click', async () => {
       autoUpdate: $('setAutoUpdate').value,
       deskPet: $('setDeskPet').checked,
       chatHistory: $('setChatHistory').value,
+      lock: { enabled: $('setLockEnabled').checked },
       names: collectNames(),
       ai: collectAi(),
       remote: { enabled: $('setRemoteEnabled').checked, port: Number($('setRemotePort').value) },
@@ -1207,4 +1213,72 @@ async function init() {
   refreshChatList();
   syncHero();
 }
-init();
+// ── 잠금 화면 ──────────────────────────────────────────────────
+state.locked = false;
+let initDone = false;
+
+function showLock(info) {
+  state.locked = true;
+  // 열려 있던 창(설정·확인 창)은 닫는다 (잠금 화면 위로 보이지 않게)
+  if ($('settings').open) $('settings').close();
+  if ($('approval').open) $('approval').close();
+  $('lockSprite').replaceChildren(renderSprite(null, 72));
+  if (info && info.appName) $('lockTitle').textContent = info.appName;
+  $('lockInput').value = '';
+  $('lockMsg').textContent = '';
+  $('lockScreen').hidden = false;
+  setTimeout(() => $('lockInput').focus(), 50);
+}
+
+$('lockForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const r = await window.office.lockUnlock($('lockInput').value).catch((err) => ({ ok: false, text: cleanError(err) }));
+  if (!r.ok) {
+    $('lockMsg').textContent = r.text || '열지 못했습니다';
+    $('lockInput').select();
+    return;
+  }
+  state.locked = false;
+  $('lockScreen').hidden = true;
+  $('lockInput').value = '';
+  if (!initDone) await startApp();
+  else await init(); // 잠긴 동안 바뀐 것(대화·설정)을 다시 읽음
+  if (state.approvals.length) showApproval(state.approvals[0]);
+  $('input').focus();
+});
+
+if (window.office.onLocked) window.office.onLocked(() => showLock());
+
+$('lockSave').addEventListener('click', async () => {
+  const a = $('lockPass1').value;
+  const b = $('lockPass2').value;
+  if (a !== b) {
+    $('lockSetMsg').textContent = '두 칸의 비밀번호가 다릅니다.';
+    return;
+  }
+  try {
+    await window.office.lockSet(a);
+    $('lockPass1').value = '';
+    $('lockPass2').value = '';
+    $('lockState').textContent = '비밀번호가 정해져 있습니다. 바꾸려면 아래에 새로 넣으세요.';
+    $('lockSetMsg').textContent = '저장했습니다. 위 "비밀번호 묻기"를 켜고 [저장]을 누르세요.';
+  } catch (err) {
+    $('lockSetMsg').textContent = cleanError(err);
+  }
+});
+
+async function startApp() {
+  let info = { locked: false };
+  try {
+    if (window.office.lockStatus) info = await window.office.lockStatus();
+  } catch {
+    // 예전 앱 본체
+  }
+  if (info.locked) {
+    showLock(info);
+    return;
+  }
+  initDone = true;
+  await init();
+}
+startApp();

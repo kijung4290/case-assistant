@@ -419,3 +419,24 @@ body.empty .composer textarea { min-height: 120px; font-size: 16px; }
 .sidebar-actions { flex-direction: row; flex-wrap: wrap; gap: 5px; padding-top: 8px; }
 .sidebar-actions .btn { flex: 1 1 auto; justify-content: center; padding: 7px 8px; font-size: 12.5px; }
 .app-version { flex-basis: 100%; margin: 2px 0 0; }
+
+/* ── 잠금 화면 ─────────────────────────────── */
+.lock-screen {
+  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px;
+  background: radial-gradient(900px 600px at 50% 30%, rgba(139, 92, 246, .18), transparent 60%), rgba(7, 8, 15, .97);
+  backdrop-filter: blur(18px);
+}
+.lock-card {
+  width: min(360px, 100%); box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 30px 26px;
+  border-radius: 22px; background: rgba(18, 20, 33, .85); border: 1px solid var(--line-strong); box-shadow: 0 24px 70px rgba(0, 0, 0, .55); text-align: center;
+}
+.lock-card h2 { margin: 0; font-size: 20px; }
+.lock-card p { margin: 0; }
+.lock-sprite .sprite { animation: idle 1.4s steps(2) infinite; }
+.lock-card input {
+  width: 100%; box-sizing: border-box; padding: 11px 14px; border-radius: 12px; font: inherit; font-size: 16px; text-align: center; letter-spacing: .1em;
+  color: var(--text); background: rgba(0, 0, 0, .35); border: 1px solid var(--line-strong); outline: none;
+}
+.lock-card input:focus { border-color: rgba(139, 92, 246, .6); box-shadow: 0 0 0 3px rgba(139, 92, 246, .18); }
+.lock-card .btn { width: 100%; justify-content: center; }
+.lock-msg { min-height: 1.2em; font-size: 13px; color: #fca5a5; }

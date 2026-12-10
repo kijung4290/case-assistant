@@ -11,6 +11,7 @@ const { AgentRun, findClaude, MODELS } = require('./agent.cjs');
 const { startBridge } = require('./bridge.cjs');
 const { listSkills, routeSkill } = require('./skills.cjs');
 const { ChatStore, titleFrom } = require('./chat-store.cjs');
+const appLock = require('./app-lock.cjs');
 const { PerfBrowser } = require('./perf-browser.cjs');
 const { HopeBrowser } = require('./hope-browser.cjs');
 const { GalleryBrowser, DEFAULT_TEAM } = require('./gallery-browser.cjs');
@@ -145,6 +146,7 @@ function loadSettings() {
     autoUpdate: saved.autoUpdate === 'onquit' ? 'onquit' : 'idle', // 기본: 받으면 쉬는 때 바로 설치
     deskPet: saved.deskPet !== false, // 기본: 닫거나 최소화하면 바탕화면 캐릭터로
     chatHistory: saved.chatHistory === 'erase' ? 'erase' : 'keep', // 기본: 대화를 보관해 목록에 보임 (사용자 요청 2026-12-10)
+    lock: appLock.normalizeLock(saved.lock), // 잠금: 비밀번호 해시만 (켜기는 비밀번호가 있을 때만)
     names: normalizeNames(saved.names), // 설정 → 이름: 앱 이름·비서 이름 (비우면 기본 이름)
     ai: aiProvider.normalizeAi(saved.ai), // 설정 → AI 연결: 구독(기본) 또는 API 키 (키는 자격 증명 관리자에)
     remote: normalizeRemote(saved.remote), // 설정 → 휴대폰 연결: Tailscale 웹 화면 (기본 꺼짐)
@@ -250,6 +252,7 @@ function saveSettings(next) {
     autoUpdate: next.autoUpdate === 'onquit' || next.autoUpdate === 'idle' ? next.autoUpdate : cur.autoUpdate,
     deskPet: typeof next.deskPet === 'boolean' ? next.deskPet : cur.deskPet,
     chatHistory: next.chatHistory === 'erase' || next.chatHistory === 'keep' ? next.chatHistory : cur.chatHistory,
+    lock: appLock.normalizeLock({ ...cur.lock, enabled: next.lock && typeof next.lock.enabled === 'boolean' ? next.lock.enabled : cur.lock.enabled }),
     names: next.names && typeof next.names === 'object' ? normalizeNames(next.names) : cur.names,
     ai: next.ai && typeof next.ai === 'object' ? aiProvider.normalizeAi(next.ai) : cur.ai,
     // 연결한 기기 목록은 화면에서 덮어쓰지 않는다 (켜기·포트만)
@@ -746,6 +749,18 @@ let tray = null;
 let isQuitting = false;
 const petEnabled = () => !SMOKE && loadSettings().deskPet !== false;
 
+// ── 잠금 ──────────────────────────────────────────────────────────
+let locked = false; // 시작할 때 정한다 (whenReady)
+const lockAttempts = new appLock.Attempts();
+const lockEnabled = () => loadSettings().lock.enabled;
+
+/** 잠근다 (창을 숨기거나 최소화할 때). 화면에는 잠금 화면을 띄우게 알린다 */
+function lockNow() {
+  if (!lockEnabled() || locked) return;
+  locked = true;
+  if (win && !win.isDestroyed()) win.webContents.send('lock:locked');
+}
+
 function openMain() {
   if (!win || win.isDestroyed()) createWindow();
   if (win.isMinimized()) win.restore();
@@ -1122,6 +1137,18 @@ async function applyRemote() {
   }
 }
 
+// 잠금 값만 바꿔 저장 (다른 설정은 그대로)
+function saveRawLock(lock) {
+  let saved = {};
+  try {
+    saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
+  } catch {
+    // 처음
+  }
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify({ ...saved, lock: appLock.normalizeLock(lock) }, null, 2));
+}
+
 // 기기 목록만 바꿔 저장 (다른 설정은 그대로)
 function saveRemoteDevices(devices) {
   let saved = {};
@@ -1177,6 +1204,7 @@ function createWindow() {
     if (isQuitting || !petEnabled()) return;
     e.preventDefault();
     win.hide();
+    lockNow(); // 바탕화면 캐릭터로 들어가면 잠근다
     deskPet.show();
   });
   win.on('closed', () => {
@@ -1184,6 +1212,7 @@ function createWindow() {
     if (!isQuitting) quitApp();
   });
   win.on('minimize', () => {
+    lockNow(); // 최소화해도 잠근다
     if (!petEnabled()) return;
     win.hide();
     deskPet.show();
@@ -1191,6 +1220,41 @@ function createWindow() {
 }
 
 function registerIpc() {
+  const rawHandle = ipcMain.handle.bind(ipcMain);
+  const OPEN_WHEN_LOCKED = new Set(['lock:status', 'lock:unlock']);
+  ipcMain.handle = (channel, fn) => rawHandle(channel, (e, ...args) => {
+    if (locked && !OPEN_WHEN_LOCKED.has(channel)) throw new Error('잠겨 있습니다. 비밀번호를 넣어 주세요.');
+    return fn(e, ...args);
+  });
+  ipcMain.handle('lock:status', () => {
+    const l = loadSettings().lock;
+    return { enabled: l.enabled, hasPassword: !!l.hash, locked, appName: appName() };
+  });
+  ipcMain.handle('lock:unlock', (_e, password) => {
+    if (!locked) return { ok: true };
+    const wait = lockAttempts.waitMs();
+    if (wait) return { ok: false, text: `여러 번 틀려 ${Math.ceil(wait / 1000)}초 뒤에 다시 해 주세요.` };
+    if (appLock.verifyPassword(password, loadSettings().lock)) {
+      locked = false;
+      lockAttempts.reset();
+      return { ok: true };
+    }
+    lockAttempts.fail();
+    return { ok: false, text: '비밀번호가 맞지 않습니다.' };
+  });
+  // 비밀번호 정하기·바꾸기 (잠금이 풀린 상태에서만: 위 거절 규칙)
+  ipcMain.handle('lock:set', (_e, password) => {
+    const err = appLock.checkNewPassword(password);
+    if (err) throw new Error(err);
+    const cur = loadSettings().lock;
+    const { salt, hash } = appLock.hashPassword(password);
+    saveRawLock({ enabled: cur.enabled, salt, hash });
+    return { ok: true };
+  });
+  ipcMain.handle('lock:clear', () => {
+    saveRawLock({ enabled: false, salt: '', hash: '' });
+    return { ok: true };
+  });
   ipcMain.on('agent:changed', (e, name) => {
     if (deskPet && win && e.sender === win.webContents) deskPet.set({ agent: typeof name === 'string' && /^[a-z0-9-]{1,40}$/.test(name) ? name : null });
   });
@@ -1241,10 +1305,15 @@ function registerIpc() {
     await applyRemote();
     return remoteStatus();
   });
-  ipcMain.handle('settings:get', () => ({ ...loadSettings(), approvalCategories: CATEGORIES }));
+  // 비밀번호 해시는 화면으로 보내지 않는다
+  ipcMain.handle('settings:get', () => {
+    const s = loadSettings();
+    return { ...s, lock: { enabled: s.lock.enabled, hasPassword: !!s.lock.hash }, approvalCategories: CATEGORIES };
+  });
   ipcMain.handle('settings:save', async (_e, next) => {
     const before = loadSettings().chatHistory;
     const saved = saveSettings(next || {});
+    if (next && next.lock && next.lock.enabled && !saved.lock.enabled) saved.warnings = [...(saved.warnings || []), '잠금: 비밀번호를 먼저 정해야 켤 수 있습니다 ([비밀번호 저장] 뒤 다시 저장).'];
     if (before === 'keep' && saved.chatHistory === 'erase') {
       // '남기지 않기'로 바꾸면 보관하던 대화도 지운다 (진행 중이면 끝난 뒤 다시 저장해 달라고 알림)
       if (run || starting) saved.warnings = [...(saved.warnings || []), '진행 중인 요청이 있어 저장된 대화는 아직 지우지 않았습니다. 끝난 뒤 다시 저장해 주세요.'];
@@ -1479,6 +1548,7 @@ app.whenReady().then(async () => {
     },
     onPosted: onGalleryPosted,
   });
+  locked = !SMOKE && lockEnabled(); // 켤 때 비밀번호
   registerIpc();
   if (SMOKE) {
     // 점검용: 창 없이 요청 하나를 돌리고 사건을 출력한 뒤 끝낸다. 승인 요청은 모두 거절한다.

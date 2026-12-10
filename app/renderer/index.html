@@ -8,6 +8,16 @@
 </head>
 <body>
   <div class="titlebar"><span id="titlebarText" class="titlebar-text">사례관리 비서실 · Agent</span></div>
+  <div id="lockScreen" class="lock-screen" hidden>
+    <form id="lockForm" class="lock-card" autocomplete="off">
+      <span id="lockSprite" class="lock-sprite" aria-hidden="true"></span>
+      <h2 id="lockTitle">사례관리 비서실</h2>
+      <p class="muted">잠겨 있습니다. 비밀번호를 넣어 주세요.</p>
+      <input id="lockInput" type="password" autocomplete="current-password" placeholder="비밀번호" aria-label="비밀번호">
+      <button type="submit" class="btn">열기</button>
+      <p id="lockMsg" class="lock-msg" aria-live="polite"></p>
+    </form>
+  </div>
   <div class="glow glow-a" aria-hidden="true"></div>
   <div class="glow glow-b" aria-hidden="true"></div>
   <aside class="sidebar">
@@ -156,6 +166,18 @@
           <option value="onquit">앱을 닫을 때 설치</option>
         </select>
       </label>
+      <h3 class="sub-title">잠금 (아무나 못 쓰게)</h3>
+      <label class="check"><input id="setLockEnabled" type="checkbox"> 비서실을 열 때 비밀번호 묻기 (앱을 켤 때 · 바탕화면 캐릭터나 최소화에서 다시 열 때)</label>
+      <p id="lockState" class="muted"></p>
+      <div class="row">
+        <input id="lockPass1" type="password" autocomplete="new-password" placeholder="새 비밀번호 (4자 이상)">
+        <input id="lockPass2" type="password" autocomplete="new-password" placeholder="한 번 더">
+      </div>
+      <div class="row-actions">
+        <button type="button" id="lockSave" class="btn btn-ghost btn-small">비밀번호 저장</button>
+        <span id="lockSetMsg" class="muted"></span>
+      </div>
+      <p class="muted">비밀번호는 저장하지 않고 확인용 값(해시)만 이 PC에 둡니다. 휴대폰 웹 화면은 기기 연결 코드로 따로 지킵니다.</p>
       <label class="field">대화 기록
         <select id="setChatHistory">
           <option value="keep">보관해서 왼쪽 '최근 대화'에 보이기 (이 PC에만 암호화 저장, 🗑로 지움)</option>
