@@ -588,3 +588,79 @@ test('엔진 대화 기록 지우기: Codex·Gemini 파일을 세션 ID로 찾�
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('전체 대화창 → 비서 대화창 연결: 낱말·사진으로 고르기', () => {
+  const { routeSkill } = require('../electron/skills.cjs');
+  const skills = listSkills(OFFICE);
+  assert.ok(skills.find((s) => s.name === 'performance-entry').keywords.includes('실적'));
+  assert.equal(routeSkill('오늘 실적 넣어줘', false, skills), 'performance-entry');
+  assert.equal(routeSkill('다음 주 화요일 연차 신청해줘', false, skills), 'attendance');
+  assert.equal(routeSkill('내일 오후 2시 가정방문 일정 잡아줘', false, skills), 'calendar-entry');
+  assert.equal(routeSkill('이번 주 주간업무일지 써줘', false, skills), 'form-fill');
+  assert.equal(routeSkill('김장나눔 행사 올려줘', true, skills), 'gallery-post'); // 사진을 붙이면 홈페이지 포토
+  assert.equal(routeSkill('어제 상담일지 넣어줘', false, skills), 'case-note');
+  assert.equal(routeSkill('안녕하세요', false, skills), null); // 안 맞으면 전체에 그대로
+});
+
+test('대화 기록: 암호화 저장·목록·불러오기·지우기(세션 ID 돌려줌)', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const { ChatStore, titleFrom } = require('../electron/chat-store.cjs');
+  assert.equal(titleFrom('오늘 실적 넣어줘:\n- 홍길동 전화상담'), '오늘 실적 넣어줘:');
+  assert.equal(titleFrom('\n📎 사진 3장'), '새 대화');
+  assert.ok(titleFrom('가'.repeat(60)).endsWith('…'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chats-'));
+  // 시험용 '암호화': 글자를 뒤집어 저장 (실제로는 Windows 보호)
+  const enc = (s) => Buffer.from([...s].reverse().join(''), 'utf8');
+  const dec = (b) => [...b.toString('utf8')].reverse().join('');
+  try {
+    const st = new ChatStore({ dir, encrypt: enc, decrypt: dec });
+    const a = st.create('실적 넣어줘', { agent: 'performance-entry' });
+    a.events = [{ kind: 'user_message', text: '홍길동 실적' }];
+    a.sessionIds = ['s-1'];
+    st.save(a);
+    const b = st.create('안녕', { agent: null });
+    st.save(b);
+    assert.ok(!fs.readFileSync(path.join(dir, `chat-${a.id}.bin`), 'utf8').includes('홍길동 실적')); // 평문으로 남지 않음
+    const st2 = new ChatStore({ dir, encrypt: enc, decrypt: dec }); // 앱을 다시 켜도
+    assert.deepEqual(st2.list().map((c) => c.id).sort(), [a.id, b.id].sort());
+    assert.equal(st2.load(a.id).events[0].text, '홍길동 실적');
+    assert.equal(st2.load(a.id).agent, 'performance-entry');
+    assert.equal(st2.list().find((c) => c.id === a.id).agent, 'performance-entry'); // 목록에도 비서가 있어야 대화창별로 나눔
+    assert.deepEqual(st2.remove(a.id), ['s-1']); // AI 쪽 기록도 지우도록 세션 ID를 돌려줌
+    assert.equal(st2.load(a.id), null);
+    assert.equal(st2.list().length, 1);
+    assert.throws(() => st2.load('../../evil'), /잘못된 대화/);
+    st2.removeAll();
+    assert.equal(st2.list().length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('대화 기록: 색인을 못 읽어도 다시 만들고, 모두 지우기는 못 읽는 파일까지 지운다', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const { ChatStore } = require('../electron/chat-store.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chats2-'));
+  const enc = (s) => Buffer.from(s, 'utf8');
+  const dec = (b) => {
+    const t = b.toString('utf8');
+    if (t.startsWith('BROKEN')) throw new Error('못 읽음');
+    return t;
+  };
+  try {
+    const st = new ChatStore({ dir, encrypt: enc, decrypt: dec });
+    const a = st.create('하나', { agent: 'attendance' });
+    a.sessionIds = ['s-a'];
+    st.save(a);
+    fs.writeFileSync(path.join(dir, 'index.bin'), 'BROKEN'); // 색인이 깨짐
+    fs.writeFileSync(path.join(dir, 'chat-00000000-0000-0000-0000-000000000000.bin'), 'BROKEN'); // 못 읽는 대화 파일
+    const st2 = new ChatStore({ dir, encrypt: enc, decrypt: dec });
+    assert.deepEqual(st2.list().map((c) => [c.id, c.agent]), [[a.id, 'attendance']]); // 파일에서 다시 만듦
+    assert.deepEqual(st2.removeAll(), ['s-a']);
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('chat-')), []); // 못 읽는 파일까지 지움
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

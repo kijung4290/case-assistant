@@ -17,6 +17,13 @@ contextBridge.exposeInMainWorld('office', {
     ? images.slice(0, 9).map((i) => ({ name: String(i.name || ''), type: String(i.type || ''), data: i.data instanceof Uint8Array ? i.data : new Uint8Array(0) }))
     : undefined),
   newChat: () => ipcRenderer.invoke('chat:new'),
+  // 비서별 대화창·대화 기록
+  listChats: () => ipcRenderer.invoke('chats:list'),
+  openRoom: (agent) => ipcRenderer.invoke('chats:room', agent ? String(agent) : ''),
+  openChat: (id) => ipcRenderer.invoke('chats:open', String(id)),
+  deleteChat: (id) => ipcRenderer.invoke('chats:delete', String(id)),
+  deleteAllChats: () => ipcRenderer.invoke('chats:delete-all'),
+  onChatsChanged: (cb) => subscribe('chats:changed', cb),
   stop: () => ipcRenderer.invoke('chat:stop'),
   respondApproval: (id, allow) => ipcRenderer.invoke('approval:respond', { id: String(id), allow: allow === true }),
   getSettings: () => ipcRenderer.invoke('settings:get'),

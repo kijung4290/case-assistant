@@ -20,6 +20,11 @@
     </div>
     <p class="section-label">비서 · 누르면 사용 방법</p>
     <nav id="skills" class="skills" aria-label="업무"></nav>
+    <div class="chat-list-head">
+      <p class="section-label">최근 대화</p>
+      <button type="button" id="chatDeleteAll" class="link-btn" title="이 대화창의 대화를 모두 지웁니다">모두 지우기</button>
+    </div>
+    <nav id="chatList" class="chat-list" aria-label="최근 대화"></nav>
     <div class="sidebar-actions">
       <button type="button" id="newChat" class="btn btn-ghost">새 대화</button>
       <button type="button" id="openSettings" class="btn btn-ghost">설정</button>
@@ -149,6 +154,12 @@
         <select id="setAutoUpdate">
           <option value="idle">새 버전을 받으면 쉬는 때 바로 설치하고 다시 켜기 (추천)</option>
           <option value="onquit">앱을 닫을 때 설치</option>
+        </select>
+      </label>
+      <label class="field">대화 기록
+        <select id="setChatHistory">
+          <option value="keep">보관해서 왼쪽 '최근 대화'에 보이기 (이 PC에만 암호화 저장, 🗑로 지움)</option>
+          <option value="erase">남기지 않기 (새 대화·앱을 닫을 때 지움)</option>
         </select>
       </label>
       <label class="check"><input id="setDeskPet" type="checkbox"> 창을 닫거나 최소화하면 바탕화면 캐릭터로 두기 (끄면 닫을 때 앱 종료)</label>

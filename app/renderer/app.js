@@ -125,6 +125,20 @@ async function loadSkills() {
   box.textContent = '';
   state.skills = await window.office.listSkills();
   if (!state.skills.length) box.appendChild(el('p', 'muted', '업무가 없습니다. 설정에서 비서실 폴더를 확인하세요.'));
+  // 전체 대화창: 요청을 보면 맞는 비서 대화창으로 알아서 넘긴다
+  const all = el('button', 'skill skill-all');
+  all.type = 'button';
+  all.dataset.name = '';
+  all.title = '전체 대화창: 요청에 맞는 비서 대화창으로 알아서 연결합니다';
+  const allIcon = el('span', 'skill-icon');
+  allIcon.appendChild(renderSprite(null, 26));
+  all.appendChild(allIcon);
+  const allText = el('span', 'skill-text');
+  allText.appendChild(el('span', 'skill-label', characterFor(null).name));
+  allText.appendChild(el('span', 'skill-sub', '(전체 · 알아서 연결)'));
+  all.appendChild(allText);
+  all.addEventListener('click', () => goRoom(null));
+  box.appendChild(all);
   for (const s of state.skills) {
     const b = el('button', 'skill');
     b.type = 'button';
@@ -143,10 +157,123 @@ async function loadSkills() {
       text.appendChild(el('span', 'skill-badge', 'Claude 구독 전용'));
     }
     b.appendChild(text);
-    b.addEventListener('click', () => showHelp(s));
+    b.addEventListener('click', () => goRoom(s.name));
     box.appendChild(b);
   }
+  markRoom();
 }
+
+// ── 비서별 대화창 ─────────────────────────────────────────────────
+const skillOf = (name) => state.skills.find((x) => x.name === name) || null;
+
+function markRoom() {
+  for (const b of $('skills').querySelectorAll('.skill')) b.classList.toggle('active', (b.dataset.name || null) === (state.agent || null));
+}
+
+// 비서를 누르면 그 비서 대화창 (이미 그 대화창이면 사용 방법을 펼침)
+async function goRoom(name) {
+  if ((name || null) === (state.agent || null)) {
+    const s = skillOf(name);
+    if (s) showHelp(s);
+    return;
+  }
+  if (state.busy) {
+    // 진행 중에는 대화창을 바꾸지 않고 사용 방법만 보여 준다
+    const s = skillOf(name);
+    if (s) showHelp(s);
+    addMessage('system', '진행 중인 요청이 끝나면 그 비서 대화창으로 바꿀 수 있습니다.');
+    return;
+  }
+  try {
+    await window.office.openRoom(name || '');
+  } catch (err) {
+    addMessage('error', cleanError(err));
+  }
+}
+
+// 앱 본체가 대화창을 바꿨을 때 (비서를 눌렀거나, 전체에서 요청을 보고 넘겼거나, 새 대화)
+function enterRoom(agent, empty) {
+  state.agent = agent || null;
+  const s = skillOf(agent);
+  setAgent(s);
+  if (empty && s) showHelp(s);
+  else {
+    $('help').hidden = true;
+    syncHero();
+  }
+  markRoom();
+  refreshChatList();
+}
+
+// ── 최근 대화 목록 (지금 대화창의 대화만) ───────────────────────────
+function shortTime(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const today = new Date();
+  return d.toDateString() === today.toDateString()
+    ? d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' });
+}
+
+async function refreshChatList() {
+  const box = $('chatList');
+  let data;
+  try {
+    data = await window.office.listChats();
+  } catch {
+    return;
+  }
+  box.textContent = '';
+  $('chatDeleteAll').hidden = !data.keep || !data.chats.length;
+  if (!data.keep) {
+    box.appendChild(el('p', 'muted chat-empty', data.reason === 'no-encryption' ? '이 PC에서는 암호화를 쓸 수 없어 대화를 보관하지 않습니다.' : '대화를 남기지 않는 설정입니다 (설정 → 기본 → 대화 기록).'));
+    return;
+  }
+  if (!data.chats.length) {
+    box.appendChild(el('p', 'muted chat-empty', '아직 이 대화창의 대화가 없습니다.'));
+    return;
+  }
+  for (const c of data.chats) {
+    const row = el('div', 'chat-row');
+    row.classList.toggle('current', c.id === data.currentId);
+    const open = el('button', 'chat-open');
+    open.type = 'button';
+    open.appendChild(el('span', 'chat-title', c.title));
+    open.appendChild(el('span', 'chat-time', shortTime(c.updatedAt)));
+    open.addEventListener('click', async () => {
+      if (c.id === data.currentId) return;
+      try {
+        await window.office.openChat(c.id);
+      } catch (err) {
+        addMessage('error', cleanError(err));
+      }
+    });
+    const del = el('button', 'chat-del', '🗑');
+    del.type = 'button';
+    del.title = '이 대화 지우기';
+    del.setAttribute('aria-label', `${c.title} 대화 지우기`);
+    del.addEventListener('click', async () => {
+      if (!window.confirm(`'${c.title}' 대화를 지울까요? 되돌릴 수 없습니다.`)) return;
+      try {
+        await window.office.deleteChat(c.id);
+      } catch (err) {
+        addMessage('error', cleanError(err));
+      }
+    });
+    row.append(open, del);
+    box.appendChild(row);
+  }
+}
+
+$('chatDeleteAll').addEventListener('click', async () => {
+  if (!window.confirm('저장한 대화를 모두(모든 비서) 지울까요? 되돌릴 수 없습니다.')) return;
+  try {
+    await window.office.deleteAllChats();
+  } catch (err) {
+    addMessage('error', cleanError(err));
+  }
+});
+if (window.office.onChatsChanged) window.office.onChatsChanged(() => refreshChatList());
 
 // ── 사진 첨부 (포토갤러리) ───────────────────────────────────────
 const MAX_ATTACH = 9;
@@ -262,7 +389,12 @@ function clearChatView() {
 
 // ── 에이전트 사건 ────────────────────────────────────────────────
 window.office.onEvent((ev) => {
-  if (ev.kind === 'user_message') {
+  if (ev.kind === 'room') {
+    enterRoom(ev.agent, ev.empty);
+  } else if (ev.kind === 'routed') {
+    const s = skillOf(ev.agent);
+    if (s) addMessage('system', `↪ 요청에 맞춰 ${characterFor(s.name).name}(${s.label}) 대화창으로 옮겼습니다.`);
+  } else if (ev.kind === 'user_message') {
     $('help').hidden = true;
     addMessage('user', ev.text);
     setBusy(true);
@@ -450,10 +582,11 @@ $('modelQuick').addEventListener('change', async () => {
 });
 $('stop').addEventListener('click', () => window.office.stop());
 $('newChat').addEventListener('click', async () => {
-  await window.office.newChat();
-  clearChatView();
-  setAgent(null);
-  syncHero();
+  try {
+    await window.office.newChat();
+  } catch (err) {
+    addMessage('error', cleanError(err));
+  }
   $('input').focus();
 });
 $('openFolder').addEventListener('click', () => window.office.openOfficeFolder());
@@ -734,6 +867,7 @@ $('openSettings').addEventListener('click', async () => {
   $('setPerfHidden').checked = s.perfHidden !== false;
   $('setAutoUpdate').value = s.autoUpdate || 'idle';
   $('setDeskPet').checked = s.deskPet !== false;
+  $('setChatHistory').value = s.chatHistory || 'keep';
   $('setAppName').value = (s.names && s.names.app) || '';
   await fillAiSettings(s.ai);
   $('setRemoteEnabled').checked = !!(s.remote && s.remote.enabled);
@@ -775,6 +909,7 @@ $('settingsSave').addEventListener('click', async () => {
       perfHidden: $('setPerfHidden').checked,
       autoUpdate: $('setAutoUpdate').value,
       deskPet: $('setDeskPet').checked,
+      chatHistory: $('setChatHistory').value,
       names: collectNames(),
       ai: collectAi(),
       remote: { enabled: $('setRemoteEnabled').checked, port: Number($('setRemotePort').value) },
@@ -1060,8 +1195,16 @@ async function init() {
   state.aiProvider = (s.ai && s.ai.provider) || 'subscription';
   await loadSkills();
   $('brandSprite').replaceChildren(renderSprite(null, 34));
-  const current = state.skills.find((x) => x.name === state.agent);
-  setAgent(current || null);
+  let room = { agent: state.agent };
+  try {
+    room = await window.office.listChats();
+  } catch {
+    // 예전 앱 본체
+  }
+  state.agent = room.agent || null;
+  setAgent(skillOf(state.agent));
+  markRoom();
+  refreshChatList();
   syncHero();
 }
 init();

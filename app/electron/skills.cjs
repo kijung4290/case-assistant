@@ -59,10 +59,32 @@ function listSkills(officeDir) {
         order: Number.isFinite(app.order) ? app.order : 100,
         // 'claude-subscription': 구글 캘린더·시트(claude.ai 커넥터)가 필요해 Claude 구독 연결에서만 동작
         requires: app.requires === 'claude-subscription' ? 'claude-subscription' : '',
+        // 전체 대화창에서 이 비서 대화창으로 넘길 때 보는 낱말
+        keywords: Array.isArray(app.keywords) ? app.keywords.filter((k) => typeof k === 'string' && k.trim()).map((k) => k.trim().toLowerCase()).slice(0, 30) : [],
       };
     })
     .filter(Boolean)
     .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label));
 }
 
-module.exports = { listSkills, parseFrontmatter };
+/**
+ * 전체 대화창에서 보낸 요청을 맞는 비서로 보낸다 (AI 없이 낱말로 바로 판단).
+ * 사진을 붙였으면 홈페이지 포토. 낱말이 가장 많이 맞는 비서, 같으면 목록 앞쪽. 아무것도 안 맞으면 null(전체에 그대로).
+ */
+function routeSkill(text, hasImages, skills) {
+  const list = Array.isArray(skills) ? skills : [];
+  if (hasImages && list.some((s) => s.name === 'gallery-post')) return 'gallery-post';
+  const t = String(text || '').toLowerCase();
+  let best = null;
+  let bestScore = 0;
+  for (const s of list) {
+    const score = (s.keywords || []).reduce((n, k) => n + (t.includes(k) ? 1 : 0), 0);
+    if (score > bestScore) {
+      best = s.name;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+module.exports = { routeSkill,  listSkills, parseFrontmatter };

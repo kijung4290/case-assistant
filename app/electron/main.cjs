@@ -2,14 +2,15 @@
 // 화면(renderer) ↔ 이 파일 ↔ Claude Code(claude -p, 비서실 폴더) ↔ MCP 서버 ↔ 로컬 다리(bridge) ↔ 이 파일
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Tray, Menu, nativeImage, safeStorage } = require('electron');
 const { DeskPet } = require('./desk-pet.cjs');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { AgentRun, findClaude, MODELS } = require('./agent.cjs');
 const { startBridge } = require('./bridge.cjs');
-const { listSkills } = require('./skills.cjs');
+const { listSkills, routeSkill } = require('./skills.cjs');
+const { ChatStore, titleFrom } = require('./chat-store.cjs');
 const { PerfBrowser } = require('./perf-browser.cjs');
 const { HopeBrowser } = require('./hope-browser.cjs');
 const { GalleryBrowser, DEFAULT_TEAM } = require('./gallery-browser.cjs');
@@ -143,6 +144,7 @@ function loadSettings() {
     hopeProxy: typeof saved.hopeProxy === 'string' ? saved.hopeProxy : '',
     autoUpdate: saved.autoUpdate === 'onquit' ? 'onquit' : 'idle', // 기본: 받으면 쉬는 때 바로 설치
     deskPet: saved.deskPet !== false, // 기본: 닫거나 최소화하면 바탕화면 캐릭터로
+    chatHistory: saved.chatHistory === 'erase' ? 'erase' : 'keep', // 기본: 대화를 보관해 목록에 보임 (사용자 요청 2026-12-10)
     names: normalizeNames(saved.names), // 설정 → 이름: 앱 이름·비서 이름 (비우면 기본 이름)
     ai: aiProvider.normalizeAi(saved.ai), // 설정 → AI 연결: 구독(기본) 또는 API 키 (키는 자격 증명 관리자에)
     remote: normalizeRemote(saved.remote), // 설정 → 휴대폰 연결: Tailscale 웹 화면 (기본 꺼짐)
@@ -247,6 +249,7 @@ function saveSettings(next) {
     hopeProxy: typeof next.hopeProxy === 'string' ? next.hopeProxy.trim().slice(0, 20) : cur.hopeProxy,
     autoUpdate: next.autoUpdate === 'onquit' || next.autoUpdate === 'idle' ? next.autoUpdate : cur.autoUpdate,
     deskPet: typeof next.deskPet === 'boolean' ? next.deskPet : cur.deskPet,
+    chatHistory: next.chatHistory === 'erase' || next.chatHistory === 'keep' ? next.chatHistory : cur.chatHistory,
     names: next.names && typeof next.names === 'object' ? normalizeNames(next.names) : cur.names,
     ai: next.ai && typeof next.ai === 'object' ? aiProvider.normalizeAi(next.ai) : cur.ai,
     // 연결한 기기 목록은 화면에서 덮어쓰지 않는다 (켜기·포트만)
@@ -538,11 +541,174 @@ function broadcast(channel, payload) {
 // 지금 대화의 화면 사건. 휴대폰에서 나중에 들어와도 같은 대화를 보게 한다 (앱을 끄면 사라짐)
 const transcript = [];
 const TRANSCRIPT_MAX = 400;
+const chatEvents = []; // 지금 대화의 저장용 사건 (휴대폰용 transcript와 달리 앞부분을 자르지 않음)
+const CHAT_EVENTS_MAX = 5000;
 function remember(ev) {
-  if (ev.kind === 'cleared' || ev.kind === 'schedule') transcript.length = 0;
-  if (ev.kind === 'cleared' || ev.kind === 'session') return;
+  if (ev.kind === 'cleared' || ev.kind === 'schedule') {
+    transcript.length = 0;
+    chatEvents.length = 0;
+  }
+  if (ev.kind === 'schedule') startRecord(`⏰ ${ev.name}`);
+  if (ev.kind === 'user_message' && !currentChat) startRecord(ev.text);
+  if (ev.kind === 'cleared' || ev.kind === 'session' || ev.kind === 'room') return;
   transcript.push(ev);
   if (transcript.length > TRANSCRIPT_MAX) transcript.splice(0, transcript.length - TRANSCRIPT_MAX);
+  if (chatEvents.length < CHAT_EVENTS_MAX) chatEvents.push(ev);
+  // 9) 글이 나올 때마다가 아니라 요청·끝·쉼에서만 저장 (암호화·파일 쓰기를 줄임)
+  if (['user_message', 'done', 'idle', 'schedule'].includes(ev.kind)) scheduleSave();
+}
+
+// ── 대화 기록·비서별 대화창 ───────────────────────────────────────────
+// 대화마다 비서(agent)가 정해진다. null = 전체(사례관리 비서). 화면(앱 창·휴대폰)은 모두 같은 대화를 본다.
+let chatStore = null;
+let currentChat = null; // 지금 대화 기록 (보관 설정일 때)
+let currentAgent = null; // 지금 대화창의 비서
+let saveTimer = null;
+
+const canEncrypt = () => safeStorage.isEncryptionAvailable();
+const keepHistory = () => loadSettings().chatHistory === 'keep' && canEncrypt(); // 암호화를 못 쓰면 평문으로 남기지 않고 보관하지 않는다
+function store() {
+  if (!chatStore) {
+    chatStore = new ChatStore({
+      dir: path.join(app.getPath('userData'), 'chats'),
+      encrypt: (str) => safeStorage.encryptString(str), // Windows 보호(DPAPI)
+      decrypt: (buf) => safeStorage.decryptString(buf),
+    });
+  }
+  return chatStore;
+}
+
+function startRecord(firstText) {
+  if (!keepHistory()) return;
+  currentChat = store().create(titleFrom(firstText), { agent: currentAgent });
+}
+
+function scheduleSave() {
+  if (!currentChat) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveChatNow, 800);
+}
+
+function saveChatNow() {
+  clearTimeout(saveTimer);
+  if (!currentChat || !keepHistory()) return;
+  currentChat.events = chatEvents.slice();
+  currentChat.sessionId = sessionId;
+  currentChat.providerKey = sessionProvider;
+  try {
+    const dropped = store().save(currentChat);
+    if (dropped.length) forgetSessions(dropped); // 200개를 넘어 지운 오래된 대화의 AI 기록도
+  } catch (err) {
+    console.error('대화 기록 저장 실패:', err.message);
+  }
+  broadcast('chats:changed', { agent: currentAgent });
+}
+
+/** 대화창 목록 (지금 비서의 대화만) */
+function listChats(agent) {
+  if (!keepHistory()) return { keep: false, reason: canEncrypt() ? 'setting' : 'no-encryption', agent: currentAgent, currentId: null, chats: [] };
+  const a = agent === undefined ? currentAgent : agent || null;
+  const chats = store().list().filter((c) => (c.agent || null) === a).map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
+  return { keep: true, agent: a, currentId: currentChat ? currentChat.id : null, chats };
+}
+
+/** 화면을 지금 대화로 다시 그리게 한다 (대화창을 바꿨을 때) */
+function showCurrent(empty) {
+  // 대화창(비서)을 먼저 알려야 다시 그리는 답변에 그 비서 얼굴이 붙는다
+  broadcast('agent:event', { kind: 'cleared' });
+  broadcast('agent:event', { kind: 'room', agent: currentAgent, empty: !!empty });
+  for (const ev of transcript) broadcast('agent:event', ev);
+  if (!run && !starting) broadcast('agent:event', { kind: 'idle' });
+  if (deskPet) deskPet.set({ agent: currentAgent });
+  broadcast('chats:changed', { agent: currentAgent });
+}
+
+function assertIdle() {
+  if (run || starting) throw new Error('진행 중인 요청이 끝난 뒤 바꿀 수 있습니다');
+}
+
+// 지금 대화를 닫는다 (보관이면 저장해 두고, 아니면 AI 쪽 기록까지 곧 지움)
+function closeCurrentChat() {
+  saveChatNow();
+  if (!keepHistory()) {
+    const old = [...usedSessions];
+    setTimeout(() => forgetSessions(old), 3000);
+  }
+  currentChat = null;
+  sessionId = null;
+  sessionProvider = null;
+  transcript.length = 0;
+  chatEvents.length = 0;
+}
+
+/** 비서 대화창 열기: 그 비서의 가장 최근 대화를 이어서 (없으면 빈 대화창). fresh면 늘 새 대화 */
+function openRoom(agent, { fresh = false } = {}) {
+  assertIdle();
+  const a = agent || null;
+  closeCurrentChat();
+  currentAgent = a;
+  if (deskPet) deskPet.set({ agent: a });
+  const latest = !fresh && keepHistory() ? store().list().find((c) => (c.agent || null) === a) : null;
+  const rec = latest ? store().load(latest.id) : null;
+  if (rec) loadRecord(rec);
+  showCurrent(!rec);
+  return listChats();
+}
+
+function loadRecord(rec) {
+  currentChat = rec;
+  currentAgent = rec.agent || null;
+  transcript.length = 0;
+  chatEvents.length = 0;
+  chatEvents.push(...(rec.events || []));
+  transcript.push(...chatEvents.slice(-TRANSCRIPT_MAX));
+  sessionId = rec.sessionId || null;
+  sessionProvider = rec.providerKey || null;
+  for (const id of rec.sessionIds || []) usedSessions.add(id);
+}
+
+function openChat(id) {
+  assertIdle();
+  const rec = store().load(String(id));
+  if (!rec) throw new Error('대화를 찾을 수 없습니다');
+  closeCurrentChat();
+  loadRecord(rec);
+  showCurrent(false);
+  return listChats();
+}
+
+function deleteChat(id) {
+  const isCurrent = currentChat && currentChat.id === id;
+  if (isCurrent) {
+    assertIdle();
+    clearTimeout(saveTimer);
+  }
+  const ids = [...new Set([...store().remove(String(id)), ...(isCurrent ? currentChat.sessionIds : [])])];
+  for (const sid of ids) usedSessions.delete(sid);
+  forgetSessions(ids); // AI 쪽 대화 기록도
+  if (isCurrent) {
+    currentChat = null;
+    sessionId = null;
+    sessionProvider = null;
+    transcript.length = 0;
+    chatEvents.length = 0;
+    showCurrent(true);
+  } else broadcast('chats:changed', { agent: currentAgent });
+  return listChats();
+}
+
+function deleteAllChats() {
+  assertIdle();
+  const ids = store().removeAll();
+  clearTimeout(saveTimer);
+  forgetSessions([...ids, ...usedSessions]);
+  currentChat = null;
+  sessionId = null;
+  sessionProvider = null;
+  transcript.length = 0;
+  chatEvents.length = 0;
+  showCurrent(true);
+  return listChats();
 }
 
 // 에이전트가 환경 변수를 출력하는 등으로 API 키가 글에 섞여 나오면 가린다 (화면·휴대폰·기록 모두)
@@ -650,6 +816,7 @@ async function startChatNow(prompt, opts) {
   const providerKey = `${ai.provider}:${ai.model}:${ai.baseUrl}`;
   if (sessionProvider !== providerKey) sessionId = null;
   sessionProvider = providerKey;
+  if (opts.skillHint && !sessionId) prompt = `${opts.skillHint}\n${prompt}`; // 새 세션에만 (화면에는 안 보임)
   const chosen = opts.model !== undefined && opts.model !== '' ? opts.model : settings.model;
   const model = aiProvider.modelArg(ai, chosen);
   if (kind === 'codex' || kind === 'gemini') {
@@ -661,10 +828,13 @@ async function startChatNow(prompt, opts) {
   } else {
     run = new AgentRun({ claudePath: status.claude, cwd: settings.officeDir, mcpConfigPath: mcpConfigFile(), sessionId, prompt, model, anyModel: kind !== 'subscription', env }).start();
   }
+  const thisRun = run;
   run.on('event', (ev) => {
+    if (thisRun.detached) return; // 새 대화로 넘어간 뒤 멈추는 중인 실행
     if ((ev.kind === 'session' || ev.kind === 'done') && ev.sessionId) {
       sessionId = ev.sessionId;
       usedSessions.add(ev.sessionId);
+      if (currentChat && !currentChat.sessionIds.includes(ev.sessionId)) currentChat.sessionIds.push(ev.sessionId);
     }
     sendEvent(ev);
   });
@@ -676,7 +846,8 @@ async function startChatNow(prompt, opts) {
     } catch {
       // 무시
     }
-    sendEvent({ kind: 'idle' });
+    if (thisRun.detached) broadcast('agent:event', { kind: 'idle' }); // 화면 잠금만 풀고 새 대화에는 남기지 않음
+    else sendEvent({ kind: 'idle' });
     if (deskPet) deskPet.set(deskPet.isVisible() ? { busy: false, bubble: '끝났어요! 눌러서 확인하세요', sticky: true } : { busy: false });
     setTimeout(runNextScheduled, 500); // 기다리던 예약이 있으면 이어서
   });
@@ -713,7 +884,10 @@ async function runNextScheduled() {
   const id = scheduledQueue.shift();
   const s = loadSettings().schedules.find((x) => x.id === id && x.enabled !== false);
   if (!s) return runNextScheduled();
-  sessionId = null; // 예약은 항상 새 대화로
+  // 예약은 항상 전체 대화창의 새 대화로 (보던 대화는 저장해 둠)
+  closeCurrentChat();
+  currentAgent = null;
+  broadcast('agent:event', { kind: 'room', agent: null, empty: false });
   sendEvent({ kind: 'schedule', name: s.name, when: describeSchedule(s) });
   try {
     if (!(await startChat(s.prompt, { model: s.model }))) throw new Error('시작 전에 멈췄습니다');
@@ -812,6 +986,17 @@ function testEngineLogin(kind, ai) {
 async function chatSend(text, images) {
   let prompt = String(text || '').trim();
   const count = Array.isArray(images) ? images.length : 0;
+  const skills = listSkills(loadSettings().officeDir);
+  if (!currentAgent && !run && !starting && !sessionId && !chatEvents.length) {
+    const target = routeSkill(prompt, count > 0, skills);
+    if (target) {
+      openRoom(target, { fresh: true }); // 그 비서 대화창의 새 대화로 (예전 대화에 섞이지 않게)
+      broadcast('agent:event', { kind: 'routed', agent: target });
+    }
+  }
+  // 비서 대화창의 새 대화 첫 요청에는 그 업무 절차를 따르라고 알려 준다 (화면에는 보이지 않음)
+  const skill = currentAgent && skills.find((x) => x.name === currentAgent);
+  const skillHint = skill ? `[업무: ${skill.label} — .claude/skills/${skill.name}/SKILL.md 절차대로]` : '';
   let savedDir = null;
   if (count) {
     if (run || starting) throw new Error('이전 요청이 아직 진행 중입니다');
@@ -821,7 +1006,7 @@ async function chatSend(text, images) {
   }
   let started;
   try {
-    started = await startChat(prompt);
+    started = await startChat(prompt, { skillHint });
   } catch (err) {
     if (savedDir) removePhotoDir(savedDir); // 시작하지 못했으면 방금 저장한 사진도 남기지 않는다
     throw err;
@@ -848,12 +1033,10 @@ function removePhotoDir(dir) {
 }
 
 function chatNew() {
+  if (run) run.detached = true;
   stopChat();
-  sessionId = null;
-  sendEvent({ kind: 'cleared' });
-  // 진행 중이던 실행이 끝난 뒤 지운다 (실행 중에는 파일이 아직 쓰이는 중일 수 있음)
-  const old = [...usedSessions];
-  setTimeout(() => forgetSessions(old), 3000);
+  closeCurrentChat();
+  showCurrent(true); // 같은 비서 대화창에서 빈 대화로
 }
 
 function answerApproval(id, allow) {
@@ -863,7 +1046,7 @@ function answerApproval(id, allow) {
 
 // ── 휴대폰 웹 화면 ───────────────────────────────────────────────────
 function webHistory() {
-  return { events: transcript, approvals: [...pendingInfo.values()], busy: !!run || starting };
+  return { events: transcript, approvals: [...pendingInfo.values()], busy: !!run || starting, agent: currentAgent };
 }
 
 // 웹에서 부를 수 있는 동작은 이것뿐이다 (설정·폴더·파일 경로를 바꾸는 일은 PC에서만)
@@ -894,6 +1077,16 @@ async function webCall(method, args) {
     case 'newChat':
       chatNew();
       return true;
+    case 'listChats':
+      return listChats();
+    case 'openRoom':
+      return openRoom(a.agent ? String(a.agent) : null);
+    case 'openChat':
+      return openChat(String(a.id || ''));
+    case 'deleteChat':
+      return deleteChat(String(a.id || ''));
+    case 'deleteAllChats':
+      return deleteAllChats();
     case 'stop':
       stopChat();
       return true;
@@ -1018,6 +1211,11 @@ function registerIpc() {
     chatNew();
     return true;
   });
+  ipcMain.handle('chats:list', () => listChats());
+  ipcMain.handle('chats:room', (_e, agent) => openRoom(agent ? String(agent) : null));
+  ipcMain.handle('chats:open', (_e, id) => openChat(String(id)));
+  ipcMain.handle('chats:delete', (_e, id) => deleteChat(String(id)));
+  ipcMain.handle('chats:delete-all', () => deleteAllChats());
   ipcMain.handle('chat:stop', () => {
     stopChat();
     return true;
@@ -1045,7 +1243,13 @@ function registerIpc() {
   });
   ipcMain.handle('settings:get', () => ({ ...loadSettings(), approvalCategories: CATEGORIES }));
   ipcMain.handle('settings:save', async (_e, next) => {
+    const before = loadSettings().chatHistory;
     const saved = saveSettings(next || {});
+    if (before === 'keep' && saved.chatHistory === 'erase') {
+      // '남기지 않기'로 바꾸면 보관하던 대화도 지운다 (진행 중이면 끝난 뒤 다시 저장해 달라고 알림)
+      if (run || starting) saved.warnings = [...(saved.warnings || []), '진행 중인 요청이 있어 저장된 대화는 아직 지우지 않았습니다. 끝난 뒤 다시 저장해 주세요.'];
+      else if (canEncrypt()) deleteAllChats();
+    }
     if (tray) tray.setToolTip(appName()); // 이름을 바꾸면 트레이 글자도 바로
     const remote = await applyRemote(); // 휴대폰 웹 화면 켜기·끄기·포트
     if (next && next.remote && next.remote.enabled && !remote.ok) saved.warnings = [...(saved.warnings || []), remote.text];
@@ -1313,7 +1517,8 @@ app.on('before-quit', () => {
   if (deskPet) deskPet.destroy();
   if (tray) tray.destroy();
   stopChat();
-  forgetSessions();
+  saveChatNow();
+  if (!keepHistory()) forgetSessions();
   if (perf) perf.close();
   if (hope) hope.close(); // 연결만 끊고 크롬(로그인)은 그대로 둔다
   if (gallery) gallery.close();

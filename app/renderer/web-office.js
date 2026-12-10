@@ -75,6 +75,12 @@
       return call('send', { text: String(text), images: list });
     },
     newChat: () => call('newChat'),
+    listChats: () => call('listChats'),
+    openRoom: (agent) => call('openRoom', { agent: agent || '' }),
+    openChat: (id) => call('openChat', { id: String(id) }),
+    deleteChat: (id) => call('deleteChat', { id: String(id) }),
+    deleteAllChats: () => call('deleteAllChats'),
+    onChatsChanged: on('chats:changed'),
     stop: () => call('stop'),
     respondApproval: (id, allow) => call('respondApproval', { id: String(id), allow: allow === true }),
     agentChanged: () => {},
@@ -118,6 +124,7 @@
     const h = await res.json();
     emit('approval:cancel-all');
     emit('agent:event', { kind: 'cleared' });
+    emit('agent:event', { kind: 'room', agent: h.agent || null, empty: !(h.events || []).length });
     for (const ev of h.events || []) emit('agent:event', ev);
     for (const req of h.approvals || []) emit('approval:request', req);
     if (!h.busy) emit('agent:event', { kind: 'idle' });
@@ -168,7 +175,7 @@
     if (!narrow() || document.body.classList.contains('nav-collapsed')) return;
     const inSidebar = e.target.closest && e.target.closest('.sidebar');
     const onToggle = e.target.closest && e.target.closest('#toggleSidebar');
-    const pickedSkill = e.target.closest && e.target.closest('#skills button');
+    const pickedSkill = e.target.closest && (e.target.closest('#skills button') || e.target.closest('#chatList .chat-open'));
     if ((!inSidebar && !onToggle) || pickedSkill) document.getElementById('toggleSidebar').click();
   }, true);
 
