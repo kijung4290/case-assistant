@@ -189,10 +189,12 @@
         <label class="field">빠른 작업용 모델 (비우면 위 모델을 씀)
           <input id="setAiFastModel" type="text" list="aiModelList" autocomplete="off" spellcheck="false">
         </label>
-        <h3 class="sub-title">API 키</h3>
-        <p class="muted"><b>이 PC의 Windows 자격 증명 관리자</b>에만 연결 방식별로 저장합니다. 설정 파일·기록·화면에는 남지 않습니다.</p>
-        <p id="aiKeyState" class="muted"></p>
-        <div class="row"><input id="aiKey" type="password" autocomplete="off" spellcheck="false" placeholder="API 키 붙여넣기"></div>
+        <div id="aiKeyBlock">
+          <h3 class="sub-title">API 키</h3>
+          <p class="muted"><b>이 PC의 Windows 자격 증명 관리자</b>에만 연결 방식별로 저장합니다. 설정 파일·기록·화면에는 남지 않습니다.</p>
+          <p id="aiKeyState" class="muted"></p>
+          <div class="row"><input id="aiKey" type="password" autocomplete="off" spellcheck="false" placeholder="API 키 붙여넣기"></div>
+        </div>
         <div class="row-actions">
           <button type="button" id="aiKeySave" class="btn btn-ghost btn-small">키 저장</button>
           <button type="button" id="aiKeyRemove" class="btn btn-ghost btn-small">키 지우기</button>
@@ -201,7 +203,7 @@
           <a id="aiModelsLink" class="muted" href="#" target="_blank" rel="noopener">모델 목록 ↗</a>
         </div>
         <p id="aiMsg" class="muted"></p>
-        <p class="warn-line">⚠️ 구독이 아닌 연결은 요청 내용(실적의 이름·상담 내용 포함)이 그 회사로 보내지고 쓴 만큼 요금이 나갑니다. 기관 개인정보 기준을 먼저 확인하세요. 구글 캘린더·시트(claude.ai 커넥터)는 구독 로그인에서만 연결되어, API 연결에서는 일정·상담일지 비서가 동작하지 않을 수 있습니다.</p>
+        <p class="warn-line">⚠️ 구독이 아닌 연결은 요청 내용(실적의 이름·상담 내용 포함)이 그 회사로 보내지고 쓴 만큼 요금이 나갑니다. 기관 개인정보 기준을 먼저 확인하세요. 구글 캘린더·시트(claude.ai 커넥터)는 Claude 구독 로그인에서만 연결되어, 다른 연결에서는 일정·상담일지 비서가 동작하지 않을 수 있습니다. ChatGPT·Gemini 연결은 Claude의 차단 규칙(settings.json·훅)이 적용되지 않고 비서실 지침과 앱 쪽 승인(실적·희망이음·홈페이지)만 지켜집니다.</p>
       </div>
     </section>
 

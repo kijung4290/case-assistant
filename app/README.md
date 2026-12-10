@@ -68,6 +68,9 @@ PC에서 켜져 있는 앱을 휴대폰·노트북 브라우저로 씁니다. �
 | 연결 방식 | 쓰는 것 |
 |---|---|
 | Claude 구독 (기본) | 이 PC에 로그인된 Claude 구독. 추가 요금 없음 |
+| ChatGPT 구독 | 이 PC에 ChatGPT 계정으로 로그인된 Codex CLI(`codex login`). 추가 요금 없음 |
+| Gemini · Google 계정 로그인 | Gemini CLI에 로그인한 Google 계정. 무료 개인용(Code Assist)은 Google이 지원을 끝내 안 될 수 있음 → [연결 시험]으로 확인 |
+| OpenAI API 키 · Gemini API 키 | 그 회사 API 키로 Codex·Gemini CLI 실행, 쓴 만큼 요금 |
 | Anthropic API 키 | Claude 모델, 쓴 만큼 요금 |
 | OpenRouter | 한 키로 GPT·Gemini·Claude 등 (모델 이름은 openrouter.ai/models) |
 | Z.ai GLM · DeepSeek · Moonshot Kimi | 각 회사의 Anthropic 호환 주소 |
@@ -75,7 +78,8 @@ PC에서 켜져 있는 앱을 휴대폰·노트북 브라우저로 씁니다. �
 
 - API 키는 **Windows 자격 증명 관리자**(`사례관리비서실-ai-<방식>`)에만 저장합니다. [연결 시험]은 그 회사에 짧은 요청 하나를 보내 키·모델을 확인합니다.
 - 구독이 아닌 연결은 요청 내용(실명·상담 내용 포함)이 그 회사로 갑니다. 기관 개인정보 기준을 먼저 확인하세요.
-- 구글 캘린더·시트(claude.ai 커넥터)는 구독 로그인에서만 연결되어, API 연결에서는 일정·상담일지 비서가 동작하지 않을 수 있습니다.
+- 구글 캘린더·시트(claude.ai 커넥터)는 Claude 구독 로그인에서만 연결되어, 다른 연결에서는 일정·상담일지 비서가 동작하지 않을 수 있습니다.
+- ChatGPT·Gemini 연결은 Codex·Gemini CLI가 비서실 지침(CLAUDE.md)과 업무 절차(SKILL.md)를 읽고 일합니다. 실적·희망이음·홈페이지·한글 양식 도구는 그대로 쓰고 저장·등록 승인도 앱이 지키지만, Claude의 차단 규칙(settings.json·훅)은 적용되지 않습니다. 대화 기록은 새 대화·종료 때 지웁니다(Codex).
 
 ## 실적 입력 쓰는 법
 

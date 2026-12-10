@@ -1,6 +1,6 @@
-// AI 연결 방식: Claude 구독(기본) 또는 API 키.
-// 어느 쪽이든 엔진은 Claude Code(claude -p) 그대로다. 바뀌는 것은 넘기는 환경 변수와 모델 이름뿐이라
-// 스킬·승인 창·MCP 도구(실적·희망이음·홈페이지)가 그대로 동작한다.
+// AI 연결 방식: Claude 구독(기본)·API 키, ChatGPT 구독·OpenAI API(Codex), Google 계정·Gemini API(Gemini CLI).
+// Claude 쪽(subscription·anthropic·compatible)은 엔진이 Claude Code 그대로라 넘기는 환경 변수와 모델 이름만 바뀐다.
+// codex·gemini 쪽은 engines.cjs가 그 CLI를 돌리고 화면에는 같은 사건으로 보낸다(구글 캘린더·시트 커넥터는 없음).
 // - API 키는 Windows 자격 증명 관리자에 연결 방식별로 둔다(credential-store.cjs). 설정 파일·기록에는 남기지 않는다.
 // - 다른 회사 모델은 각 회사가 공개한 'Anthropic 호환 주소'로 붙는다(ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN).
 'use strict';
@@ -59,6 +59,42 @@ const PROVIDERS = [
     hint: '해외(중국) 업체라 개인정보가 들어가는 업무는 기관 기준을 꼭 확인하세요.',
   },
   {
+    id: 'chatgpt',
+    label: 'ChatGPT 구독 (Codex · 추가 요금 없음)',
+    kind: 'codex',
+    auth: 'login',
+    models: ['gpt-5.5', 'gpt-5.4'],
+    hint: '이 PC에 ChatGPT 계정으로 로그인된 Codex CLI(codex login)로 실행합니다. 모델은 비우면 Codex 기본값. 구글 캘린더·시트 비서는 쓸 수 없습니다.',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI API 키 (GPT · 사용량 요금)',
+    kind: 'codex',
+    auth: 'key',
+    models: ['gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini'],
+    keyUrl: 'https://platform.openai.com/api-keys',
+    modelsUrl: 'https://platform.openai.com/docs/models',
+    hint: 'OpenAI API 키로 Codex CLI를 실행합니다. 쓴 만큼 요금이 나갑니다. 구글 캘린더·시트 비서는 쓸 수 없습니다.',
+  },
+  {
+    id: 'gemini-login',
+    label: 'Gemini · Google 계정 로그인 (Gemini CLI)',
+    kind: 'gemini',
+    auth: 'login',
+    models: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    hint: '이 PC에서 Gemini CLI에 로그인한 Google 계정으로 실행합니다. 무료 개인용(Gemini Code Assist)은 Google이 지원을 끝내 안 될 수 있으니 [연결 시험]으로 확인하세요. 구글 캘린더·시트 비서는 쓸 수 없습니다.',
+  },
+  {
+    id: 'gemini',
+    label: 'Gemini API 키 (Google AI Studio)',
+    kind: 'gemini',
+    auth: 'key',
+    models: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    keyUrl: 'https://aistudio.google.com/app/apikey',
+    modelsUrl: 'https://ai.google.dev/gemini-api/docs/models',
+    hint: 'Google AI Studio의 API 키로 Gemini CLI를 실행합니다(무료 한도 뒤에는 요금). 구글 캘린더·시트 비서는 쓸 수 없습니다.',
+  },
+  {
     id: 'custom',
     label: '직접 입력 (Anthropic 호환 주소 · LiteLLM 등)',
     kind: 'compatible',
@@ -97,7 +133,7 @@ function normalizeAi(raw) {
 function checkAi(ai) {
   const p = providerOf(ai.provider);
   const errors = [];
-  if (p.kind !== 'subscription' && !ai.model) errors.push('AI 연결: 모델 이름을 적어 주세요 (예: ' + ((p.models && p.models[0]) || 'model-name') + ')');
+  if ((p.kind === 'anthropic' || p.kind === 'compatible') && !ai.model) errors.push('AI 연결: 모델 이름을 적어 주세요 (예: ' + ((p.models && p.models[0]) || 'model-name') + ')');
   if (p.id === 'custom' && !ai.baseUrl) errors.push('AI 연결: 주소는 https:// 로 시작해야 합니다 (내 PC는 http://127.0.0.1 허용)');
   return errors;
 }
@@ -106,6 +142,7 @@ const baseUrlOf = (ai) => (ai.provider === 'custom' ? ai.baseUrl : providerOf(ai
 
 // Claude Code가 읽는 인증·모델 환경 변수. 이 PC의 다른 설정이 섞이지 않도록 매번 모두 지우고 다시 넣는다
 const CLEARED = [
+  'OPENAI_API_KEY', 'CODEX_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENAI_USE_VERTEXAI',
   'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL',
   'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL',
   'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_SUBAGENT_MODEL',
@@ -123,6 +160,15 @@ function buildEnv(baseEnv, ai, key) {
   delete env.ELECTRON_RUN_AS_NODE;
   const p = providerOf(ai.provider);
   if (p.kind === 'subscription') return env; // API 키가 없어야 구독 한도로 실행된다
+  if (p.kind === 'codex' || p.kind === 'gemini') {
+    if (p.auth === 'login') return env; // 그 CLI의 로그인을 쓴다 (키 변수는 모두 뺀 상태)
+    if (!key) throw new Error('API 키가 없습니다. 설정 → AI 연결에서 키를 저장해 주세요.');
+    if (p.kind === 'codex') {
+      env.CODEX_API_KEY = key; // codex exec가 읽는 키
+      env.OPENAI_API_KEY = key;
+    } else env.GEMINI_API_KEY = key;
+    return env;
+  }
   if (!key) throw new Error('API 키가 없습니다. 설정 → AI 연결에서 키를 저장해 주세요.');
   if (p.kind === 'anthropic') {
     env.ANTHROPIC_API_KEY = key;
@@ -145,13 +191,16 @@ function buildEnv(baseEnv, ai, key) {
 /** --model 인자: 구독은 opus·sonnet·haiku(또는 기본), API는 설정한 모델 이름 */
 function modelArg(ai, chosen) {
   if (providerOf(ai.provider).kind === 'subscription') return SUBSCRIPTION_MODELS.includes(chosen) ? chosen : '';
+  if (['codex', 'gemini'].includes(providerOf(ai.provider).kind)) return ai.model; // 비면 그 CLI 기본값
   return ai.model;
 }
 
 /** 연결 시험용 요청 (Claude Code가 보내는 것과 같은 주소·인증 방식) */
 function testRequest(ai, key) {
   const p = providerOf(ai.provider);
-  if (p.kind === 'subscription') return null;
+  if (p.kind === 'subscription' || p.auth === 'login') return null;
+  if (p.id === 'openai') return { url: 'https://api.openai.com/v1/models', init: { method: 'GET', headers: { authorization: `Bearer ${key}` } } };
+  if (p.id === 'gemini') return { url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', init: { method: 'GET', headers: { 'x-goog-api-key': key } } };
   const base = p.kind === 'anthropic' ? 'https://api.anthropic.com' : baseUrlOf(ai);
   const headers = { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' };
   if (p.kind === 'anthropic') headers['x-api-key'] = key;
@@ -163,8 +212,13 @@ function testRequest(ai, key) {
 }
 
 /** 화면에 보여 줄 목록 (키는 넣지 않는다) */
+// 화면 목록 순서: 구독(로그인) 먼저, 그다음 API 키
+const SCREEN_ORDER = ['subscription', 'chatgpt', 'gemini-login', 'anthropic', 'openai', 'gemini', 'openrouter', 'zai', 'deepseek', 'moonshot', 'custom'];
+
 function publicProviders() {
-  return PROVIDERS.map(({ id, label, kind, models, keyUrl, modelsUrl, hint, baseUrl }) => ({ id, label, kind, models: models || [], keyUrl: keyUrl || '', modelsUrl: modelsUrl || '', hint, baseUrl: baseUrl || '' }));
+  return [...PROVIDERS].sort((x, y) => SCREEN_ORDER.indexOf(x.id) - SCREEN_ORDER.indexOf(y.id)).map(({ id, label, kind, auth, models, keyUrl, modelsUrl, hint, baseUrl }) => ({
+    id, label, kind, needsKey: !(kind === 'subscription' || auth === 'login'), models: models || [], keyUrl: keyUrl || '', modelsUrl: modelsUrl || '', hint, baseUrl: baseUrl || '',
+  }));
 }
 
 module.exports = { PROVIDERS, SUBSCRIPTION_MODELS, providerOf, credentialName, normalizeAi, checkAi, buildEnv, modelArg, testRequest, publicProviders, validBaseUrl };

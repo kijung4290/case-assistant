@@ -475,3 +475,116 @@ test('휴대폰 웹: 잘못된 쿠키는 무시, 끊은 기기에는 보내지 �
   await web.stop();
   assert.equal(web.code, null); // 다시 열어도 예전 코드는 못 씀
 });
+
+// ── ChatGPT(Codex)·Gemini 엔진 ─────────────────────────────────────
+test('Codex 사건 바꾸기: 세션·명령·MCP 도구·말·끝', () => {
+  const { parseCodexLine } = require('../electron/engines.cjs');
+  const st = {};
+  assert.deepEqual(parseCodexLine('{"type":"thread.started","thread_id":"01a25d5c-172c-7f01-9c12-913bcb783ea9"}', st), [{ kind: 'session', sessionId: '01a25d5c-172c-7f01-9c12-913bcb783ea9' }]);
+  const cmd = parseCodexLine(JSON.stringify({ type: 'item.started', item: { id: 'item_1', type: 'command_execution', command: "powershell -Command 'node scripts/log.mjs week'" } }), st)[0];
+  assert.equal(cmd.kind, 'tool');
+  assert.equal(cmd.label, '날짜 확인 중');
+  const mcp = parseCodexLine(JSON.stringify({ type: 'item.started', item: { id: 'item_2', type: 'mcp_tool_call', server: 'office', tool: 'perf_fill', arguments: {} } }), st)[0];
+  assert.equal(mcp.name, 'mcp__office__perf_fill');
+  assert.equal(mcp.label, '실적 칸 채우는 중');
+  assert.deepEqual(parseCodexLine(JSON.stringify({ type: 'item.completed', item: { id: 'item_2', type: 'mcp_tool_call', status: 'failed', error: { message: 'x' } } }), st), [{ kind: 'tool_result', id: 'item_2', isError: true }]);
+  assert.deepEqual(parseCodexLine(JSON.stringify({ type: 'item.completed', item: { id: 'item_3', type: 'agent_message', text: '목요일' } }), st), [{ kind: 'text', text: '목요일' }]);
+  assert.equal(parseCodexLine('{"type":"turn.completed","usage":{}}', st)[0].ok, true);
+  assert.equal(parseCodexLine('{"type":"turn.failed","error":{"message":"한도 초과"}}', st)[0].text, '한도 초과');
+  assert.deepEqual(parseCodexLine('2026-12-10 ERROR something', st), []); // JSON이 아닌 줄은 버림
+});
+
+test('Gemini 사건 바꾸기: 조각 말 모으기·도구 이름 맞추기·끝', () => {
+  const { parseGeminiLine } = require('../electron/engines.cjs');
+  const st = {};
+  assert.deepEqual(parseGeminiLine('{"type":"init","session_id":"s-1","model":"gemini-2.5-pro"}', st), [{ kind: 'session', sessionId: 's-1' }]);
+  assert.deepEqual(parseGeminiLine('{"type":"message","role":"user","content":"질문"}', st), []);
+  assert.deepEqual(parseGeminiLine('{"type":"message","role":"assistant","content":"실적을 ","delta":true}', st), []);
+  assert.deepEqual(parseGeminiLine('{"type":"message","role":"assistant","content":"넣겠습니다.","delta":true}', st), []);
+  const tool = parseGeminiLine('{"type":"tool_use","tool_name":"perf_fill","tool_id":"t1","parameters":{}}', st);
+  assert.deepEqual(tool[0], { kind: 'text', text: '실적을 넣겠습니다.' }); // 도구 전에 모은 말을 먼저
+  assert.equal(tool[1].name, 'mcp__office__perf_fill');
+  assert.equal(parseGeminiLine('{"type":"tool_use","tool_name":"run_shell_command","tool_id":"t2","parameters":{"command":"node scripts/log.mjs week"}}', st)[0].label, '날짜 확인 중');
+  assert.deepEqual(parseGeminiLine('{"type":"tool_result","tool_id":"t1","status":"error"}', st), [{ kind: 'tool_result', id: 't1', isError: true }]);
+  parseGeminiLine('{"type":"message","role":"assistant","content":"끝났습니다.","delta":true}', st);
+  const end = parseGeminiLine('{"type":"result","status":"success","stats":{}}', st);
+  assert.deepEqual(end.map((e) => e.kind), ['text', 'done']);
+  assert.equal(end[1].ok, true);
+  assert.equal(parseGeminiLine('{"type":"result","status":"error","error":{"message":"인증 실패"}}', {})[0].text, '인증 실패');
+});
+
+test('엔진 실행 인자: 다리 열쇠는 명령줄에 없고, 첫 요청에 비서실 지침', () => {
+  const { codexArgs, geminiArgs, geminiSettings, preamble, summarizeError } = require('../electron/engines.cjs');
+  const office = { command: 'C:\\app\\사례관리 비서실.exe', args: ['C:\\app\\mcp\\office-mcp.cjs'] };
+  const a = codexArgs({ office, model: 'gpt-5.5' });
+  assert.ok(a.includes('--json') && a.includes('approval_policy="never"') && a[a.length - 1] === '-');
+  assert.ok(a.includes('mcp_servers.office.default_tools_approval_mode="approve"'));
+  assert.ok(a.some((x) => x.startsWith('mcp_servers.office.env_vars=') && x.includes('OFFICE_BRIDGE_TOKEN')));
+  assert.ok(!/[a-f0-9]{32}/i.test(a.join(' '))); // 열쇠 값 자체는 없음
+  assert.equal(a[a.indexOf('-m') + 1], 'gpt-5.5');
+  const r = codexArgs({ office, resumeId: 'abc' });
+  assert.deepEqual(r.slice(0, 3), ['exec', 'resume', 'abc']);
+  assert.ok(r.includes('sandbox_mode="workspace-write"')); // 이어 쓰기에도 같은 샌드박스
+  assert.ok(a.some((x) => x.startsWith('shell_environment_policy.exclude=') && x.includes('OFFICE_BRIDGE_*'))); // 셸 명령에는 열쇠를 넘기지 않음
+  assert.ok(codexArgs({ noMcp: true, readOnly: true }).includes('sandbox_mode="read-only"'));
+  assert.ok(!codexArgs({ noMcp: true }).some((x) => x.startsWith('mcp_servers.')));
+  const g = geminiArgs({ resumeId: 'u-1', model: 'gemini-2.5-pro' });
+  assert.ok(g.includes('stream-json') && g[g.indexOf('--resume') + 1] === 'u-1');
+  const gs = geminiSettings({ office: { ...office, env: { OFFICE_BRIDGE_TOKEN: 't' } }, auth: 'key' });
+  assert.equal(gs.security.auth.selectedType, 'gemini-api-key');
+  assert.equal(gs.mcpServers.office.trust, true);
+  assert.equal(geminiSettings({ office, auth: 'login' }).security.auth.selectedType, 'oauth-personal');
+  const pre = preamble([{ name: 'performance-entry', label: '실적 입력' }]);
+  assert.match(pre, /CLAUDE\.md/);
+  assert.match(pre, /\.claude\/skills\/performance-entry\/SKILL\.md/);
+  assert.match(summarizeError('Error authenticating: IneligibleTierError: This client is no longer supported\n    at x'), /no longer supported/);
+});
+
+test('AI 연결: ChatGPT·OpenAI·Gemini 연결 방식', () => {
+  const ai = require('../electron/ai-provider.cjs');
+  const base = { OPENAI_API_KEY: 'old', GEMINI_API_KEY: 'old', ANTHROPIC_API_KEY: 'old' };
+  const chat = ai.buildEnv(base, ai.normalizeAi({ provider: 'chatgpt' }), '');
+  assert.equal(chat.OPENAI_API_KEY, undefined); // 구독 로그인: 키 변수를 모두 뺀다
+  assert.equal(chat.ANTHROPIC_API_KEY, undefined);
+  assert.deepEqual(ai.checkAi(ai.normalizeAi({ provider: 'chatgpt' })), []); // 모델은 비워도 됨
+  const oa = ai.buildEnv(base, ai.normalizeAi({ provider: 'openai', model: 'gpt-5.5' }), 'sk-proj-1');
+  assert.equal(oa.CODEX_API_KEY, 'sk-proj-1');
+  assert.equal(oa.ANTHROPIC_BASE_URL, undefined);
+  const gm = ai.buildEnv(base, ai.normalizeAi({ provider: 'gemini' }), 'AIza-1');
+  assert.equal(gm.GEMINI_API_KEY, 'AIza-1');
+  assert.throws(() => ai.buildEnv(base, ai.normalizeAi({ provider: 'gemini' }), ''), /API 키가 없습니다/);
+  assert.equal(ai.buildEnv(base, ai.normalizeAi({ provider: 'gemini-login' }), '').GEMINI_API_KEY, undefined);
+  assert.equal(ai.modelArg(ai.normalizeAi({ provider: 'chatgpt' }), 'opus'), ''); // 구독 모델 이름을 넘기지 않음
+  assert.equal(ai.testRequest(ai.normalizeAi({ provider: 'openai' }), 'k').url, 'https://api.openai.com/v1/models');
+  assert.equal(ai.testRequest(ai.normalizeAi({ provider: 'gemini' }), 'k').init.headers['x-goog-api-key'], 'k');
+  assert.equal(ai.testRequest(ai.normalizeAi({ provider: 'chatgpt' }), ''), null); // 로그인 방식은 앱이 CLI로 시험
+  const pub = ai.publicProviders();
+  assert.equal(pub.find((p) => p.id === 'chatgpt').needsKey, false);
+  assert.equal(pub.find((p) => p.id === 'openai').needsKey, true);
+});
+
+test('엔진 대화 기록 지우기: Codex·Gemini 파일을 세션 ID로 찾아 지운다', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const { deleteEngineSessions } = require('../electron/engines.cjs');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'eng-home-'));
+  try {
+    const cdir = path.join(home, '.codex', 'sessions', '2026', '12', '10');
+    fs.mkdirSync(cdir, { recursive: true });
+    const id = '01a25d5c-172c-7f01-9c12-913bcb783ea9';
+    fs.writeFileSync(path.join(cdir, `rollout-2026-12-10T00-00-00-${id}.jsonl`), '{}');
+    fs.writeFileSync(path.join(cdir, 'rollout-2026-12-10T00-00-00-other.jsonl'), '{}');
+    const gdir = path.join(home, '.gemini', 'tmp', 'abc', 'chats');
+    fs.mkdirSync(gdir, { recursive: true });
+    fs.writeFileSync(path.join(gdir, 'session-1.json'), JSON.stringify({ sessionId: 'g-session-1234', messages: [] }));
+    fs.writeFileSync(path.join(gdir, 'session-2.json'), JSON.stringify({ sessionId: 'g-other-5678' }));
+    fs.writeFileSync(path.join(home, '.gemini', 'tmp', 'abc', 'logs.json'), '[]');
+    deleteEngineSessions(home, [id, 'g-session-1234', '../../evil']);
+    assert.deepEqual(fs.readdirSync(cdir), ['rollout-2026-12-10T00-00-00-other.jsonl']);
+    assert.deepEqual(fs.readdirSync(gdir), ['session-2.json']);
+    assert.equal(fs.existsSync(path.join(home, '.gemini', 'tmp', 'abc', 'logs.json')), false);
+    assert.equal(deleteEngineSessions(home, []), 0);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

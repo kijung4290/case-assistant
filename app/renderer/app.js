@@ -824,7 +824,7 @@ function applyModelQuick(s) {
     sel.title = '';
   } else {
     sel.textContent = '';
-    const o = el('option', '', ai.model || 'API');
+    const o = el('option', '', ai.model || '기본 모델');
     o.value = '';
     sel.appendChild(o);
     sel.disabled = true;
@@ -860,7 +860,15 @@ function renderAiFields() {
   $('aiHint').textContent = p.hint || '';
   $('aiApiFields').hidden = p.kind === 'subscription';
   $('aiBaseRow').hidden = p.id !== 'custom';
-  $('setAiModel').placeholder = p.models && p.models.length ? `예: ${p.models[0]}` : '모델 이름';
+  // ChatGPT·Google 로그인 방식은 키가 없다 (연결 시험만)
+  const needsKey = p.needsKey !== false;
+  $('aiKeyBlock').hidden = !needsKey;
+  // 빠른 작업용 모델은 Claude 엔진의 API 연결에서만 쓴다
+  $('setAiFastModel').closest('label').hidden = p.kind === 'codex' || p.kind === 'gemini';
+  $('aiKeySave').hidden = !needsKey;
+  $('aiKeyRemove').hidden = !needsKey;
+  const example = p.models && p.models.length ? p.models[0] : '';
+  $('setAiModel').placeholder = p.kind === 'codex' || p.kind === 'gemini' ? `비우면 기본 모델${example ? ` (예: ${example})` : ''}` : example ? `예: ${example}` : '모델 이름';
   const list = $('aiModelList');
   list.textContent = '';
   for (const m of p.models || []) {
@@ -877,7 +885,7 @@ function renderAiFields() {
 
 async function refreshAiKey() {
   const p = providerById($('setAiProvider').value);
-  if (p.kind === 'subscription') return;
+  if (p.kind === 'subscription' || p.needsKey === false) return;
   $('aiKeyState').textContent = '확인 중…';
   try {
     const r = await window.office.aiKeyStatus(p.id);

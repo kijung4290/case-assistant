@@ -17,6 +17,7 @@ const { savePhotos, attachmentLine, makeEncoder } = require('./photo-inbox.cjs')
 const credentials = require('./credential-store.cjs');
 const aiProvider = require('./ai-provider.cjs');
 const { WebRemote } = require('./web-remote.cjs');
+const engines = require('./engines.cjs');
 const { normalizeSchedules, describeSchedule, syncTasks } = require('./scheduler.cjs');
 const { CATEGORIES, normalizePolicy, decide } = require('./approval-policy.cjs');
 
@@ -474,10 +475,44 @@ function routes() {
   };
 }
 
-function writeMcpConfig() {
-  const script = app.isPackaged
+function officeMcpScript() {
+  return app.isPackaged
     ? path.join(process.resourcesPath, 'app.asar.unpacked', 'mcp', 'office-mcp.cjs')
     : path.join(__dirname, '..', 'mcp', 'office-mcp.cjs');
+}
+
+// 한글 양식 도구(kordoc)가 이 PC에 있으면 codex·gemini에도 붙인다 (Claude는 사용자 설정에 이미 있음)
+// cmd /c 로 감싸면 엔진이 끝나도 cmd 아래 node가 남으므로 node로 바로 띄운다
+function kordocSpec() {
+  const cli = path.join(process.env.APPDATA || '', 'npm', 'node_modules', 'kordoc', 'dist', 'cli.js');
+  const node = engines.findNode();
+  return node && fs.existsSync(cli) ? { command: node, args: [cli, 'mcp'] } : null;
+}
+
+const geminiSettingsFile = () => path.join(app.getPath('userData'), 'gemini-settings.json');
+
+/** codex·gemini 실행 준비: 인자와 환경 변수 */
+function engineLaunch(kind, ai, env) {
+  const office = { command: process.execPath, args: [officeMcpScript()] };
+  const kordoc = kordocSpec();
+  if (kind === 'codex') {
+    // 다리 주소·열쇠는 환경 변수로만 (codex가 env_vars로 office 서버에 넘김)
+    Object.assign(env, { OFFICE_BRIDGE_URL: bridge.url, OFFICE_BRIDGE_TOKEN: bridge.token, ELECTRON_RUN_AS_NODE: '1' });
+    return engines.codexArgs({ resumeId: sessionId, model: ai.model, office, kordoc });
+  }
+  const p = aiProvider.providerOf(ai.provider);
+  const settings = engines.geminiSettings({
+    office: { ...office, env: { ELECTRON_RUN_AS_NODE: '1', OFFICE_BRIDGE_URL: bridge.url, OFFICE_BRIDGE_TOKEN: bridge.token } },
+    kordoc,
+    auth: p.auth,
+  });
+  fs.writeFileSync(geminiSettingsFile(), JSON.stringify(settings, null, 2)); // 열쇠가 들어 있어 앱을 끌 때 지운다
+  env.GEMINI_CLI_SYSTEM_SETTINGS_PATH = geminiSettingsFile();
+  return engines.geminiArgs({ resumeId: sessionId, model: ai.model });
+}
+
+function writeMcpConfig() {
+  const script = officeMcpScript();
   const config = {
     mcpServers: {
       office: {
@@ -604,11 +639,11 @@ async function startChatNow(prompt, opts) {
   const settings = loadSettings();
   const status = officeStatus(settings.officeDir);
   if (!status.ok) throw new Error(`비서실 폴더를 찾을 수 없습니다: ${settings.officeDir}`);
-  if (!status.claude) throw new Error('Claude Code(claude.exe)를 찾을 수 없습니다. 설정에서 경로를 지정해 주세요');
-
   const ai = settings.ai;
   const kind = aiProvider.providerOf(ai.provider).kind;
-  const key = kind !== 'subscription' ? await apiKeyFor(ai.provider) : '';
+  if (!status.claude && kind !== 'codex' && kind !== 'gemini') throw new Error('Claude Code(claude.exe)를 찾을 수 없습니다. 설정에서 경로를 지정해 주세요');
+  const needsKey = aiProvider.publicProviders().find((p) => p.id === ai.provider).needsKey;
+  const key = needsKey ? await apiKeyFor(ai.provider) : '';
   const env = aiProvider.buildEnv(process.env, ai, key); // 키가 없으면 여기서 안내 오류
   if (abortStart) return false; // 키를 읽는 사이에 멈춤·새 대화
   activeKey = key;
@@ -617,7 +652,15 @@ async function startChatNow(prompt, opts) {
   sessionProvider = providerKey;
   const chosen = opts.model !== undefined && opts.model !== '' ? opts.model : settings.model;
   const model = aiProvider.modelArg(ai, chosen);
-  run = new AgentRun({ claudePath: status.claude, cwd: settings.officeDir, mcpConfigPath: mcpConfigFile(), sessionId, prompt, model, anyModel: kind !== 'subscription', env }).start();
+  if (kind === 'codex' || kind === 'gemini') {
+    if (!engines.findEngine(kind)) throw new Error(kind === 'codex' ? 'Codex CLI가 없습니다. npm install -g @openai/codex 후 codex login 해 주세요.' : 'Gemini CLI가 없습니다. npm install -g @google/gemini-cli 후 로그인해 주세요.');
+    // 새 대화의 첫 요청에는 비서실 지침(CLAUDE.md·SKILL.md 위치)을 붙인다
+    const fullPrompt = sessionId ? prompt : `${engines.preamble(listSkills(settings.officeDir))}\n${prompt}`;
+    const args = engineLaunch(kind, { ...ai, model }, env);
+    run = new engines.EngineRun({ engine: kind, cwd: settings.officeDir, args, env, prompt: fullPrompt }).start();
+  } else {
+    run = new AgentRun({ claudePath: status.claude, cwd: settings.officeDir, mcpConfigPath: mcpConfigFile(), sessionId, prompt, model, anyModel: kind !== 'subscription', env }).start();
+  }
   run.on('event', (ev) => {
     if ((ev.kind === 'session' || ev.kind === 'done') && ev.sessionId) {
       sessionId = ev.sessionId;
@@ -628,6 +671,11 @@ async function startChatNow(prompt, opts) {
   if (deskPet) deskPet.set({ busy: true, bubble: '생각하는 중' });
   run.on('close', () => {
     run = null;
+    try {
+      fs.rmSync(geminiSettingsFile(), { force: true }); // 다리 열쇠가 든 파일은 실행이 끝나면 바로
+    } catch {
+      // 무시
+    }
     sendEvent({ kind: 'idle' });
     if (deskPet) deskPet.set(deskPet.isVisible() ? { busy: false, bubble: '끝났어요! 눌러서 확인하세요', sticky: true } : { busy: false });
     setTimeout(runNextScheduled, 500); // 기다리던 예약이 있으면 이어서
@@ -703,9 +751,61 @@ function stopChat() {
   broadcast('approval:cancel-all');
 }
 
-function forgetSessions() {
-  for (const id of usedSessions) deleteSessionFile(id);
-  usedSessions.clear();
+function forgetSessions(ids) {
+  const list = ids || [...usedSessions];
+  for (const id of list) usedSessions.delete(id);
+  for (const id of list) {
+    try {
+      deleteSessionFile(id);
+    } catch (err) {
+      console.error('대화 기록 정리 실패:', err.message); // 하나 실패해도 종료 정리는 계속
+    }
+  }
+  try {
+    engines.deleteEngineSessions(app.getPath('home'), list); // Codex·Gemini 대화 기록
+  } catch (err) {
+    console.error('대화 기록 정리 실패:', err.message);
+  }
+}
+
+// ChatGPT·Google 로그인 연결 시험: 빈 폴더에서 짧은 질문 하나 (실제 실행과 같은 인자 함수, 비서실 도구 없이)
+let testRun = null;
+function testEngineLogin(kind, ai) {
+  return new Promise((resolve) => {
+    if (testRun) return resolve({ ok: false, text: '연결 시험이 이미 진행 중입니다. 잠시 기다려 주세요.' });
+    if (!engines.findEngine(kind)) return resolve({ ok: false, text: kind === 'codex' ? 'Codex CLI가 없습니다 (npm install -g @openai/codex 후 codex login).' : 'Gemini CLI가 없습니다 (npm install -g @google/gemini-cli 후 로그인).' });
+    const dir = path.join(app.getPath('temp'), 'case-office-engine-test');
+    fs.mkdirSync(dir, { recursive: true });
+    const env = aiProvider.buildEnv(process.env, ai, '');
+    let args;
+    if (kind === 'codex') {
+      args = engines.codexArgs({ model: ai.model, noMcp: true, readOnly: true });
+    } else {
+      fs.writeFileSync(geminiSettingsFile(), JSON.stringify(engines.geminiSettings({ auth: 'login' }), null, 2));
+      env.GEMINI_CLI_SYSTEM_SETTINGS_PATH = geminiSettingsFile();
+      args = engines.geminiArgs({ model: ai.model, noMcp: true });
+    }
+    const r = new engines.EngineRun({ engine: kind, cwd: dir, args, env, prompt: '연결 시험입니다. 도구를 쓰지 말고 "확인"이라고만 답해 주세요.' });
+    testRun = r;
+    let text = '';
+    let result = null;
+    let sessionIdSeen = null;
+    const timer = setTimeout(() => r.stop('2분 안에 답이 없어 멈췄습니다 (로그인 창이 떠 있는지 확인해 주세요).'), 120000);
+    r.on('event', (ev) => {
+      if (ev.kind === 'text') text = ev.text;
+      if (ev.kind === 'session') sessionIdSeen = ev.sessionId;
+      if (ev.kind === 'done') result = ev;
+    });
+    r.on('close', () => {
+      clearTimeout(timer);
+      testRun = null;
+      if (kind === 'gemini' && !run) fs.rmSync(geminiSettingsFile(), { force: true });
+      if (sessionIdSeen) forgetSessions([sessionIdSeen]); // 시험 대화 기록도 남기지 않는다
+      if (result && result.ok) resolve({ ok: true, text: `연결됐습니다. 답: ${text.slice(0, 40)}` });
+      else resolve({ ok: false, text: `연결 실패: ${String((result && result.text) || '응답 없음').slice(0, 300)}` });
+    });
+    r.start();
+  });
 }
 
 // ── 화면 공용 동작 (앱 창·휴대폰 웹이 같은 함수를 쓴다) ──────────────
@@ -752,7 +852,8 @@ function chatNew() {
   sessionId = null;
   sendEvent({ kind: 'cleared' });
   // 진행 중이던 실행이 끝난 뒤 지운다 (실행 중에는 파일이 아직 쓰이는 중일 수 있음)
-  setTimeout(forgetSessions, 3000);
+  const old = [...usedSessions];
+  setTimeout(() => forgetSessions(old), 3000);
 }
 
 function answerApproval(id, allow) {
@@ -962,7 +1063,7 @@ function registerIpc() {
   });
   ipcMain.handle('ai:key-save', async (_e, provider, key) => {
     const p = aiProvider.providerOf(provider);
-    if (p.kind === 'subscription' || p.id !== provider) throw new Error('API 키가 필요 없는 연결 방식입니다');
+    if (p.kind === 'subscription' || p.auth === 'login' || p.id !== provider) throw new Error('API 키가 필요 없는 연결 방식입니다');
     const k = String(key || '').trim();
     if (k.length < 8 || /\s/.test(k)) throw new Error('API 키를 확인해 주세요');
     await credentials.saveCredential(aiProvider.credentialName(p.id), 'api-key', k);
@@ -980,7 +1081,9 @@ function registerIpc() {
     const ai = aiProvider.normalizeAi(draft);
     const errors = aiProvider.checkAi(ai);
     if (errors.length) return { ok: false, text: errors.join(' / ') };
-    if (aiProvider.providerOf(ai.provider).kind === 'subscription') return { ok: true, text: '구독 연결은 이 PC의 Claude 로그인을 씁니다. 대화창에서 바로 써 보세요.' };
+    const prov = aiProvider.providerOf(ai.provider);
+    if (prov.kind === 'subscription') return { ok: true, text: '구독 연결은 이 PC의 Claude 로그인을 씁니다. 대화창에서 바로 써 보세요.' };
+    if (prov.auth === 'login') return testEngineLogin(prov.kind, ai);
     const cred = await credentials.readCredential(aiProvider.credentialName(ai.provider)).catch(() => null);
     if (!cred) return { ok: false, text: '저장된 API 키가 없습니다. 키를 먼저 저장해 주세요.' };
     const req = aiProvider.testRequest(ai, cred.password);
@@ -1134,6 +1237,11 @@ app.whenReady().then(async () => {
     console.error('비서실 폴더 준비 실패:', err.message);
   }
   setupAutoUpdate();
+  try {
+    fs.rmSync(geminiSettingsFile(), { force: true }); // 지난번에 비정상 종료로 남았을 수 있음
+  } catch {
+    // 무시
+  }
   bridge = await startBridge(routes());
   writeMcpConfig();
   perf = new PerfBrowser({
@@ -1201,6 +1309,7 @@ app.on('window-all-closed', () => app.quit());
 
 app.on('before-quit', () => {
   isQuitting = true;
+  if (testRun) testRun.stop();
   if (deskPet) deskPet.destroy();
   if (tray) tray.destroy();
   stopChat();
@@ -1212,6 +1321,7 @@ app.on('before-quit', () => {
   if (bridge) bridge.close();
   try {
     fs.rmSync(mcpConfigFile(), { force: true }); // 토큰이 든 파일은 남기지 않는다
+    fs.rmSync(geminiSettingsFile(), { force: true });
   } catch {
     // 무시
   }
