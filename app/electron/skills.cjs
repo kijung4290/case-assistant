@@ -57,6 +57,8 @@ function listSkills(officeDir) {
         description: (fm.description || '').slice(0, 300),
         help,
         order: Number.isFinite(app.order) ? app.order : 100,
+        // 'claude-subscription': 구글 캘린더·시트(claude.ai 커넥터)가 필요해 Claude 구독 연결에서만 동작
+        requires: app.requires === 'claude-subscription' ? 'claude-subscription' : '',
       };
     })
     .filter(Boolean)

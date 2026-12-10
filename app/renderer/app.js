@@ -109,6 +109,7 @@ function useExample(text) {
 function showHelp(skill) {
   setAgent(skill);
   renderHelp($('helpBody'), skill.help, useExample);
+  if (limitedSkill(skill)) $('helpBody').prepend(el('p', 'warn-line limited-note', `⚠️ ${LIMITED_TEXT}`));
   $('help').hidden = false;
   syncHero();
   $('stage').scrollTop = 0;
@@ -136,6 +137,11 @@ async function loadSkills() {
     // 캐릭터 이름이 먼저, 하는 일은 괄호로 (예: 실적이 / (실적 입력))
     text.appendChild(el('span', 'skill-label', characterFor(s.name).name));
     text.appendChild(el('span', 'skill-sub', `(${s.label})`));
+    if (limitedSkill(s)) {
+      b.classList.add('limited');
+      b.title = LIMITED_TEXT;
+      text.appendChild(el('span', 'skill-badge', 'Claude 구독 전용'));
+    }
     b.appendChild(text);
     b.addEventListener('click', () => showHelp(s));
     box.appendChild(b);
@@ -1035,6 +1041,11 @@ function collectNames() {
 }
 
 // ── 시작 ────────────────────────────────────────────────────────
+// Claude 구독이 아닌 연결에서는 구글 캘린더·시트가 필요한 비서(일정·상담일지)가 동작하지 않는다
+state.aiProvider = 'subscription';
+const limitedSkill = (s) => s && s.requires === 'claude-subscription' && state.aiProvider !== 'subscription';
+const LIMITED_TEXT = '이 비서는 구글 캘린더·시트(claude.ai 커넥터)를 써서 지금은 Claude 구독 연결에서만 동작합니다. 설정 → AI 연결에서 "Claude 구독"으로 바꾸면 쓸 수 있습니다.';
+
 async function init() {
   const st = await window.office.status();
   const notes = [];
@@ -1046,6 +1057,7 @@ async function init() {
   const s = await window.office.getSettings();
   applyModelQuick(s);
   applyNames(s);
+  state.aiProvider = (s.ai && s.ai.provider) || 'subscription';
   await loadSkills();
   $('brandSprite').replaceChildren(renderSprite(null, 34));
   const current = state.skills.find((x) => x.name === state.agent);

@@ -1,1 +1,1 @@
-{ "label": "일정", "icon": "📆", "order": 2 }
+{"label":"일정","icon":"📆","order":2,"requires":"claude-subscription"}

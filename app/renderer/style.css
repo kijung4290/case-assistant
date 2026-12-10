@@ -379,3 +379,8 @@ body.empty .composer textarea { min-height: 120px; font-size: 16px; }
 }
 .tab-panel .row > input:focus, .names-table input:focus { border-color: rgba(139, 92, 246, .6); box-shadow: 0 0 0 3px rgba(139, 92, 246, .15); }
 .remote-code small { font-family: "Pretendard", "Malgun Gothic", "Segoe UI", system-ui, sans-serif; font-size: 12px; letter-spacing: 0; color: var(--muted); margin-left: 8px; }
+
+/* 지금 연결에서 동작하지 않는 비서 (Claude 구독 전용) */
+.skill.limited { opacity: .62; }
+.skill-badge { display: inline-block; margin-top: 3px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; color: #fcd34d; background: rgba(251, 191, 36, .1); border: 1px solid rgba(251, 191, 36, .3); width: fit-content; }
+.limited-note { margin: 0 0 12px; }
