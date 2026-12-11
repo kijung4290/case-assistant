@@ -869,6 +869,10 @@ $('openSettings').addEventListener('click', async () => {
   $('setDeskPet').checked = s.deskPet !== false;
   $('setChatHistory').value = s.chatHistory || 'keep';
   $('setLockEnabled').checked = !!(s.lock && s.lock.enabled);
+  $('setAutoStart').checked = !!s.autoStart;
+  $('setAutoStart').disabled = !s.autoStartAvailable;
+  $('setAutoStartHidden').checked = s.autoStartHidden !== false;
+  $('autoStartNote').textContent = s.autoStartAvailable ? 'Windows 시작 프로그램에 등록합니다. 작업 관리자 → 시작 앱에서도 끌 수 있습니다.' : '자동 실행은 설치판에서만 켤 수 있습니다.';
   $('lockState').textContent = s.lock && s.lock.hasPassword ? '비밀번호가 정해져 있습니다. 바꾸려면 아래에 새로 넣으세요.' : '아직 비밀번호가 없습니다. 먼저 정해야 잠금을 켤 수 있습니다.';
   $('lockPass1').value = '';
   $('lockPass2').value = '';
@@ -916,6 +920,8 @@ $('settingsSave').addEventListener('click', async () => {
       deskPet: $('setDeskPet').checked,
       chatHistory: $('setChatHistory').value,
       lock: { enabled: $('setLockEnabled').checked },
+      autoStart: $('setAutoStart').checked,
+      autoStartHidden: $('setAutoStartHidden').checked,
       names: collectNames(),
       ai: collectAi(),
       remote: { enabled: $('setRemoteEnabled').checked, port: Number($('setRemotePort').value) },

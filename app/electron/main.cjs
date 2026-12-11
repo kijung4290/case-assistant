@@ -147,6 +147,7 @@ function loadSettings() {
     deskPet: saved.deskPet !== false, // 기본: 닫거나 최소화하면 바탕화면 캐릭터로
     chatHistory: saved.chatHistory === 'erase' ? 'erase' : 'keep', // 기본: 대화를 보관해 목록에 보임 (사용자 요청 2026-12-10)
     lock: appLock.normalizeLock(saved.lock), // 잠금: 비밀번호 해시만 (켜기는 비밀번호가 있을 때만)
+    autoStartHidden: saved.autoStartHidden !== false, // 컴퓨터를 켜서 자동 실행될 때 창 대신 바탕화면 캐릭터로 (기본)
     names: normalizeNames(saved.names), // 설정 → 이름: 앱 이름·비서 이름 (비우면 기본 이름)
     ai: aiProvider.normalizeAi(saved.ai), // 설정 → AI 연결: 구독(기본) 또는 API 키 (키는 자격 증명 관리자에)
     remote: normalizeRemote(saved.remote), // 설정 → 휴대폰 연결: Tailscale 웹 화면 (기본 꺼짐)
@@ -252,6 +253,7 @@ function saveSettings(next) {
     autoUpdate: next.autoUpdate === 'onquit' || next.autoUpdate === 'idle' ? next.autoUpdate : cur.autoUpdate,
     deskPet: typeof next.deskPet === 'boolean' ? next.deskPet : cur.deskPet,
     chatHistory: next.chatHistory === 'erase' || next.chatHistory === 'keep' ? next.chatHistory : cur.chatHistory,
+    autoStartHidden: typeof next.autoStartHidden === 'boolean' ? next.autoStartHidden : cur.autoStartHidden,
     lock: appLock.normalizeLock({ ...cur.lock, enabled: next.lock && typeof next.lock.enabled === 'boolean' ? next.lock.enabled : cur.lock.enabled }),
     names: next.names && typeof next.names === 'object' ? normalizeNames(next.names) : cur.names,
     ai: next.ai && typeof next.ai === 'object' ? aiProvider.normalizeAi(next.ai) : cur.ai,
@@ -749,6 +751,22 @@ let tray = null;
 let isQuitting = false;
 const petEnabled = () => !SMOKE && loadSettings().deskPet !== false;
 
+// ── 컴퓨터를 켤 때 자동 실행 ─────────────────────────────────────────
+const AUTOSTART_ARG = '--autostart';
+const startedByLogin = process.argv.includes(AUTOSTART_ARG);
+
+function autoStartEnabled() {
+  if (!app.isPackaged) return false;
+  return app.getLoginItemSettings({ path: process.execPath, args: [AUTOSTART_ARG] }).openAtLogin;
+}
+
+/** 켜기·끄기 (설치판만. 개발 중에는 안내만) */
+function setAutoStart(on) {
+  if (!app.isPackaged) return '자동 실행은 설치판에서만 켤 수 있습니다.';
+  app.setLoginItemSettings({ openAtLogin: !!on, path: process.execPath, args: [AUTOSTART_ARG] });
+  return autoStartEnabled() === !!on ? '' : 'Windows 시작 프로그램에 등록하지 못했습니다.';
+}
+
 // ── 잠금 ──────────────────────────────────────────────────────────
 let locked = false; // 시작할 때 정한다 (whenReady)
 const lockAttempts = new appLock.Attempts();
@@ -1174,8 +1192,9 @@ function remoteStatus() {
 }
 
 // ── 창 ─────────────────────────────────────────────────────────────
-function createWindow() {
+function createWindow({ hidden = false } = {}) {
   win = new BrowserWindow({
+    show: !hidden,
     width: 1180,
     height: 780,
     minWidth: 760,
@@ -1308,11 +1327,15 @@ function registerIpc() {
   // 비밀번호 해시는 화면으로 보내지 않는다
   ipcMain.handle('settings:get', () => {
     const s = loadSettings();
-    return { ...s, lock: { enabled: s.lock.enabled, hasPassword: !!s.lock.hash }, approvalCategories: CATEGORIES };
+    return { ...s, lock: { enabled: s.lock.enabled, hasPassword: !!s.lock.hash }, autoStart: autoStartEnabled(), autoStartAvailable: app.isPackaged, approvalCategories: CATEGORIES };
   });
   ipcMain.handle('settings:save', async (_e, next) => {
     const before = loadSettings().chatHistory;
     const saved = saveSettings(next || {});
+    if (next && typeof next.autoStart === 'boolean' && next.autoStart !== autoStartEnabled()) {
+      const err = setAutoStart(next.autoStart);
+      if (err) saved.warnings = [...(saved.warnings || []), `자동 실행: ${err}`];
+    }
     if (next && next.lock && next.lock.enabled && !saved.lock.enabled) saved.warnings = [...(saved.warnings || []), '잠금: 비밀번호를 먼저 정해야 켤 수 있습니다 ([비밀번호 저장] 뒤 다시 저장).'];
     if (before === 'keep' && saved.chatHistory === 'erase') {
       // '남기지 않기'로 바꾸면 보관하던 대화도 지운다 (진행 중이면 끝난 뒤 다시 저장해 달라고 알림)
@@ -1566,7 +1589,10 @@ app.whenReady().then(async () => {
     onQuit: quitApp,
   });
   setupTray();
-  createWindow();
+  // 컴퓨터를 켜서 자동 실행됐고 '바탕화면 캐릭터로 시작'이면 창 없이 캐릭터만 (잠금이 켜져 있으면 열 때 비밀번호)
+  const quietStart = startedByLogin && loadSettings().autoStartHidden && petEnabled();
+  createWindow({ hidden: quietStart });
+  if (quietStart) deskPet.show();
   applyRemote().then((r) => { if (!r.ok && r.text) console.error('휴대폰 웹 화면:', r.text); });
   // Tailscale이 앱보다 늦게 켜지거나 주소가 바뀌면 30초마다 확인해 다시 연다
   setInterval(() => {

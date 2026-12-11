@@ -166,6 +166,10 @@
           <option value="onquit">앱을 닫을 때 설치</option>
         </select>
       </label>
+      <h3 class="sub-title">컴퓨터를 켤 때</h3>
+      <label class="check"><input id="setAutoStart" type="checkbox"> 컴퓨터를 켜면 비서실 자동 실행</label>
+      <label class="check"><input id="setAutoStartHidden" type="checkbox"> 창은 띄우지 않고 바탕화면 캐릭터로 조용히 시작 (누르면 열림)</label>
+      <p id="autoStartNote" class="muted">Windows 시작 프로그램에 등록합니다. 작업 관리자 → 시작 앱에서도 끌 수 있습니다.</p>
       <h3 class="sub-title">잠금 (아무나 못 쓰게)</h3>
       <label class="check"><input id="setLockEnabled" type="checkbox"> 비서실을 열 때 비밀번호 묻기 (앱을 켤 때 · 바탕화면 캐릭터나 최소화에서 다시 열 때)</label>
       <p id="lockState" class="muted"></p>
