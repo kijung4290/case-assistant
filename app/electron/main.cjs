@@ -2,7 +2,7 @@
 // 화면(renderer) ↔ 이 파일 ↔ Claude Code(claude -p, 비서실 폴더) ↔ MCP 서버 ↔ 로컬 다리(bridge) ↔ 이 파일
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Tray, Menu, nativeImage, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Tray, Menu, nativeImage, safeStorage, nativeTheme } = require('electron');
 const { DeskPet } = require('./desk-pet.cjs');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -148,6 +148,7 @@ function loadSettings() {
     chatHistory: saved.chatHistory === 'erase' ? 'erase' : 'keep', // 기본: 대화를 보관해 목록에 보임 (사용자 요청 2026-12-10)
     lock: appLock.normalizeLock(saved.lock), // 잠금: 비밀번호 해시만 (켜기는 비밀번호가 있을 때만)
     autoStartHidden: saved.autoStartHidden !== false, // 컴퓨터를 켜서 자동 실행될 때 창 대신 바탕화면 캐릭터로 (기본)
+    theme: ['light', 'night', 'system'].includes(saved.theme) ? saved.theme : 'light', // 화면: 박주임 클레이 낮(기본)·밤·Windows 따라
     names: normalizeNames(saved.names), // 설정 → 이름: 앱 이름·비서 이름 (비우면 기본 이름)
     ai: aiProvider.normalizeAi(saved.ai), // 설정 → AI 연결: 구독(기본) 또는 API 키 (키는 자격 증명 관리자에)
     remote: normalizeRemote(saved.remote), // 설정 → 휴대폰 연결: Tailscale 웹 화면 (기본 꺼짐)
@@ -254,6 +255,7 @@ function saveSettings(next) {
     deskPet: typeof next.deskPet === 'boolean' ? next.deskPet : cur.deskPet,
     chatHistory: next.chatHistory === 'erase' || next.chatHistory === 'keep' ? next.chatHistory : cur.chatHistory,
     autoStartHidden: typeof next.autoStartHidden === 'boolean' ? next.autoStartHidden : cur.autoStartHidden,
+    theme: ['light', 'night', 'system'].includes(next.theme) ? next.theme : cur.theme,
     lock: appLock.normalizeLock({ ...cur.lock, enabled: next.lock && typeof next.lock.enabled === 'boolean' ? next.lock.enabled : cur.lock.enabled }),
     names: next.names && typeof next.names === 'object' ? normalizeNames(next.names) : cur.names,
     ai: next.ai && typeof next.ai === 'object' ? aiProvider.normalizeAi(next.ai) : cur.ai,
@@ -751,6 +753,29 @@ let tray = null;
 let isQuitting = false;
 const petEnabled = () => !SMOKE && loadSettings().deskPet !== false;
 
+// ── 화면 테마 (박주임 Clay Kit 낮·밤) ───────────────────────────────
+const THEME_COLORS = { light: { bg: '#ECEEF2', symbol: '#4E5968' }, night: { bg: '#1B1F27', symbol: '#B4BDCB' } };
+function themeMode() {
+  const t = loadSettings().theme;
+  return t === 'system' ? (nativeTheme.shouldUseDarkColors ? 'night' : 'light') : t;
+}
+function applyWindowTheme() {
+  if (!win || win.isDestroyed()) return;
+  const c = THEME_COLORS[themeMode()];
+  win.setBackgroundColor(c.bg);
+  try {
+    win.setTitleBarOverlay({ color: c.bg, symbolColor: c.symbol, height: 34 });
+  } catch {
+    // 제목 줄 덮개를 못 쓰는 환경
+  }
+}
+nativeTheme.on('updated', () => {
+  if (loadSettings().theme === 'system') {
+    applyWindowTheme();
+    broadcast('theme:changed', themeMode());
+  }
+});
+
 // ── 컴퓨터를 켤 때 자동 실행 ─────────────────────────────────────────
 const AUTOSTART_ARG = '--autostart';
 const startedByLogin = process.argv.includes(AUTOSTART_ARG);
@@ -1094,7 +1119,7 @@ async function webCall(method, args) {
       return listSkills(loadSettings().officeDir);
     case 'getSettings': {
       const s = loadSettings();
-      return { model: s.model, names: s.names, ai: { provider: s.ai.provider, model: s.ai.model }, perfSheetUrl: s.perfSheetUrl, web: true };
+      return { model: s.model, names: s.names, ai: { provider: s.ai.provider, model: s.ai.model }, perfSheetUrl: s.perfSheetUrl, themeMode: themeMode(), web: true };
     }
     case 'setModel':
       if (!MODELS.includes(a.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
@@ -1200,10 +1225,10 @@ function createWindow({ hidden = false } = {}) {
     minWidth: 760,
     minHeight: 520,
     title: appName(),
-    backgroundColor: '#07080f',
+    backgroundColor: THEME_COLORS[themeMode()].bg,
     // 어두운 화면에 맞춰 기본 흰 제목 표시줄 대신 창 버튼만 겹쳐 그린다 (끌기 영역은 화면의 .titlebar)
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#07080f', symbolColor: '#c9cce0', height: 34 },
+    titleBarOverlay: { color: THEME_COLORS[themeMode()].bg, symbolColor: THEME_COLORS[themeMode()].symbol, height: 34 },
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -1247,7 +1272,7 @@ function registerIpc() {
   });
   ipcMain.handle('lock:status', () => {
     const l = loadSettings().lock;
-    return { enabled: l.enabled, hasPassword: !!l.hash, locked, appName: appName() };
+    return { enabled: l.enabled, hasPassword: !!l.hash, locked, appName: appName(), themeMode: themeMode() };
   });
   ipcMain.handle('lock:unlock', (_e, password) => {
     if (!locked) return { ok: true };
@@ -1327,11 +1352,12 @@ function registerIpc() {
   // 비밀번호 해시는 화면으로 보내지 않는다
   ipcMain.handle('settings:get', () => {
     const s = loadSettings();
-    return { ...s, lock: { enabled: s.lock.enabled, hasPassword: !!s.lock.hash }, autoStart: autoStartEnabled(), autoStartAvailable: app.isPackaged, approvalCategories: CATEGORIES };
+    return { ...s, lock: { enabled: s.lock.enabled, hasPassword: !!s.lock.hash }, autoStart: autoStartEnabled(), autoStartAvailable: app.isPackaged, themeMode: themeMode(), approvalCategories: CATEGORIES };
   });
   ipcMain.handle('settings:save', async (_e, next) => {
     const before = loadSettings().chatHistory;
     const saved = saveSettings(next || {});
+    applyWindowTheme();
     if (next && typeof next.autoStart === 'boolean' && next.autoStart !== autoStartEnabled()) {
       const err = setAutoStart(next.autoStart);
       if (err) saved.warnings = [...(saved.warnings || []), `자동 실행: ${err}`];

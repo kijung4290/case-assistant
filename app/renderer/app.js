@@ -868,6 +868,7 @@ $('openSettings').addEventListener('click', async () => {
   $('setAutoUpdate').value = s.autoUpdate || 'idle';
   $('setDeskPet').checked = s.deskPet !== false;
   $('setChatHistory').value = s.chatHistory || 'keep';
+  $('setTheme').value = s.theme || 'light';
   $('setLockEnabled').checked = !!(s.lock && s.lock.enabled);
   $('setAutoStart').checked = !!s.autoStart;
   $('setAutoStart').disabled = !s.autoStartAvailable;
@@ -919,6 +920,7 @@ $('settingsSave').addEventListener('click', async () => {
       autoUpdate: $('setAutoUpdate').value,
       deskPet: $('setDeskPet').checked,
       chatHistory: $('setChatHistory').value,
+      theme: $('setTheme').value,
       lock: { enabled: $('setLockEnabled').checked },
       autoStart: $('setAutoStart').checked,
       autoStartHidden: $('setAutoStartHidden').checked,
@@ -1140,6 +1142,12 @@ $('remoteRemoveAll').addEventListener('click', async () => {
   refreshRemote();
 });
 
+// ── 화면 테마 (박주임 Clay Kit 낮·밤) ───────────────────────────────
+function applyTheme(mode) {
+  document.body.classList.toggle('night-mode', mode === 'night');
+}
+if (window.office.onThemeChanged) window.office.onThemeChanged((mode) => applyTheme(mode));
+
 // ── 이름 (설정 → 이름) ──────────────────────────────────────────
 const DEFAULT_APP_NAME = '사례관리 비서실';
 
@@ -1204,6 +1212,7 @@ async function init() {
   const s = await window.office.getSettings();
   applyModelQuick(s);
   applyNames(s);
+  applyTheme(s.themeMode);
   state.aiProvider = (s.ai && s.ai.provider) || 'subscription';
   await loadSkills();
   $('brandSprite').replaceChildren(renderSprite(null, 34));
@@ -1230,6 +1239,7 @@ function showLock(info) {
   if ($('approval').open) $('approval').close();
   $('lockSprite').replaceChildren(renderSprite(null, 72));
   if (info && info.appName) $('lockTitle').textContent = info.appName;
+  if (info && info.themeMode) applyTheme(info.themeMode);
   $('lockInput').value = '';
   $('lockMsg').textContent = '';
   $('lockScreen').hidden = false;

@@ -27,6 +27,8 @@ const STATIC = {
   'help-render.js': 'text/javascript; charset=utf-8',
   'web-office.js': 'text/javascript; charset=utf-8',
   'pair.js': 'text/javascript; charset=utf-8',
+  'clay-theme.css': 'text/css; charset=utf-8',
+  'fonts/PretendardVariable.woff2': 'font/woff2',
 };
 
 // ── 주소 확인 (테스트 가능한 순수 함수) ───────────────────────────────

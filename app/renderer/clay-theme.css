@@ -1,0 +1,262 @@
+/* 사례관리 비서실 — 박주임 Clay Kit 테마 (github.com/kijung4290/parkjuimdesign)
+   밝은 회색 바탕 위에 흰 점토, 빛은 왼쪽 위. 볼록한 것은 양각(lift), 입력처럼 파인 곳은 음각(sunk).
+   style.css 다음에 읽어 색·깊이·글꼴만 바꾼다(클래스 이름·배치는 그대로). 밤 모드는 body.night-mode. */
+
+@font-face {
+  font-family: "Pretendard";
+  src: url("fonts/PretendardVariable.woff2") format("woff2-variations"), url("fonts/PretendardVariable.woff2") format("woff2");
+  font-weight: 45 920;
+  font-display: swap;
+}
+
+:root {
+  /* 낮: 창문 자연광 + 웜 그레이 점토 (Clay Kit 23~25번) */
+  --bg-canvas: #ECEEF2;
+  --surface-card: #F8F9FB;
+  --surface-sub: #E5E8EE;
+  --surface-paper: #FFFDF6;
+  --clay-blue: #3B86F7;
+  --clay-blue-dark: #2568CF;
+  --clay-blue-soft: #DCE9FE;
+  --clay-blue-text: #2266CC;
+  --clay-red: #EE5864;
+  --clay-red-dark: #C63B47;
+  --clay-red-soft: #FDE2E4;
+  --clay-green: #22B573;
+  --clay-green-soft: #D7F5E7;
+  --clay-yellow: #F5B82E;
+  --clay-yellow-soft: #FEF1D1;
+  --clay-yellow-text: #A67300;
+  --ink-primary: #191F28;
+  --ink-secondary: #4E5968;
+  --ink-muted: #8B95A1;
+  --shadow-drop: rgba(25, 35, 52, 0.13);
+  --shadow-deep: rgba(25, 35, 52, 0.22);
+  --inner-light: rgba(255, 255, 255, 0.82);
+  --inner-shade: rgba(140, 152, 172, 0.26);
+
+  /* 점토 깊이 */
+  --lift: 8px 12px 24px var(--shadow-drop), inset 3px 4px 7px var(--inner-light), inset -4px -6px 10px var(--inner-shade);
+  --lift-sm: 3px 5px 10px var(--shadow-drop), inset 2px 2px 4px var(--inner-light), inset -2px -3px 5px var(--inner-shade);
+  --sunk: inset 3px 4px 8px var(--inner-shade), inset -3px -3px 6px var(--inner-light);
+  --blue-lift: 4px 6px 12px rgba(49, 130, 246, 0.28), inset 2px 3px 5px rgba(255, 255, 255, 0.35), inset -3px -4px 7px var(--clay-blue-dark);
+  --clay-radius: 22px 24px 21px 23px / 23px 21px 24px 22px; /* 손으로 빚은 듯 1~2px 비대칭 */
+
+  /* 예전 변수 이름을 점토 색으로 (style.css가 이 이름을 씀) */
+  --bg: var(--bg-canvas);
+  --bg-2: var(--surface-card);
+  --glass: var(--surface-card);
+  --glass-strong: #FFFFFF;
+  --line: rgba(25, 35, 52, 0.08);
+  --line-strong: rgba(25, 35, 52, 0.14);
+  --text: var(--ink-primary);
+  --muted: var(--ink-secondary);
+  --faint: var(--ink-muted);
+  --violet: var(--clay-blue);
+  --blue: var(--clay-blue);
+  --cyan: var(--clay-blue);
+  --green: var(--clay-green);
+  --error: var(--clay-red);
+  --grad: var(--clay-blue);
+  font-family: "Pretendard", "Pretendard Variable", "Malgun Gothic", system-ui, sans-serif;
+  color-scheme: light;
+}
+
+/* 밤: 책상 스탠드의 따뜻한 전구빛 */
+body.night-mode {
+  --bg-canvas: #1B1F27;
+  --surface-card: #262B36;
+  --surface-sub: #1F242E;
+  --surface-paper: #32312D;
+  --clay-blue: #4A90F8;
+  --clay-blue-dark: #2862BA;
+  --clay-blue-soft: #243754;
+  --clay-blue-text: #84B6FF;
+  --clay-red: #E85D68;
+  --clay-red-dark: #A83540;
+  --clay-red-soft: #44262B;
+  --clay-green: #2CC27E;
+  --clay-green-soft: #1E3A2F;
+  --clay-yellow: #EAB338;
+  --clay-yellow-soft: #413720;
+  --clay-yellow-text: #EAB338;
+  --ink-primary: #F2F4F8;
+  --ink-secondary: #B4BDCB;
+  --ink-muted: #7C8594;
+  --shadow-drop: rgba(5, 8, 14, 0.48);
+  --shadow-deep: rgba(5, 8, 14, 0.65);
+  --inner-light: rgba(255, 224, 185, 0.14);
+  --inner-shade: rgba(8, 10, 16, 0.52);
+  --glass-strong: #2C3240;
+  --line: rgba(255, 255, 255, 0.06);
+  --line-strong: rgba(255, 255, 255, 0.12);
+  color-scheme: dark;
+}
+
+/* ── 바탕 ───────────────────────────────── */
+body {
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: "Pretendard", "Pretendard Variable", "Malgun Gothic", system-ui, sans-serif;
+  font-weight: 500;
+}
+::selection { background: color-mix(in srgb, var(--clay-blue) 30%, transparent); }
+.glow { display: none; } /* 점토 테마는 배경 빛 없이 */
+.titlebar { background: var(--bg-canvas); border-bottom: none; backdrop-filter: none; }
+.titlebar-text { color: var(--ink-muted); font-weight: 600; }
+
+/* ── 왼쪽: 비서 목록 ──────────────────────── */
+.sidebar {
+  background: var(--bg-canvas); border-right: none; backdrop-filter: none;
+  padding: 14px 14px 14px 16px;
+}
+.brand { border-bottom: none; padding-bottom: 6px; }
+.brand h1 { font-weight: 800; color: var(--ink-primary); }
+.brand-sprite, .agent-avatar {
+  background: var(--surface-card); border: none; border-radius: 14px 15px 13px 15px; box-shadow: var(--lift-sm);
+}
+.section-label { color: var(--ink-muted); font-weight: 700; letter-spacing: 0; text-transform: none; }
+.skill {
+  background: var(--surface-card); border: none; border-radius: 14px 15px 13px 15px; box-shadow: var(--lift-sm);
+  color: var(--ink-primary); margin: 1px 0;
+}
+.skill:hover { background: var(--surface-card); transform: translate(1px, 1px); box-shadow: 2px 3px 7px var(--shadow-drop), inset 2px 2px 4px var(--inner-light), inset -2px -3px 5px var(--inner-shade); }
+.skill.active {
+  background: color-mix(in srgb, var(--agent) 16%, var(--surface-card)); border: none;
+  box-shadow: var(--sunk), 0 0 0 2px color-mix(in srgb, var(--agent) 55%, transparent);
+}
+.skill-icon, .skill.active .skill-icon { background: var(--surface-sub); border: none; box-shadow: var(--sunk); }
+.skill-label { font-weight: 700; }
+.skill-sub { color: var(--ink-muted); }
+.skill-badge { color: var(--clay-yellow-text); background: var(--clay-yellow-soft); border: none; box-shadow: inset 1px 1.5px 3px var(--inner-light), inset -1.5px -2px 3px var(--inner-shade); }
+.chat-row:hover, .chat-row.current { background: var(--surface-sub); }
+.chat-row.current { box-shadow: var(--sunk); }
+.chat-title { font-weight: 600; }
+.chat-del:hover { background: var(--clay-red-soft); }
+.sidebar-actions { border-top: none; }
+
+/* ── 버튼 (Clay Kit 01번: 눌리면 오른쪽 아래로 2px) ── */
+.btn {
+  background: var(--clay-blue); color: #FFFFFF; border: none; font-weight: 700;
+  border-radius: 13px 15px 12px 14px; box-shadow: var(--blue-lift); transition: transform .1s steps(2, end), box-shadow .1s steps(2, end);
+}
+.btn:hover:not(:disabled) { filter: none; box-shadow: var(--blue-lift); background: color-mix(in srgb, var(--clay-blue) 92%, #fff); }
+.btn:active:not(:disabled) { transform: translate(1.5px, 2px) scale(.97); }
+.btn:disabled { opacity: 1; background: var(--surface-sub); color: var(--ink-muted); box-shadow: inset 2px 2px 4px var(--inner-shade); }
+.btn-ghost {
+  background: var(--surface-card); color: var(--ink-primary); border: none; font-weight: 700; box-shadow: var(--lift-sm);
+}
+.btn-ghost:hover:not(:disabled) { background: var(--surface-card); box-shadow: var(--lift-sm); color: var(--clay-blue-text); }
+.btn-stop { color: var(--clay-red); }
+.btn-send { border-radius: 14px 15px 13px 15px; }
+.link-btn { color: var(--ink-muted); font-weight: 600; }
+.link-btn:hover { color: var(--clay-red); }
+.nav-toggle { background: var(--surface-card); border: none; box-shadow: var(--lift-sm); border-radius: 12px 13px 11px 13px; }
+.nav-toggle:hover { background: var(--surface-card); transform: translate(1px, 1px); }
+.nav-toggle span { background: var(--ink-secondary); }
+
+/* ── 입력칸: 음각 (Clay Kit clay-input) ───── */
+input, select, textarea { color: var(--ink-primary); accent-color: var(--clay-blue); }
+select option { background: var(--surface-card); color: var(--ink-primary); }
+input[type="time"]::-webkit-calendar-picker-indicator { filter: none; }
+.field input, .field select, .conn-table input, .conn-table select, .schedule-top input, .schedule-top select, .sch-prompt,
+.tab-panel .row > input, .names-table input, .lock-card input {
+  background: var(--surface-sub); border: none; box-shadow: var(--sunk); border-radius: 12px 14px 11px 13px; font-weight: 600; color: var(--ink-primary);
+}
+.field input:focus, .field select:focus, .conn-table input:focus, .conn-table select:focus, .schedule-top input:focus, .sch-prompt:focus,
+.tab-panel .row > input:focus, .names-table input:focus, .lock-card input:focus {
+  border: none; box-shadow: var(--sunk), 0 0 0 2.5px var(--clay-blue);
+}
+.field { color: var(--ink-secondary); font-weight: 600; }
+.muted { color: var(--ink-secondary); }
+.muted b { color: var(--ink-primary); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2.5px solid var(--clay-blue); outline-offset: 2px; }
+
+/* ── 가운데: 이름표·무대 ──────────────────── */
+.agent-bar { background: var(--bg-canvas); border-bottom: none; backdrop-filter: none; }
+.agent-meta strong { font-weight: 800; }
+.agent-role, .agent-status { color: var(--ink-secondary); }
+body.busy .agent-status { color: var(--clay-blue-text); }
+.hero h2 { font-weight: 800; color: var(--ink-primary); }
+.hero p { color: var(--ink-secondary); }
+.hero-sprite {
+  background: var(--surface-card); box-shadow: var(--lift); border-radius: var(--clay-radius);
+}
+.hero-sprite .sprite { filter: drop-shadow(3px 5px 0 rgba(25, 35, 52, .12)); }
+.msg-avatar { background: var(--surface-card); box-shadow: var(--lift-sm); border-radius: 12px 13px 11px 13px; }
+
+/* 알림 띠 */
+.notice, .warn-line { color: var(--clay-yellow-text); background: var(--clay-yellow-soft); border: none; box-shadow: var(--lift-sm); font-weight: 600; }
+.update-bar { color: var(--clay-blue-text); background: var(--clay-blue-soft); border: none; box-shadow: var(--lift-sm); }
+.saved-bar { color: #138A55; background: var(--clay-green-soft); border: none; box-shadow: var(--lift-sm); font-weight: 600; }
+body.night-mode .saved-bar { color: var(--clay-green); }
+
+/* 사용 방법 카드 */
+.help { background: var(--surface-card); border: none; border-radius: var(--clay-radius); box-shadow: var(--lift); backdrop-filter: none; }
+.help h2 { font-weight: 800; }
+.help h3 { color: var(--ink-muted); font-weight: 700; text-transform: none; letter-spacing: 0; }
+.help p, .help ul { color: var(--ink-secondary); }
+.help li::marker { color: var(--clay-blue); }
+.help-close { color: var(--ink-muted); }
+.example { background: var(--surface-sub); border: none; box-shadow: var(--sunk); border-radius: 16px 18px 15px 17px; }
+.example pre { color: var(--ink-primary); font-weight: 600; }
+
+/* ── 대화 말풍선 (Clay Kit 57번 채팅) ──────── */
+.msg { line-height: 1.6; }
+.msg-user { color: #FFFFFF; background: var(--clay-blue); box-shadow: var(--blue-lift); border-radius: 18px 18px 6px 18px; }
+.msg-assistant { color: var(--ink-primary); background: var(--surface-card); border: none; box-shadow: var(--lift-sm); backdrop-filter: none; border-radius: 18px 18px 18px 6px; }
+.msg-error { color: var(--clay-red); background: var(--clay-red-soft); border: none; box-shadow: var(--lift-sm); font-weight: 600; }
+.msg-system { color: var(--clay-blue-text); background: var(--clay-blue-soft); border: none; box-shadow: inset 1px 1.5px 3px var(--inner-light), inset -1.5px -2px 3px var(--inner-shade); font-weight: 600; }
+.activity { color: var(--ink-secondary); background: var(--surface-sub); border: none; box-shadow: var(--sunk); font-weight: 600; }
+.thinking { color: var(--clay-blue-text); font-weight: 600; }
+
+/* ── 입력창: 바닥은 양각 카드, 글 쓰는 곳은 점토 느낌 그대로 ── */
+.composer {
+  background: var(--surface-card); border: none; border-radius: var(--clay-radius); box-shadow: var(--lift); backdrop-filter: none;
+}
+.composer:focus-within { border: none; box-shadow: var(--lift), 0 0 0 2.5px color-mix(in srgb, var(--clay-blue) 60%, transparent); }
+.composer.drop { box-shadow: var(--lift), 0 0 0 3px var(--clay-blue); }
+.composer textarea { color: var(--ink-primary); font-weight: 500; }
+.composer textarea::placeholder { color: var(--ink-muted); }
+.model-pick { background: var(--surface-sub); border: none; box-shadow: var(--sunk); border-radius: 12px 13px 11px 13px; }
+.model-pick select { font-weight: 700; color: var(--ink-primary); }
+.model-dot { background: var(--clay-green); box-shadow: none; }
+.btn-attach { background: var(--surface-card); color: var(--ink-primary); box-shadow: var(--lift-sm); }
+.attach-item { border: none; box-shadow: var(--lift-sm); border-radius: 14px 15px 13px 15px; }
+.attach-remove { background: rgba(25, 31, 40, .72); }
+
+/* ── 대화상자·설정 ───────────────────────── */
+.dialog {
+  color: var(--ink-primary); background: var(--bg-canvas); border: none; border-radius: 26px 28px 25px 27px;
+  box-shadow: 14px 20px 44px var(--shadow-deep), inset 3px 4px 7px var(--inner-light), inset -4px -6px 10px var(--inner-shade);
+  backdrop-filter: none;
+}
+.dialog::backdrop { background: rgba(25, 31, 40, .38); backdrop-filter: blur(3px); }
+.dialog h2 { font-weight: 800; }
+.tabs { background: var(--surface-sub); border: none; box-shadow: var(--sunk); border-radius: 16px 18px 15px 17px; padding: 5px; }
+.tab { color: var(--ink-secondary); font-weight: 700; border-radius: 12px 13px 11px 13px; }
+.tab:hover { color: var(--ink-primary); }
+.tab.active { color: var(--clay-blue-text); background: var(--surface-card); box-shadow: var(--lift-sm); }
+.grid th, .kv th { color: var(--ink-muted); font-weight: 700; text-transform: none; letter-spacing: 0; }
+.grid th, .grid td, .kv th, .kv td { border-bottom-color: var(--line); }
+.grid tr:hover td { background: var(--surface-sub); }
+.code, .remote-url { color: var(--ink-primary); background: var(--surface-sub); border: none; box-shadow: var(--sunk); }
+.schedule-card { background: var(--surface-card); border: none; box-shadow: var(--lift-sm); border-radius: 18px 20px 17px 19px; }
+.sch-days { background: var(--surface-sub); border: none; box-shadow: var(--sunk); }
+.thumbs img, .shot { border: none; box-shadow: var(--lift-sm); }
+.remote-devices li { border-bottom-color: var(--line); }
+
+/* ── 잠금 화면 ───────────────────────────── */
+.lock-screen { background: var(--bg-canvas); backdrop-filter: none; }
+.lock-card { background: var(--surface-card); border: none; border-radius: 28px 30px 27px 29px; box-shadow: var(--lift); }
+.lock-card h2 { font-weight: 800; }
+.lock-msg { color: var(--clay-red); font-weight: 600; }
+
+/* 스크롤바 */
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--ink-muted) 35%, transparent); background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--ink-muted) 55%, transparent); }
+
+/* 휴대폰 웹: 서랍 배경도 점토 바탕으로 */
+html.web .sidebar { background: var(--bg-canvas); box-shadow: 12px 0 40px var(--shadow-deep); }
+.pair-card { background: var(--surface-card); border: none; box-shadow: var(--lift); border-radius: 26px 28px 25px 27px; }
+#pairCode { background: var(--surface-sub); border: none; box-shadow: var(--sunk); }

@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('office', {
   lockSet: (password) => ipcRenderer.invoke('lock:set', String(password)),
   lockClear: () => ipcRenderer.invoke('lock:clear'),
   onLocked: (cb) => subscribe('lock:locked', cb),
+  onThemeChanged: (cb) => subscribe('theme:changed', cb),
   listSkills: () => ipcRenderer.invoke('skills:list'),
   // images(선택): [{ name, type, data: Uint8Array }] — 포토갤러리용 사진 첨부. 기존 send(text)는 그대로 동작
   send: (text, images) => ipcRenderer.invoke('chat:send', String(text), Array.isArray(images)

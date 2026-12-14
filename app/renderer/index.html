@@ -5,6 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'">
   <title>사례관리 비서실</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="clay-theme.css">
 </head>
 <body>
   <div class="titlebar"><span id="titlebarText" class="titlebar-text">사례관리 비서실 · Agent</span></div>
@@ -164,6 +165,13 @@
         <select id="setAutoUpdate">
           <option value="idle">새 버전을 받으면 쉬는 때 바로 설치하고 다시 켜기 (추천)</option>
           <option value="onquit">앱을 닫을 때 설치</option>
+        </select>
+      </label>
+      <label class="field">화면 테마
+        <select id="setTheme">
+          <option value="light">낮 · 박주임 클레이 (밝은 점토)</option>
+          <option value="night">밤 · 따뜻한 스탠드 조명</option>
+          <option value="system">Windows 설정 따라가기</option>
         </select>
       </label>
       <h3 class="sub-title">컴퓨터를 켤 때</h3>
