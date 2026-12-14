@@ -174,9 +174,14 @@
       <label class="field">업데이트
         <select id="setAutoUpdate">
           <option value="idle">새 버전을 받으면 쉬는 때 바로 설치하고 다시 켜기 (추천)</option>
-          <option value="onquit">앱을 닫을 때 설치</option>
+          <option value="onquit">앱을 완전히 끌 때 설치 (바탕화면 캐릭터로 켜 두면 미뤄짐)</option>
         </select>
       </label>
+      <div class="row-actions update-row">
+        <span id="updateStatus" class="muted" aria-live="polite"></span>
+        <button type="button" id="updateCheck" class="btn btn-ghost btn-small">업데이트 확인</button>
+        <button type="button" id="updateNow" class="btn btn-small" hidden>지금 설치하고 다시 켜기</button>
+      </div>
       <label class="field">화면 테마
         <select id="setTheme">
           <option value="light">낮 · 박주임 클레이 (밝은 점토)</option>

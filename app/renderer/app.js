@@ -979,6 +979,7 @@ $('openSettings').addEventListener('click', async () => {
   $('setModel').value = s.model || '';
   $('setPerfHidden').checked = s.perfHidden !== false;
   $('setAutoUpdate').value = s.autoUpdate || 'idle';
+  window.office.getUpdateState().then(paintUpdate).catch(() => {});
   $('setDeskPet').checked = s.deskPet !== false;
   $('setChatHistory').value = s.chatHistory || 'keep';
   $('setTheme').value = s.theme || 'light';
@@ -1068,8 +1069,44 @@ $('settingsSave').addEventListener('click', async () => {
 });
 
 // ── 업데이트 ────────────────────────────────────────────────────
+// ── 설정 → 기본 → 업데이트: 지금 버전·새 버전 확인·받아 둔 업데이트 설치 ──
+let lastUpdateCurrent = ''; // 확인하는 동안에도 지금 버전을 보여 주려고
+function paintUpdate(s) {
+  const st = s || {};
+  if (st.current) lastUpdateCurrent = st.current;
+  const cur = st.current ? `지금 버전 ${st.current}` : '';
+  const text = {
+    idle: `${cur} · 아직 확인 전`,
+    checking: `${cur} · 확인하는 중…`,
+    none: `${cur} · 최신 버전입니다 ✅`,
+    downloading: `${cur} · 새 버전 ${st.version} 받는 중… ${st.percent || 0}%`,
+    ready: `${cur} · 새 버전 ${st.version}을 받아 두었습니다`,
+    error: `${cur} · 확인하지 못했습니다 (인터넷 연결 확인)`,
+    dev: `${cur} · 개발 실행이라 업데이트를 확인하지 않습니다`,
+  }[st.status] || cur;
+  $('updateStatus').textContent = text;
+  $('updateNow').hidden = st.status !== 'ready';
+  $('updateCheck').disabled = st.status === 'checking' || st.status === 'downloading' || st.status === 'dev';
+}
+window.office.onUpdateState(paintUpdate);
+$('updateCheck').addEventListener('click', async () => {
+  paintUpdate({ status: 'checking', current: lastUpdateCurrent });
+  try {
+    paintUpdate(await window.office.checkUpdate());
+  } catch (err) {
+    $('updateStatus').textContent = cleanError(err);
+  }
+});
+$('updateNow').addEventListener('click', async () => {
+  try {
+    await window.office.installUpdate();
+  } catch (err) {
+    $('updateStatus').textContent = cleanError(err);
+  }
+});
+
 window.office.onUpdateReady((info) => {
-  $('updateText').textContent = `새 버전 ${info.version}을 받았습니다. 앱을 닫으면 자동으로 설치되고, 지금 바로 설치할 수도 있습니다.`;
+  $('updateText').textContent = `새 버전 ${info.version}을 받았습니다. 앱을 완전히 끄면 설치되고, 지금 바로 설치할 수도 있습니다.`;
   $('updateBar').hidden = false;
 });
 $('updateInstall').addEventListener('click', async () => {

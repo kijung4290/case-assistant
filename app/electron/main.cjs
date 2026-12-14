@@ -894,6 +894,22 @@ function quitApp() {
   app.quit();
 }
 
+// 트레이 → 업데이트 확인: 결과를 Windows 알림으로 (받아 둔 게 있으면 알림을 눌러 바로 설치)
+async function trayCheckUpdate() {
+  const s = await checkUpdateNow();
+  if (!Notification.isSupported()) return;
+  const text = {
+    none: `지금 최신 버전(${s.current})입니다.`,
+    downloading: `새 버전 ${s.version}을 받는 중입니다. 다 받으면 알려 드립니다.`,
+    ready: `새 버전 ${s.version}을 받아 두었습니다. 이 알림을 누르면 지금 설치하고 다시 켭니다.`,
+    error: '업데이트를 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.',
+    dev: '개발 실행에서는 업데이트를 확인하지 않습니다.',
+  }[s.status] || '업데이트를 확인하는 중입니다.';
+  const n = new Notification({ title: appName(), body: text });
+  if (s.status === 'ready') n.on('click', () => { try { installNow(); } catch (err) { console.error(err.message); } });
+  n.show();
+}
+
 function setupTray() {
   const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'build', 'icon.png')).resize({ width: 16, height: 16 });
   tray = new Tray(icon);
@@ -901,6 +917,7 @@ function setupTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '비서실 열기', click: openMain },
     { label: '바탕화면 캐릭터 보이기', click: () => deskPet && deskPet.show() },
+    { label: '업데이트 확인', click: trayCheckUpdate },
     { type: 'separator' },
     { label: '종료', click: quitApp },
   ]));
@@ -1380,13 +1397,9 @@ function registerIpc() {
     if (deskPet && win && e.sender === win.webContents) deskPet.set({ agent: typeof name === 'string' && /^[a-z0-9-]{1,40}$/.test(name) ? name : null });
   });
   ipcMain.handle('app:status', () => ({ ...officeStatus(loadSettings().officeDir), perfAllowed: perfAllowed(), version: app.getVersion() }));
-  ipcMain.handle('update:install', () => {
-    if (!updater) return false;
-    if (run) throw new Error('진행 중인 요청이 끝난 뒤 다시 시작해 주세요');
-    isQuitting = true;
-    setImmediate(() => updater.quitAndInstall());
-    return true;
-  });
+  ipcMain.handle('update:install', () => installNow());
+  ipcMain.handle('update:check', () => checkUpdateNow());
+  ipcMain.handle('update:state', () => (updater ? { ...updateState, current: app.getVersion() } : { status: 'dev', current: app.getVersion() }));
   ipcMain.handle('skills:list', () => listSkills(loadSettings().officeDir));
   ipcMain.handle('chat:send', async (_e, text, images) => {
     await chatSend(text, images);
@@ -1608,14 +1621,58 @@ function setupAutoUpdate() {
   }
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true; // 받아 둔 업데이트는 앱을 닫을 때도 설치
-  updater.on('update-downloaded', (info) => {
-    broadcast('update:ready', { version: info.version });
-    if (loadSettings().autoUpdate !== 'onquit') installWhenIdle(info.version);
+  updater.on('checking-for-update', () => setUpdateState({ status: 'checking' }));
+  updater.on('update-not-available', () => setUpdateState({ status: 'none', checkedAt: Date.now() }));
+  updater.on('update-available', (info) => setUpdateState({ status: 'downloading', version: info.version, percent: 0 }));
+  updater.on('download-progress', (p) => {
+    if (updateState.status === 'downloading') setUpdateState({ status: 'downloading', version: updateState.version, percent: Math.round(p.percent || 0) });
   });
-  updater.on('error', (err) => console.error('업데이트 확인 실패:', err && err.message));
-  const check = () => updater.checkForUpdates().catch(() => {});
-  setTimeout(check, 15000);
-  setInterval(check, 3600e3); // 1시간마다
+  updater.on('update-downloaded', (info) => {
+    setUpdateState({ status: 'ready', version: info.version });
+    broadcast('update:ready', { version: info.version });
+    if (loadSettings().autoUpdate !== 'onquit') {
+      installWhenIdle(info.version);
+    } else if (Notification.isSupported()) {
+      // '닫을 때 설치'인데 바탕화면 캐릭터로 계속 켜 두면 설치가 미뤄지므로 알림으로 알린다 (누르면 바로 설치)
+      const n = new Notification({ title: appName(), body: `새 버전 ${info.version}을 받았습니다. 이 알림을 누르면 지금 설치하고 다시 켭니다.` });
+      n.on('click', () => { try { installNow(); } catch (err) { openMain(); sendEvent({ kind: 'notice', text: `⬆️ ${err.message}` }); } });
+      n.show();
+    }
+  });
+  updater.on('error', (err) => {
+    console.error('업데이트 확인 실패:', err && err.message);
+    if (updateState.status !== 'ready') setUpdateState({ status: 'error', error: String((err && err.message) || err).slice(0, 200) });
+  });
+  setTimeout(checkUpdateNow, 15000);
+  setInterval(() => { if (updateState.status !== 'ready') checkUpdateNow(); }, 3600e3); // 1시간마다
+}
+
+// 업데이트 상태: idle → checking → none(최신) / downloading → ready(받음, 설치 대기) / error / dev(개발 실행)
+let updateState = { status: 'idle' };
+function setUpdateState(next) {
+  updateState = { ...next, current: app.getVersion() };
+  broadcast('update:state', updateState);
+}
+
+/** 지금 새 버전을 확인한다. 이미 받아 둔 게 있으면 그대로 돌려준다 */
+async function checkUpdateNow() {
+  if (!updater) return { status: 'dev', current: app.getVersion() };
+  if (updateState.status === 'ready' || updateState.status === 'downloading') return updateState;
+  try {
+    await updater.checkForUpdates();
+  } catch (err) {
+    setUpdateState({ status: 'error', error: String((err && err.message) || err).slice(0, 200) });
+  }
+  return updateState;
+}
+
+/** 받아 둔 업데이트를 지금 설치하고 다시 켠다 (진행 중인 요청이 있으면 거절) */
+function installNow() {
+  if (!updater || updateState.status !== 'ready') return false;
+  if (run || starting) throw new Error('진행 중인 요청이 끝난 뒤 다시 눌러 주세요');
+  isQuitting = true; // 창 닫기를 캐릭터로 바꾸지 않게
+  setImmediate(() => updater.quitAndInstall(true, true)); // 조용히 설치 + 설치 후 다시 실행
+  return true;
 }
 
 // 받은 업데이트를 비서가 쉬고 있을 때 설치하고 다시 켠다 (진행 중인 요청·확인 창이 있으면 끝날 때까지 기다림)
