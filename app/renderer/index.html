@@ -124,20 +124,30 @@
   </dialog>
 
   <dialog id="settings" class="dialog dialog-wide">
-    <h2>설정</h2>
-    <nav class="tabs" role="tablist">
-      <button type="button" class="tab active" data-tab="tabBasic">기본</button>
-      <button type="button" class="tab" data-tab="tabNames">이름</button>
-      <button type="button" class="tab" data-tab="tabAi">AI 연결</button>
-      <button type="button" class="tab" data-tab="tabSheets">데이터 연결 (구글 시트)</button>
-      <button type="button" class="tab" data-tab="tabTemplates">양식 연결 (한글)</button>
-      <button type="button" class="tab" data-tab="tabPerf">실적 웹앱</button>
-      <button type="button" class="tab" data-tab="tabHope">희망이음</button>
-      <button type="button" class="tab" data-tab="tabGallery">포토갤러리</button>
-      <button type="button" class="tab" data-tab="tabRemote">휴대폰 연결</button>
-      <button type="button" class="tab" data-tab="tabSchedule">예약 실행</button>
-      <button type="button" class="tab" data-tab="tabApprovals">승인 방식</button>
-    </nav>
+    <div class="settings-shell">
+      <nav class="settings-nav" role="tablist" aria-label="설정 메뉴">
+        <p class="settings-brand">설정</p>
+        <p class="nav-group">일반</p>
+        <button type="button" class="tab active" data-tab="tabBasic" data-title="기본" data-desc="모델 · 화면 테마 · 대화 기록 · 바탕화면 캐릭터"><span class="tab-ico" aria-hidden="true">⚙️</span>기본</button>
+        <button type="button" class="tab" data-tab="tabSecurity" data-title="보안·시작" data-desc="잠금 비밀번호 · 컴퓨터를 켤 때 자동 실행"><span class="tab-ico" aria-hidden="true">🔒</span>보안·시작</button>
+        <button type="button" class="tab" data-tab="tabNames" data-title="이름" data-desc="앱 이름과 비서마다 부를 이름"><span class="tab-ico" aria-hidden="true">🏷️</span>이름</button>
+        <p class="nav-group">AI · 연결</p>
+        <button type="button" class="tab" data-tab="tabAi" data-title="AI 연결" data-desc="구독 · API 키 · ChatGPT · Gemini 등 비서를 움직이는 AI"><span class="tab-ico" aria-hidden="true">🤖</span>AI 연결</button>
+        <button type="button" class="tab" data-tab="tabRemote" data-title="휴대폰 연결" data-desc="Tailscale로 휴대폰 브라우저에서 쓰기"><span class="tab-ico" aria-hidden="true">📱</span>휴대폰 연결</button>
+        <p class="nav-group">업무 연결</p>
+        <button type="button" class="tab" data-tab="tabConnect" data-title="연결" data-desc="비서가 쓰는 웹앱 · 구글 시트 · 한글 양식을 한곳에서. 링크가 바뀌면 여기만 고치세요"><span class="tab-ico" aria-hidden="true">🔗</span>연결<span id="connectBadge" class="tab-badge" hidden>!</span></button>
+        <button type="button" class="tab" data-tab="tabHope" data-title="희망이음" data-desc="근태 신청에 쓰는 비상연락처·직무대행자"><span class="tab-ico" aria-hidden="true">🌴</span>희망이음</button>
+        <button type="button" class="tab" data-tab="tabGallery" data-title="홈페이지 포토" data-desc="포토갤러리 팀명과 관리자 계정"><span class="tab-ico" aria-hidden="true">🖼️</span>홈페이지 포토</button>
+        <p class="nav-group">자동화</p>
+        <button type="button" class="tab" data-tab="tabSchedule" data-title="예약 실행" data-desc="정한 요일·시각에 비서 자동 실행"><span class="tab-ico" aria-hidden="true">⏰</span>예약 실행</button>
+        <button type="button" class="tab" data-tab="tabApprovals" data-title="승인 방식" data-desc="일의 종류마다 자동 · 확인 · 막기"><span class="tab-ico" aria-hidden="true">✅</span>승인 방식</button>
+      </nav>
+      <div class="settings-main">
+        <header class="settings-head">
+          <h2 id="settingsTitle">기본</h2>
+          <p id="settingsDesc" class="muted">모델 · 화면 테마 · 대화 기록 · 바탕화면 캐릭터</p>
+        </header>
+        <div class="settings-panels">
 
     <section id="tabApprovals" class="tab-panel" hidden>
       <p class="muted">에이전트가 하는 일의 종류마다 정합니다. <b>자동 허용</b>은 묻지 않고 진행하고 대화창에 🔓 줄만 남깁니다. <b>확인 후 허용</b>은 할 때마다 확인 창을 띄웁니다. <b>막기</b>는 하지 않습니다.</p>
@@ -174,7 +184,27 @@
           <option value="system">Windows 설정 따라가기</option>
         </select>
       </label>
-      <h3 class="sub-title">컴퓨터를 켤 때</h3>
+      <label class="field">대화 기록
+        <select id="setChatHistory">
+          <option value="keep">보관해서 왼쪽 '최근 대화'에 보이기 (이 PC에만 암호화 저장, 🗑로 지움)</option>
+          <option value="erase">남기지 않기 (새 대화·앱을 닫을 때 지움)</option>
+        </select>
+      </label>
+      <label class="check"><input id="setDeskPet" type="checkbox"> 창을 닫거나 최소화하면 바탕화면 캐릭터로 두기 (끄면 닫을 때 앱 종료)</label>
+      <p class="muted">캐릭터를 누르면 비서실이 다시 열립니다. 끝내려면 캐릭터나 작업 표시줄 트레이 아이콘을 우클릭 → 종료.</p>
+      <details class="advanced">
+        <summary>고급 · 비서실 폴더와 claude 경로 (보통 그대로)</summary>
+        <label class="field">비서실 폴더
+          <span class="row"><input id="setOfficeDir" type="text"><button type="button" id="pickOfficeDir" class="btn btn-ghost">찾기</button></span>
+        </label>
+        <label class="field">claude.exe 경로 (비우면 자동으로 찾음)
+          <input id="setClaudePath" type="text">
+        </label>
+      </details>
+    </section>
+
+    <section id="tabSecurity" class="tab-panel" hidden>
+      <h3 class="sub-title first">컴퓨터를 켤 때</h3>
       <label class="check"><input id="setAutoStart" type="checkbox"> 컴퓨터를 켜면 비서실 자동 실행</label>
       <label class="check"><input id="setAutoStartHidden" type="checkbox"> 창은 띄우지 않고 바탕화면 캐릭터로 조용히 시작 (누르면 열림)</label>
       <p id="autoStartNote" class="muted">Windows 시작 프로그램에 등록합니다. 작업 관리자 → 시작 앱에서도 끌 수 있습니다.</p>
@@ -190,20 +220,6 @@
         <span id="lockSetMsg" class="muted"></span>
       </div>
       <p class="muted">비밀번호는 저장하지 않고 확인용 값(해시)만 이 PC에 둡니다. 휴대폰 웹 화면은 기기 연결 코드로 따로 지킵니다.</p>
-      <label class="field">대화 기록
-        <select id="setChatHistory">
-          <option value="keep">보관해서 왼쪽 '최근 대화'에 보이기 (이 PC에만 암호화 저장, 🗑로 지움)</option>
-          <option value="erase">남기지 않기 (새 대화·앱을 닫을 때 지움)</option>
-        </select>
-      </label>
-      <label class="check"><input id="setDeskPet" type="checkbox"> 창을 닫거나 최소화하면 바탕화면 캐릭터로 두기 (끄면 닫을 때 앱 종료)</label>
-      <p class="muted">캐릭터를 누르면 비서실이 다시 열립니다. 끝내려면 캐릭터나 작업 표시줄 트레이 아이콘을 우클릭 → 종료.</p>
-      <label class="field">비서실 폴더
-        <span class="row"><input id="setOfficeDir" type="text"><button type="button" id="pickOfficeDir" class="btn btn-ghost">찾기</button></span>
-      </label>
-      <label class="field">claude.exe 경로 (비우면 자동으로 찾음)
-        <input id="setClaudePath" type="text">
-      </label>
     </section>
 
     <section id="tabNames" class="tab-panel" hidden>
@@ -272,40 +288,49 @@
       </div>
     </section>
 
-    <section id="tabSheets" class="tab-panel" hidden>
-      <p class="muted">에이전트가 이름으로 찾아 쓸 구글 시트입니다. 시트 주소를 통째로 붙여 넣어도 ID만 뽑아 저장합니다. '읽기·쓰기'로 둔 시트에만 에이전트가 값을 쓸 수 있습니다.</p>
+    <section id="tabConnect" class="tab-panel" hidden>
+      <h3 class="sub-title first">🌐 웹앱</h3>
+      <p class="muted">웹앱으로 입력하는 비서마다 <b>웹앱 링크</b>와 <b>결과 시트 링크</b>(잘못 들어간 건을 고치러 갈 때)가 있습니다. 새 비서가 생기면 카드가 저절로 늘어납니다. 웹앱 주인이 <b>배포 관리 → ✏️ 수정 → 새 버전</b>으로 고치면 링크는 바뀌지 않습니다(새 배포를 만들 때만 바뀜).</p>
+      <div id="webappCards" class="conn-cards"></div>
+
+      <!-- 비서별 추가 칸: 화면을 열 때 그 비서 카드 안으로 옮겨진다 (data-for = 스킬 이름) -->
+      <div class="webapp-extra" data-for="performance-entry" hidden>
+        <label class="check"><input id="setPerfHidden" type="checkbox"> 창 없이 뒤에서 입력하기 (숨김 실행)</label>
+        <div class="row-actions">
+          <button type="button" id="perfLogin" class="btn btn-ghost btn-small">기관 계정 로그인 창 열기</button>
+          <span id="perfLoginMsg" class="muted"></span>
+        </div>
+      </div>
+      <div class="webapp-extra" data-for="vehicle-log" hidden>
+        <div class="row">
+          <label class="field">기본 운전원 (말하지 않으면)
+            <input id="setVehicleDriver" type="text" maxlength="20" placeholder="이름">
+          </label>
+          <label class="field">기본 차량 (말하지 않으면, 비워도 됨)
+            <input id="setVehicleCar" type="text" maxlength="40" list="vehicleCarList" placeholder="예: 레이(3333)">
+            <datalist id="vehicleCarList"></datalist>
+          </label>
+        </div>
+      </div>
+
+      <h3 class="sub-title">📗 구글 시트</h3>
+      <p class="muted">비서가 이름으로 찾아 쓰는 시트입니다. 링크가 바뀌면 새 링크를 통째로 붙여 넣으세요(ID만 뽑아 저장). '읽기·쓰기'로 둔 시트에만 값을 씁니다.</p>
       <table class="grid conn-table">
-        <thead><tr><th>이름</th><th>시트 ID 또는 주소</th><th>탭 이름</th><th>쓰는 업무</th><th>용도</th><th>권한</th><th></th></tr></thead>
+        <thead><tr><th>이름</th><th>시트 링크 또는 ID</th><th>탭 이름</th><th>쓰는 업무</th><th>용도</th><th>권한</th><th></th></tr></thead>
         <tbody id="sheetRows"></tbody>
       </table>
       <button type="button" id="addSheet" class="btn btn-ghost btn-small">+ 시트 추가</button>
       <p class="muted">처음 한 번은 구글 시트 연결 승인이 필요합니다 (비서실 폴더에서 claude → /mcp → Google Sheets).</p>
-    </section>
 
-    <section id="tabTemplates" class="tab-panel" hidden>
-      <p class="muted">양식 파일을 연결하면 앱이 비서실 templates 폴더로 복사해 둡니다(원본은 그대로). 에이전트는 이 양식의 서식을 그대로 두고 칸만 채워 output 폴더에 새 파일로 저장합니다.</p>
+      <h3 class="sub-title">📄 한글 양식</h3>
+      <p class="muted">연결한 양식은 비서실 templates 폴더에 복사해 둡니다. 양식이 바뀌면 [찾기]로 새 파일을 다시 고르고 저장하세요. 설명에 작성 요령(예: "추진실적은 날짜별로, 결재란 비움")을 적으면 비서가 따릅니다.</p>
       <table class="grid conn-table">
-        <thead><tr><th>이름</th><th>파일</th><th>쓰는 업무</th><th>설명</th><th></th></tr></thead>
+        <thead><tr><th>이름</th><th>파일</th><th>쓰는 업무</th><th>설명 · 작성 요령</th><th></th></tr></thead>
         <tbody id="templateRows"></tbody>
       </table>
       <div class="row-actions">
         <button type="button" id="addTemplate" class="btn btn-ghost btn-small">+ 양식 추가</button>
         <button type="button" id="openOutput" class="btn btn-ghost btn-small">작성한 문서 폴더 열기</button>
-      </div>
-    </section>
-
-    <section id="tabPerf" class="tab-panel" hidden>
-      <label class="field">실적 웹앱 주소 (…/exec)
-        <input id="setPerfUrl" type="url" placeholder="https://script.google.com/a/macros/…/exec">
-      </label>
-      <label class="field">실적 시트 주소 (저장 내역에서 고치러 갈 때)
-        <input id="setPerfSheetUrl" type="url" placeholder="https://docs.google.com/spreadsheets/d/…">
-      </label>
-      <label class="check"><input id="setPerfHidden" type="checkbox"> 창 없이 뒤에서 입력하기 (숨김 실행)</label>
-      <p class="muted">숨김 실행은 앱 전용 크롬에 기관 계정 로그인이 되어 있어야 합니다. 로그인이 필요하면 크롬 창이 자동으로 뜹니다. 미리 로그인해 두려면 아래 버튼을 누르세요.</p>
-      <div class="row-actions">
-        <button type="button" id="perfLogin" class="btn btn-ghost btn-small">로그인 창 열기</button>
-        <span id="perfLoginMsg" class="muted"></span>
       </div>
     </section>
 
@@ -357,6 +382,9 @@
       </div>
     </section>
 
+        </div>
+      </div>
+    </div>
     <p id="settingsMsg" class="muted"></p>
     <div class="dialog-actions">
       <button type="button" id="settingsCancel" class="btn btn-ghost">닫기</button>

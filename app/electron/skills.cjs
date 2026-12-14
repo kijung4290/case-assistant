@@ -59,6 +59,10 @@ function listSkills(officeDir) {
         order: Number.isFinite(app.order) ? app.order : 100,
         // 'claude-subscription': 구글 캘린더·시트(claude.ai 커넥터)가 필요해 Claude 구독 연결에서만 동작
         requires: app.requires === 'claude-subscription' ? 'claude-subscription' : '',
+        // 이 비서가 쓰는 웹앱 (설정 → 연결에 링크 칸이 생김). 예: {"label":"차량일지 웹앱","hint":"…"}
+        webapp: app.webapp && typeof app.webapp.label === 'string'
+          ? { label: app.webapp.label.slice(0, 40), hint: typeof app.webapp.hint === 'string' ? app.webapp.hint.slice(0, 120) : '' }
+          : null,
         // 전체 대화창에서 이 비서 대화창으로 넘길 때 보는 낱말
         keywords: Array.isArray(app.keywords) ? app.keywords.filter((k) => typeof k === 'string' && k.trim()).map((k) => k.trim().toLowerCase()).slice(0, 30) : [],
       };

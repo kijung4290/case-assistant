@@ -131,6 +131,9 @@ test('포토갤러리 기록: 명령줄로는 정해진 사유의 실패만, 등
   assert.throws(() => buildEntry({ skill: 'gallery-post', event: 'entered' }, config), /앱만/);
   assert.throws(() => buildEntry({ skill: 'gallery-post', event: 'failed', reason: '김장나눔 사진 3장' }, config), /다음 중 하나/);
   assert.throws(() => buildEntry({ skill: 'gallery-post', event: 'failed', reason: '등록 실패', session: '2026-12-09' }, config), /reason만/);
+  assert.equal(buildEntry({ skill: 'vehicle-log', event: 'failed', reason: '빠진 칸' }, config).runId.startsWith('V_failed_'), true);
+  assert.throws(() => buildEntry({ skill: 'vehicle-log', event: 'entered' }, config), /앱만/);
+  assert.throws(() => buildEntry({ skill: 'vehicle-log', event: 'failed', reason: '단구동 가정방문' }, config), /다음 중 하나/);
 });
 
 test('정리 스크립트: 포토갤러리 사진 폴더는 앱이 붙인 이름만', async () => {

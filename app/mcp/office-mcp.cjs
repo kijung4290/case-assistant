@@ -2,6 +2,7 @@
 // 도구를 실제로 실행하지 않고, 앱 본체(electron main)의 로컬 다리(bridge)로 넘긴다.
 //  - approve      : Claude Code의 권한 확인을 앱 화면의 [허용]/[거절] 창으로 받는다
 //  - perf_*       : 실적 입력 웹앱을 조작한다 (승인 없이 바로 저장, 저장 내역은 앱 화면에 남김)
+//  - vehicle_*    : 차량일지 웹앱(로그인 없는 공개 폼)에 운행 한 건을 채우고 제출한다
 'use strict';
 
 const http = require('node:http');
@@ -59,6 +60,43 @@ const TOOLS = [
     description: '방금 perf_fill로 채운 실적 한 건을 바로 저장한다(따로 묻지 않음). 채운 뒤 화면 값이 바뀌었으면 저장하지 않는다. 저장한 내역은 앱 화면에 남아 사용자가 나중에 시트에서 고친다.',
     inputSchema: { type: 'object', properties: {} },
     route: '/perf/save',
+  },
+  {
+    name: 'vehicle_open',
+    description: '차량일지(차량 운행 데이터 입력) 웹앱을 창 없는 크롬으로 연다. 로그인은 필요 없다.',
+    inputSchema: { type: 'object', properties: {} },
+    route: '/vehicle/open',
+  },
+  {
+    name: 'vehicle_options',
+    description: '차량일지 화면의 차량 목록과 앱 설정의 기본 운전원·기본 차량을 읽는다. 칸을 채우기 전에 반드시 먼저 부른다.',
+    inputSchema: { type: 'object', properties: {} },
+    route: '/vehicle/options',
+  },
+  {
+    name: 'vehicle_fill',
+    description: '운행 한 건을 차량일지 칸에 채운다. 제출하지 않는다. 차량은 vehicle_options 목록 값과 정확히 같아야 한다. 운전원·차량을 비우면 앱 설정의 기본값이 들어간다. 이전주행거리 칸은 늘 비워 둔다.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        vehicle: { type: 'string', description: '차량. vehicle_options의 vehicles 값 그대로 (예: "레이(3333)"). 비우면 설정의 기본 차량' },
+        driver: { type: 'string', description: '운전원 이름. 비우면 설정의 기본 운전원' },
+        purpose: { type: 'string', description: '용무 (예: "가정방문", "물품 전달"). 이용자 이름·연락처 금지' },
+        destination: { type: 'string', description: '목적지 (예: "단구동", "원주시청"). 상세 주소(번지·호수)는 쓰지 않는다' },
+        startTime: { type: 'string', description: '출발시간 YYYY-MM-DDTHH:MM' },
+        endTime: { type: 'string', description: '도착시간 YYYY-MM-DDTHH:MM' },
+        distance: { type: 'string', description: '주행거리 km. 사용자가 말한 정수 그대로' },
+        special: { type: 'string', description: '특이사항 (없으면 비움)' },
+      },
+      required: ['purpose', 'destination', 'startTime', 'endTime', 'distance'],
+    },
+    route: '/vehicle/fill',
+  },
+  {
+    name: 'vehicle_save',
+    description: '방금 vehicle_fill로 채운 운행 한 건을 차량일지에 제출한다. 설정 → 승인 방식의 "차량일지 제출"(기본: 자동)을 따른다. 채운 뒤 화면 값이 바뀌었으면 제출하지 않는다.',
+    inputSchema: { type: 'object', properties: {} },
+    route: '/vehicle/save',
   },
   {
     name: 'hope_status',

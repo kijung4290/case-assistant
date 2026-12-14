@@ -122,10 +122,10 @@ class PerfBrowser {
   }
 
   /** 로그인용으로 크롬 창을 보이게 띄워 웹앱을 연다 (로그인 후에는 다시 숨김으로 쓸 수 있음) */
-  async openForLogin() {
-    const url = String(this.opts.getUrl() || '').trim();
+  async openForLogin(urlOverride) {
+    const url = String(urlOverride || this.opts.getUrl() || '').trim();
     if (!/^https:\/\/script\.google\.com\//.test(url)) {
-      return { ok: false, text: '설정에 실적 웹앱 주소(https://script.google.com/…/exec)를 먼저 넣어 주세요.' };
+      return { ok: false, text: '설정 → 연결 → 웹앱에서 실적 입력 웹앱 링크(https://script.google.com/…/exec)를 먼저 넣어 주세요.' };
     }
     const page = await this.ensurePage(false);
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
@@ -148,27 +148,38 @@ class PerfBrowser {
     return null;
   }
 
-  async open() {
-    const url = String(this.opts.getUrl() || '').trim();
+  async open(urlOverride) {
+    const url = String(urlOverride || this.opts.getUrl() || '').trim();
     if (!/^https:\/\/script\.google\.com\//.test(url)) {
-      return { ok: false, text: '앱 설정에 실적 웹앱 주소(https://script.google.com/…/exec)를 먼저 넣어 주세요.' };
+      return { ok: false, text: '설정 → 연결 → 웹앱에 실적 입력 웹앱 링크가 없습니다. 사용자에게 링크를 넣어 달라고 안내하세요.' };
     }
     const page = await this.ensurePage();
     if (!page.url().startsWith(url)) await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
     if (/accounts\.google\.com/.test(page.url())) {
       // 숨김 실행 중 로그인이 필요하면 창을 보이게 다시 띄워 사용자가 로그인할 수 있게 한다
-      if (this.contextHidden) await this.openForLogin();
+      if (this.contextHidden) await this.openForLogin(url);
       else await page.bringToFront();
       return { ok: false, loginNeeded: true, text: '크롬 창에서 기관 구글 계정으로 로그인한 뒤 다시 요청해 주세요. (로그인은 처음 한 번만, 그 뒤로는 창 없이 처리합니다)' };
     }
     if (!this.contextHidden) await page.bringToFront();
     const frame = await this.findFrame(30000);
-    if (!frame) return { ok: false, text: '실적 입력 화면을 찾지 못했습니다. 웹앱 주소와 로그인 상태를 확인해 주세요.' };
+    if (!frame) return { ok: false, text: '실적 입력 화면을 찾지 못했습니다. 웹앱 링크가 바뀌었을 수 있으니 설정 → 연결 → 웹앱에서 링크와 로그인 상태를 확인해 주세요.' };
     this.frame = frame;
     await frame.click(SEL.tab);
     await frame.waitForFunction(() => !document.getElementById('workCategory').disabled, null, { timeout: 30000 });
     this.options = null;
     return { ok: true, text: '실적 입력 화면을 열었습니다.' };
+  }
+
+  /** 설정 → 연결의 [연결 확인]: 저장 전 링크로 실적 입력 화면이 열리는지만 본다 */
+  async check(url) {
+    const res = await this.open(url);
+    // 확인용으로 연 화면은 버린다 (실제 입력은 저장된 링크로 다시 연다)
+    this.frame = null;
+    this.options = null;
+    this.filled = null;
+    if (res.ok) return { ok: true, text: '실적 입력 화면이 열립니다.' };
+    return { ok: false, loginNeeded: !!res.loginNeeded, text: res.loginNeeded ? '로그인이 필요합니다. 뜬 크롬 창에서 기관 계정으로 로그인한 뒤 다시 확인해 주세요.' : res.text };
   }
 
   async ensureFrame() {
@@ -203,6 +214,7 @@ class PerfBrowser {
   }
 
   async fill(record) {
+    this.filled = null; // 채우기에 실패하면 앞 건이 남아 다시 저장되지 않게
     if (!this.opts.isAllowed()) return { ok: false, text: LOCKED_TEXT };
     const frame = await this.ensureFrame();
     if (!this.options) await this.readOptions();

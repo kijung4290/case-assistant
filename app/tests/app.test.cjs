@@ -48,8 +48,11 @@ test('claude 실행 인자: 구독·승인 도구·이어 쓰기', () => {
 test('스킬 목록: 비서실 폴더의 스킬이 버튼이 된다', () => {
   const skills = listSkills(OFFICE);
   const names = skills.map((s) => s.name);
-  assert.deepEqual(names, ['performance-entry', 'calendar-entry', 'attendance', 'form-fill', 'gallery-post', 'case-note']); // app.json order
+  assert.deepEqual(names, ['performance-entry', 'calendar-entry', 'attendance', 'form-fill', 'vehicle-log', 'gallery-post', 'case-note']); // app.json order
   assert.equal(skills[0].icon, '📊');
+  // 웹앱을 쓰는 비서는 app.json의 webapp으로 설정 → 연결에 링크 칸이 생긴다
+  assert.deepEqual(skills.filter((x) => x.webapp).map((x) => x.name), ['performance-entry', 'vehicle-log']);
+  assert.equal(skills.find((x) => x.name === 'calendar-entry').webapp, null);
   // 버튼을 누르면 보여 줄 사용 방법은 HELP.md 고정 글 (모든 업무에 있어야 함)
   for (const s of skills) assert.match(s.help, /^# /, `${s.name} HELP.md`);
   assert.ok(skills[0].help.includes('```'), '실적 입력 도움말에 예시가 있어야 함');
@@ -197,7 +200,7 @@ test('MCP 서버: 도구 목록, 승인 전달, 앱 연결이 끊기면 거절(f
       { id: 4, method: 'tools/call', params: { name: 'perf_fill', arguments: { participant: 'a', date: '2026-12-09', gender: '여성' } } },
     ]);
     assert.equal(init.result.serverInfo.name, 'office');
-    assert.deepEqual(list.result.tools.map((t) => t.name), ['approve', 'perf_open', 'perf_options', 'perf_fill', 'perf_save', 'hope_status', 'hope_wait_login', 'hope_fill_vacation', 'hope_fill_trip', 'hope_save', 'gallery_status', 'gallery_wait_login', 'gallery_fill', 'gallery_post']);
+    assert.deepEqual(list.result.tools.map((t) => t.name), ['approve', 'perf_open', 'perf_options', 'perf_fill', 'perf_save', 'vehicle_open', 'vehicle_options', 'vehicle_fill', 'vehicle_save', 'hope_status', 'hope_wait_login', 'hope_fill_vacation', 'hope_fill_trip', 'hope_save', 'gallery_status', 'gallery_wait_login', 'gallery_fill', 'gallery_post']);
     assert.deepEqual(JSON.parse(approve.result.content[0].text), { behavior: 'allow', updatedInput: { command: 'x' } });
     assert.equal(approveBody.tool_name, 'Bash');
     assert.equal(fill.result.isError, true);
@@ -221,6 +224,37 @@ test('포토갤러리 승인: 홈페이지 등록은 web_post, 기본값은 확�
   assert.equal(normalizePolicy({ web_post: 'yes' }).web_post, 'ask'); // 이상한 값도 확인으로
   assert.equal(normalizePolicy({ web_post: 'auto' }).web_post, 'auto'); // 사용자가 직접 고른 값은 따른다
   assert.equal(normalizePolicy({}).perf_save, 'auto'); // 다른 종류의 기본값은 그대로 자동
+});
+
+// ── 차량일지 ────────────────────────────────────────────────────
+test('차량일지 승인: 제출은 vehicle_save, 기본값은 자동', () => {
+  const { categorize, normalizePolicy, CATEGORIES } = require('../electron/approval-policy.cjs');
+  assert.equal(categorize('mcp__office__vehicle_save'), 'vehicle_save');
+  assert.equal(categorize('mcp__office__vehicle_fill'), 'other');
+  assert.ok(CATEGORIES.some((c) => c.key === 'vehicle_save'));
+  assert.equal(normalizePolicy({}).vehicle_save, 'auto');
+});
+
+test('차량일지 한 건 검사: 목록 차량·기본값·시간 순서·정수 거리·개인정보', () => {
+  const { validateTrip, toDatetimeLocal, isWebAppUrl } = require('../electron/vehicle-browser.cjs');
+  const options = { vehicles: ['아반떼(1111)', '레이(3333)', '아반떼(2222)'] };
+  const good = validateTrip({ purpose: ' 가정방문 ', destination: '단구동', startTime: '2026-12-14 9:05', endTime: '2026-12-14T10:30:00', distance: '1,204 km' }, options, { driver: '운전원', vehicle: '레이(3333)' });
+  assert.equal(good.ok, true, good.errors.join());
+  assert.deepEqual(good.record, { vehicle: '레이(3333)', driver: '운전원', purpose: '가정방문', destination: '단구동', startTime: '2026-12-14T09:05', endTime: '2026-12-14T10:30', distance: '1204', special: '' });
+  // 말한 값이 기본값보다 먼저
+  assert.equal(validateTrip({ ...good.record, vehicle: '아반떼(2222)', driver: '다른사람' }, options, { driver: '운전원', vehicle: '레이(3333)' }).record.driver, '다른사람');
+  const bad = validateTrip({ vehicle: '아반떼', purpose: '', destination: 'x', startTime: '2026-02-30T09:00', endTime: '2026-12-14T08:00', distance: '3.5', special: '010-1234-5678' }, options, {});
+  assert.equal(bad.ok, false);
+  for (const re of [/목록에 없습니다/, /운전원이 필요/, /용무 칸이 필요/, /출발시간/, /정수/, /휴대전화/]) assert.ok(bad.errors.some((e) => re.test(e)), re.source);
+  assert.ok(validateTrip({ ...good.record, startTime: '2026-12-14T11:00', endTime: '2026-12-14T10:00' }, options, {}).errors.some((e) => /빠릅니다/.test(e)));
+  for (const place of ['단구동 123-4', '무실동 12번지', '○○아파트 101동 202호', '단계로 12']) {
+    assert.ok(validateTrip({ ...good.record, destination: place }, options, {}).errors.some((e) => /상세 주소/.test(e)), place);
+  }
+  for (const place of ['단구동', '원주시청', '행구동 경로당', '2층 회의실']) assert.equal(validateTrip({ ...good.record, destination: place }, options, {}).ok, true, place);
+  assert.equal(toDatetimeLocal('2026-12-14 7:30'), '2026-12-14T07:30');
+  assert.equal(isWebAppUrl('https://script.google.com/macros/s/AKfy_cb-1/exec'), true);
+  assert.equal(isWebAppUrl('https://script.google.com/a/macros/example.or.kr/s/AKfy/exec?usp=sharing'), true);
+  assert.equal(isWebAppUrl('https://script.google.com.evil.kr/macros/s/x/exec'), false);
 });
 
 test('포토갤러리 글 정리: 팀명·사진 장수·확장자·위치·개인정보', () => {

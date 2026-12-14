@@ -11,13 +11,14 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const logFile = () => path.join(process.env.CASE_OFFICE_LOG_DIR || path.join(ROOT, 'logs'), 'runs.jsonl');
 const configFile = () => process.env.CASE_OFFICE_CONFIG || path.join(ROOT, 'config', 'office.json');
 
-export const SKILLS = ['weekly-plan', 'case-note', 'performance', 'gallery-post'];
+export const SKILLS = ['weekly-plan', 'case-note', 'performance', 'gallery-post', 'vehicle-log'];
 export const EVENTS = ['start', 'draft', 'confirmed', 'entered', 'cleaned', 'failed'];
 const FIELDS = ['skill', 'event', 'reason', 'code', 'session', 'week', 'missing', 'editRatio'];
 const DEFAULT_CODE_PATTERN = '^[A-Z]{1,3}-\\d{2,5}$';
 const REASON_MAX = 80;
 export const PERF_REASONS = ['웹앱 열기 실패', '로그인 필요', '기관 확인 전', '목록에 없는 값', '저장 실패', '저장 확인 불가'];
 export const GALLERY_REASONS = ['로그인 필요', '사진 없음', '채우기 실패', '등록 실패', '등록 확인 불가'];
+export const VEHICLE_REASONS = ['웹앱 열기 실패', '주소 설정 없음', '목록에 없는 값', '빠진 칸', '제출 실패', '제출 확인 불가'];
 
 // ── 날짜 (한국 시간, 서머타임 없음) ──────────────────────────────
 const KST_MS = 9 * 3600e3;
@@ -72,6 +73,12 @@ export function buildEntry(fields, config = loadConfig(), now = new Date()) {
     if (!GALLERY_REASONS.includes(String(fields.reason || '').trim())) throw new Error(`포토갤러리 실패 사유는 다음 중 하나입니다: ${GALLERY_REASONS.join(', ')}`);
     if (fields.code !== undefined || fields.session !== undefined || fields.week !== undefined || fields.missing !== undefined) throw new Error('gallery-post 기록에는 reason만 씁니다');
     entry.runId = `G_failed_${ymd(now)}`;
+  } else if (skill === 'vehicle-log') {
+    // 차량일지: 제출 기록은 앱이 직접 남긴다(날짜만). 여기서는 실패만, 정해진 사유로만 받는다
+    if (!failed) throw new Error('차량일지 제출 기록은 사례관리 비서실 앱만 남깁니다');
+    if (!VEHICLE_REASONS.includes(String(fields.reason || '').trim())) throw new Error(`차량일지 실패 사유는 다음 중 하나입니다: ${VEHICLE_REASONS.join(', ')}`);
+    if (fields.code !== undefined || fields.session !== undefined || fields.week !== undefined || fields.missing !== undefined) throw new Error('vehicle-log 기록에는 reason만 씁니다');
+    entry.runId = `V_failed_${ymd(now)}`;
   } else if (skill === 'performance') {
     // 실적 입력: 저장 기록은 앱이 직접 남긴다. 여기서는 실패만, 정해진 사유로만 받는다(자유 글에 실명이 들어가지 않도록)
     if (!failed) throw new Error('실적 저장 기록은 사례관리 비서실 앱만 남깁니다');

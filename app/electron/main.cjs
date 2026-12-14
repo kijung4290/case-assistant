@@ -13,6 +13,7 @@ const { listSkills, routeSkill } = require('./skills.cjs');
 const { ChatStore, titleFrom } = require('./chat-store.cjs');
 const appLock = require('./app-lock.cjs');
 const { PerfBrowser } = require('./perf-browser.cjs');
+const { VehicleBrowser, isWebAppUrl } = require('./vehicle-browser.cjs');
 const { HopeBrowser } = require('./hope-browser.cjs');
 const { GalleryBrowser, DEFAULT_TEAM } = require('./gallery-browser.cjs');
 const { savePhotos, attachmentLine, makeEncoder } = require('./photo-inbox.cjs');
@@ -29,6 +30,7 @@ const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
 let win = null;
 let bridge = null;
 let perf = null;
+let vehicle = null;
 let hope = null;
 let gallery = null;
 let web = null; // 휴대폰 웹 화면 (Tailscale 전용)
@@ -129,10 +131,14 @@ function loadSettings() {
   }
   return {
     officeDir: typeof saved.officeDir === 'string' && saved.officeDir ? saved.officeDir : defaultOfficeDir(),
-    perfUrl: typeof saved.perfUrl === 'string' ? saved.perfUrl : '',
+    // 설정 → 연결 → 웹앱: 비서(스킬 이름)마다 { 웹앱 링크, 결과 시트 링크 }.
+    // 예전 칸(perfUrl·perfSheetUrl·vehicle.url)은 읽어서 옮기고, 저장하면 새 칸에만 남는다
+    webapps: mergeWebapps(normalizeWebapps({
+      'performance-entry': { url: saved.perfUrl, sheet: saved.perfSheetUrl },
+      'vehicle-log': { url: saved.vehicle && saved.vehicle.url },
+    }), saved.webapps),
     claudePath: typeof saved.claudePath === 'string' ? saved.claudePath : '',
     model: MODELS.includes(saved.model) ? saved.model : '',
-    perfSheetUrl: typeof saved.perfSheetUrl === 'string' ? saved.perfSheetUrl : '',
     sheets: Array.isArray(saved.sheets) ? saved.sheets : [],
     templates: Array.isArray(saved.templates) ? saved.templates : [],
     schedules: Array.isArray(saved.schedules) ? saved.schedules : [],
@@ -153,7 +159,38 @@ function loadSettings() {
     ai: aiProvider.normalizeAi(saved.ai), // 설정 → AI 연결: 구독(기본) 또는 API 키 (키는 자격 증명 관리자에)
     remote: normalizeRemote(saved.remote), // 설정 → 휴대폰 연결: Tailscale 웹 화면 (기본 꺼짐)
     gallery: { team: saved.gallery && typeof saved.gallery.team === 'string' && saved.gallery.team.trim() ? saved.gallery.team.trim() : DEFAULT_TEAM },
+    vehicle: normalizeVehicle(saved.vehicle), // 차량일지: 기본 운전원·기본 차량 (링크는 webapps에)
   };
+}
+
+const isSheetUrl = (url) => /^https:\/\/docs\.google\.com\/spreadsheets\//.test(String(url || '').trim());
+const webappOf = (skill) => loadSettings().webapps[skill] || { url: '', sheet: '' };
+const cleanText = (s, max) => (typeof s === 'string' ? s.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, max) : '');
+
+function normalizeVehicle(raw) {
+  const v = raw && typeof raw === 'object' ? raw : {};
+  return { driver: cleanText(v.driver, 20), car: cleanText(v.car, 40) };
+}
+
+/** { 스킬 이름: { url: 웹앱 링크, sheet: 결과 시트 링크 } }. 글자 하나만 오면 웹앱 링크로 본다. 둘 다 비면 버린다 (모양 검사는 저장할 때) */
+function normalizeWebapps(raw) {
+  const out = {};
+  for (const [skill, v] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
+    const o = v && typeof v === 'object' ? v : { url: v };
+    const entry = { url: cleanText(o.url, 400), sheet: cleanText(o.sheet, 400) };
+    if (/^[a-z0-9-]{1,40}$/.test(skill) && (entry.url || entry.sheet)) out[skill] = entry;
+  }
+  return out;
+}
+
+/** 비서별로 칸 단위로 덮어쓴다 (보낸 칸만 바뀜. 빈 글자를 보내면 그 칸을 지움) */
+function mergeWebapps(cur, next) {
+  const out = { ...cur };
+  for (const [skill, v] of Object.entries(next && typeof next === 'object' ? next : {})) {
+    const change = v && typeof v === 'object' ? v : { url: v };
+    out[skill] = { ...(cur[skill] || {}), ...change };
+  }
+  return normalizeWebapps(out);
 }
 
 // ── 데이터 연결(구글 시트)·양식 연결(HWP 등) ──────────────────────────
@@ -172,10 +209,10 @@ function normalizeSheets(list) {
   const out = [];
   for (const raw of list) {
     const name = cleanName(raw && raw.name);
-    if (!name) throw new Error('데이터 연결: 시트 이름을 적어 주세요');
-    if (out.some((s) => s.name === name)) throw new Error(`데이터 연결: '${name}' 이름이 두 번 있습니다`);
+    if (!name) throw new Error('구글 시트: 시트 이름을 적어 주세요');
+    if (out.some((s) => s.name === name)) throw new Error(`구글 시트: '${name}' 이름이 두 번 있습니다`);
     const id = parseSheetId(raw.id);
-    if (!id) throw new Error(`데이터 연결: '${name}'의 시트 ID(또는 주소)가 올바르지 않습니다`);
+    if (!id) throw new Error(`구글 시트: '${name}'의 시트 ID(또는 주소)가 올바르지 않습니다`);
     const access = raw.access === 'write' ? 'write' : 'read';
     // 탭 이름(시트 안의 탭)과 쓰는 업무(예: case-note → 상담일지 탭에 입력)
     const tab = String(raw.tab || '').trim().replace(/[\\/?*[\]:]/g, '').slice(0, 50);
@@ -189,11 +226,11 @@ function normalizeTemplates(list) {
   const out = [];
   for (const raw of list) {
     const name = cleanName(raw && raw.name);
-    if (!name) throw new Error('양식 연결: 양식 이름을 적어 주세요');
-    if (out.some((t) => t.name === name)) throw new Error(`양식 연결: '${name}' 이름이 두 번 있습니다`);
+    if (!name) throw new Error('한글 양식: 양식 이름을 적어 주세요');
+    if (out.some((t) => t.name === name)) throw new Error(`한글 양식: '${name}' 이름이 두 번 있습니다`);
     const source = String(raw.source || '').trim();
     const ext = path.extname(source).toLowerCase();
-    if (!TEMPLATE_EXTS.includes(ext)) throw new Error(`양식 연결: '${name}'은 ${TEMPLATE_EXTS.join('·')} 파일만 쓸 수 있습니다`);
+    if (!TEMPLATE_EXTS.includes(ext)) throw new Error(`한글 양식: '${name}'은 ${TEMPLATE_EXTS.join('·')} 파일만 쓸 수 있습니다`);
     out.push({ name, source, ext, skill: String(raw.skill || '').trim().slice(0, 40), purpose: String(raw.purpose || '').trim().slice(0, 200) });
   }
   return out;
@@ -239,10 +276,10 @@ function saveSettings(next) {
   const cur = loadSettings();
   const merged = {
     officeDir: typeof next.officeDir === 'string' && next.officeDir.trim() ? next.officeDir.trim() : cur.officeDir,
-    perfUrl: typeof next.perfUrl === 'string' ? next.perfUrl.trim() : cur.perfUrl,
+    // 화면은 카드마다 { url, sheet }를 보낸다(비운 칸 = 지움). 한 비서·한 칸만 보내면 그것만 바꾼다
+    webapps: next.webapps && typeof next.webapps === 'object' ? mergeWebapps(cur.webapps, next.webapps) : cur.webapps,
     claudePath: typeof next.claudePath === 'string' ? next.claudePath.trim() : cur.claudePath,
     model: typeof next.model === 'string' ? next.model : cur.model,
-    perfSheetUrl: typeof next.perfSheetUrl === 'string' ? next.perfSheetUrl.trim() : cur.perfSheetUrl,
     sheets: Array.isArray(next.sheets) ? normalizeSheets(next.sheets) : cur.sheets,
     templates: Array.isArray(next.templates) ? normalizeTemplates(next.templates) : cur.templates,
     schedules: Array.isArray(next.schedules) ? normalizeSchedules(next.schedules, MODELS) : cur.schedules,
@@ -262,17 +299,21 @@ function saveSettings(next) {
     // 연결한 기기 목록은 화면에서 덮어쓰지 않는다 (켜기·포트만)
     remote: next.remote && typeof next.remote === 'object' ? normalizeRemote({ ...next.remote, devices: cur.remote.devices }) : cur.remote,
     gallery: { team: next.gallery && typeof next.gallery.team === 'string' ? next.gallery.team.trim().replace(/^\[|\]$/g, '').slice(0, 20) || DEFAULT_TEAM : cur.gallery.team },
+    vehicle: next.vehicle && typeof next.vehicle === 'object' ? normalizeVehicle({ ...cur.vehicle, ...next.vehicle }) : cur.vehicle,
   };
+  for (const [skill, w] of Object.entries(merged.webapps)) {
+    const label = ((listSkills(merged.officeDir).find((s) => s.name === skill) || {}).webapp || {}).label || skill;
+    if (w.url && !isWebAppUrl(w.url)) {
+      throw new Error(`${label} 링크는 https://script.google.com/…/exec 모양이어야 합니다 (웹앱 배포 링크를 그대로 붙여 넣어 주세요)`);
+    }
+    if (w.sheet && !isSheetUrl(w.sheet)) {
+      throw new Error(`${label}의 결과 시트 링크는 https://docs.google.com/spreadsheets/ 으로 시작해야 합니다`);
+    }
+  }
   if (!(Number.isInteger(merged.hopePort) && merged.hopePort > 1024 && merged.hopePort < 65536)) throw new Error('희망이음 디버깅 포트는 1025~65535 사이 숫자입니다');
   if (!MODELS.includes(merged.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
   const aiErrors = aiProvider.checkAi(merged.ai);
   if (aiErrors.length) throw new Error(aiErrors.join(' / '));
-  if (merged.perfSheetUrl && !/^https:\/\/docs\.google\.com\/spreadsheets\//.test(merged.perfSheetUrl)) {
-    throw new Error('실적 시트 주소는 https://docs.google.com/spreadsheets/ 으로 시작해야 합니다');
-  }
-  if (merged.perfUrl && !/^https:\/\/script\.google\.com\//.test(merged.perfUrl)) {
-    throw new Error('실적 웹앱 주소는 https://script.google.com/ 으로 시작해야 합니다');
-  }
   fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
   fs.writeFileSync(settingsFile(), JSON.stringify(merged, null, 2));
   let warnings = [];
@@ -381,6 +422,38 @@ function perfRoute(fn) {
   };
 }
 
+// 설정 → 연결의 [연결 확인]을 처리할 비서별 브라우저. 웹앱 비서를 새로 만들면 여기에 한 줄 더한다
+function webappBrowser(skill) {
+  return { 'performance-entry': perf, 'vehicle-log': vehicle }[skill] || null;
+}
+
+function vehicleRoute(fn) {
+  return async (body) => {
+    try {
+      return await fn(body || {});
+    } catch (err) {
+      return { ok: false, text: `차량일지 웹앱 조작 중 문제가 생겼습니다: ${err.message}` };
+    }
+  };
+}
+
+// 차량일지를 제출하면 대화창에 한 줄 남기고, 실행 기록에는 날짜만 남긴다(용무·목적지는 남기지 않음)
+function onVehicleSaved(values, status) {
+  const when = `${String(values.startTime || '').replace('T', ' ')}~${String(values.endTime || '').slice(11)}`;
+  sendEvent({ kind: 'notice', text: status === 'saved' ? `🚗 차량일지 제출: ${values.vehicle} ${when}` : `⚠️ 차량일지 제출 결과 확인 불가: ${values.vehicle} ${when} (시트에서 확인 필요)` });
+  if (status !== 'saved') return;
+  try {
+    const date = String(values.startTime || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    const at = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 19) + '+09:00';
+    const file = path.join(loadSettings().officeDir, 'logs', 'runs.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify({ at, skill: 'vehicle-log', event: 'entered', session: date, runId: `V_${date}`, source: 'app' }) + '\n');
+  } catch (err) {
+    console.error('차량일지 기록 실패:', err.message);
+  }
+}
+
 function hopeRoute(fn) {
   return async (body) => {
     try {
@@ -473,6 +546,10 @@ function routes() {
     '/perf/options': perfRoute(() => perf.exclusive(() => perf.readOptions())),
     '/perf/fill': perfRoute((b) => perf.exclusive(() => perf.fill(b))),
     '/perf/save': perfRoute(() => perf.exclusive(() => perf.save())),
+    '/vehicle/open': vehicleRoute(() => vehicle.exclusive(() => vehicle.open())),
+    '/vehicle/options': vehicleRoute(() => vehicle.exclusive(() => vehicle.readOptions())),
+    '/vehicle/fill': vehicleRoute((b) => vehicle.exclusive(() => vehicle.fill(b))),
+    '/vehicle/save': vehicleRoute(() => vehicle.exclusive(() => vehicle.save())),
     '/hope/status': hopeRoute(() => hope.exclusive(() => hope.status())),
     '/hope/wait_login': hopeRoute((b) => hope.exclusive(() => hope.waitLogin(b.waitSeconds))),
     '/hope/fill_vacation': hopeRoute((b) => hope.exclusive(() => hope.fillVacation(b))),
@@ -1119,7 +1196,7 @@ async function webCall(method, args) {
       return listSkills(loadSettings().officeDir);
     case 'getSettings': {
       const s = loadSettings();
-      return { model: s.model, names: s.names, ai: { provider: s.ai.provider, model: s.ai.model }, perfSheetUrl: s.perfSheetUrl, themeMode: themeMode(), web: true };
+      return { model: s.model, names: s.names, ai: { provider: s.ai.provider, model: s.ai.model }, perfSheetUrl: (s.webapps['performance-entry'] || {}).sheet || '', themeMode: themeMode(), web: true };
     }
     case 'setModel':
       if (!MODELS.includes(a.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
@@ -1456,6 +1533,16 @@ function registerIpc() {
       return { ok: false, text: `크롬을 열지 못했습니다: ${err.message}` };
     }
   });
+  ipcMain.handle('webapp:check', async (_e, skill, url) => {
+    const target = webappBrowser(String(skill || ''));
+    if (!target) return { ok: false, text: '이 비서는 연결 확인을 아직 지원하지 않습니다. 링크만 저장해 두세요.' };
+    if (!isWebAppUrl(url)) return { ok: false, text: '링크 모양이 다릅니다. https://script.google.com/…/exec 를 그대로 붙여 넣어 주세요.' };
+    try {
+      return await target.exclusive(() => target.check(String(url).trim()));
+    } catch (err) {
+      return { ok: false, text: `확인하지 못했습니다: ${err.message}` };
+    }
+  });
   ipcMain.handle('perf:login', async () => {
     try {
       return await perf.exclusive(() => perf.openForLogin());
@@ -1469,9 +1556,10 @@ function registerIpc() {
     return true;
   });
   ipcMain.handle('office:open', () => shell.openPath(loadSettings().officeDir));
-  ipcMain.handle('sheet:open', () => {
-    const url = loadSettings().perfSheetUrl;
-    if (!/^https:\/\/docs\.google\.com\/spreadsheets\//.test(url)) return false;
+  // 웹앱 비서의 결과 시트 열기. 설정 화면에서는 저장 전 링크(typed)로도 연다. 구글 시트 주소만 연다
+  ipcMain.handle('sheet:open', (_e, skill, typed) => {
+    const url = typeof typed === 'string' && typed.trim() ? typed.trim() : webappOf(typeof skill === 'string' && skill ? skill : 'performance-entry').sheet;
+    if (!isSheetUrl(url)) return false;
     shell.openExternal(url);
     return true;
   });
@@ -1568,12 +1656,22 @@ app.whenReady().then(async () => {
   writeMcpConfig();
   perf = new PerfBrowser({
     profileDir: path.join(app.getPath('userData'), 'chrome-profile'),
-    getUrl: () => loadSettings().perfUrl,
+    getUrl: () => webappOf('performance-entry').url,
     isAllowed: perfAllowed,
     isHidden: () => loadSettings().perfHidden,
     saveMode: () => loadSettings().approvals.perf_save,
     requestSaveApproval: (info) => askApproval({ kind: 'perf_save', ...info }),
     onSaved: onPerformanceSaved,
+  });
+  vehicle = new VehicleBrowser({
+    getUrl: () => webappOf('vehicle-log').url,
+    getDefaults: () => {
+      const v = loadSettings().vehicle;
+      return { driver: v.driver, vehicle: v.car };
+    },
+    saveMode: () => loadSettings().approvals.vehicle_save,
+    requestSaveApproval: (info) => askApproval({ kind: 'record_save', ...info }),
+    onSaved: onVehicleSaved,
   });
   hope = new HopeBrowser({
     getPort: () => loadSettings().hopePort,
@@ -1642,6 +1740,7 @@ app.on('before-quit', () => {
   saveChatNow();
   if (!keepHistory()) forgetSessions();
   if (perf) perf.close();
+  if (vehicle) vehicle.close();
   if (hope) hope.close(); // 연결만 끊고 크롬(로그인)은 그대로 둔다
   if (gallery) gallery.close();
   if (web) web.stop();

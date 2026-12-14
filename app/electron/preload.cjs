@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('office', {
   openOutputFolder: () => ipcRenderer.invoke('output:open'),
   runScheduleNow: (id) => ipcRenderer.invoke('schedule:run-now', String(id)),
   perfLogin: () => ipcRenderer.invoke('perf:login'),
+  webappCheck: (skill, url) => ipcRenderer.invoke('webapp:check', skill, url),
   hopeLogin: () => ipcRenderer.invoke('hope:login'),
   galleryLogin: () => ipcRenderer.invoke('gallery:login'),
   galleryAccount: () => ipcRenderer.invoke('gallery:account'),
@@ -65,5 +66,5 @@ contextBridge.exposeInMainWorld('office', {
   remoteRemoveDevice: (id) => ipcRenderer.invoke('remote:remove-device', String(id)),
   remoteRemoveAll: () => ipcRenderer.invoke('remote:remove-all'),
   onPerfSaved: (cb) => subscribe('perf:saved', cb),
-  openSheet: () => ipcRenderer.invoke('sheet:open'),
+  openSheet: (skill, url) => ipcRenderer.invoke('sheet:open', skill, url),
 });

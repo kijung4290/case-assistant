@@ -107,6 +107,7 @@
     openOutputFolder: onlyOnPc,
     runScheduleNow: onlyOnPc,
     perfLogin: onlyOnPc,
+    webappCheck: onlyOnPc,
     hopeLogin: onlyOnPc,
     galleryLogin: onlyOnPc,
     galleryAccount: onlyOnPc,

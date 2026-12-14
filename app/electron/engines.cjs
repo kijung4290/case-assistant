@@ -3,7 +3,7 @@
 // - Gemini CLI: Google 계정 로그인 또는 Gemini API 키
 // 화면에는 Claude Code와 같은 사건(session·text·tool·tool_result·done)으로 바꿔 보낸다(AgentRun과 같은 모양).
 // 이 엔진들은 .claude/skills·settings.json(허용·차단)·훅을 모르므로, 첫 요청 앞에 비서실 지침을 붙이고
-// 저장·등록 같은 중요한 일의 승인은 앱 쪽 도구(perf_save·hope_save·gallery_post)가 그대로 지킨다.
+// 저장·등록 같은 중요한 일의 승인은 앱 쪽 도구(perf_save·vehicle_save·hope_save·gallery_post)가 그대로 지킨다.
 'use strict';
 
 const { spawn, execFileSync } = require('node:child_process');
@@ -194,7 +194,7 @@ function parseGeminiLine(line, state = {}) {
       const raw = String(j.tool_name || '');
       // MCP 도구는 이름만 오거나 'office__perf_fill' 꼴일 수 있다 → Claude 이름으로 맞춰 진행 문구를 고른다
       const m = /^(?:mcp_)?(office|kordoc)(?:__|_)(.+)$/.exec(raw);
-      const name = m ? `mcp__${m[1]}__${m[2]}` : /^(perf_|hope_|gallery_)/.test(raw) ? `mcp__office__${raw}` : raw === 'run_shell_command' ? 'Bash' : raw;
+      const name = m ? `mcp__${m[1]}__${m[2]}` : /^(perf_|vehicle_|hope_|gallery_)/.test(raw) ? `mcp__office__${raw}` : raw === 'run_shell_command' ? 'Bash' : raw;
       const input = raw === 'run_shell_command' ? { command: j.parameters && j.parameters.command } : j.parameters;
       return [...flush(), { kind: 'tool', id: j.tool_id, name, label: toolLabel(name, input) }];
     }

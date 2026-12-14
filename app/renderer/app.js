@@ -594,8 +594,15 @@ $('openFolder').addEventListener('click', () => window.office.openOfficeFolder()
 // ── 설정 ────────────────────────────────────────────────────────
 document.querySelectorAll('#settings .tab').forEach((tab) => {
   tab.addEventListener('click', () => {
-    document.querySelectorAll('#settings .tab').forEach((t) => t.classList.toggle('active', t === tab));
+    document.querySelectorAll('#settings .tab').forEach((t) => {
+      t.classList.toggle('active', t === tab);
+      t.setAttribute('aria-selected', String(t === tab));
+    });
     document.querySelectorAll('#settings .tab-panel').forEach((p) => { p.hidden = p.id !== tab.dataset.tab; });
+    // 오른쪽 위 제목·한 줄 설명
+    $('settingsTitle').textContent = tab.dataset.title || tab.textContent.trim();
+    $('settingsDesc').textContent = tab.dataset.desc || '';
+    document.querySelector('#settings .settings-panels').scrollTop = 0;
   });
 });
 
@@ -669,6 +676,113 @@ function addTemplateRow(t = {}) {
   const cells = [input(t.name, '예: 주간업무일지'), fileCell, skill, input(t.purpose, '예: 매주 금요일 제출'), removeButton(tr)];
   cells.forEach((c) => { const td = el('td'); td.appendChild(c); tr.appendChild(td); });
   $('templateRows').appendChild(tr);
+}
+
+// ── 연결 → 웹앱: app.json에 webapp을 적은 비서마다 카드 하나 (링크 + 연결 확인 + 비서별 추가 칸) ──
+function renderWebappCards(webapps) {
+  const box = $('webappCards');
+  // 다시 열 때 카드를 새로 만들므로, 비서별 추가 칸을 먼저 원래 자리로 되돌린다
+  document.querySelectorAll('.webapp-extra').forEach((x) => { x.hidden = true; $('tabConnect').appendChild(x); });
+  box.textContent = '';
+  for (const s of state.skills.filter((k) => k.webapp)) {
+    const card = el('div', 'conn-card');
+    card.dataset.skill = s.name;
+    const head = el('div', 'conn-card-head');
+    head.appendChild(el('span', 'conn-card-title', `${s.icon} ${s.label}`));
+    const badge = el('span', 'conn-state');
+    head.appendChild(badge);
+    card.appendChild(head);
+    if (s.webapp.hint) card.appendChild(el('p', 'muted conn-hint', s.webapp.hint));
+    const row = el('div', 'row');
+    const url = el('input', 'webapp-url');
+    url.type = 'url';
+    url.placeholder = 'https://script.google.com/…/exec';
+    const saved = webapps[s.name] || {};
+    url.value = typeof saved === 'string' ? saved : saved.url || '';
+    url.setAttribute('aria-label', `${s.webapp.label} 링크`);
+    const check = el('button', 'btn btn-ghost btn-small', '연결 확인');
+    check.type = 'button';
+    row.appendChild(el('span', 'conn-label', '웹앱'));
+    row.appendChild(url);
+    row.appendChild(check);
+    card.appendChild(row);
+    const msg = el('p', 'muted conn-msg');
+    msg.setAttribute('aria-live', 'polite');
+    card.appendChild(msg);
+    // 결과 시트: 웹앱이 저장하는 구글 시트. 잘못 들어간 건을 사람이 고치러 갈 때 연다
+    const sheetRow = el('div', 'row');
+    const sheet = el('input', 'webapp-sheet');
+    sheet.type = 'url';
+    sheet.placeholder = '결과 시트 링크 https://docs.google.com/spreadsheets/d/… (고치러 갈 때)';
+    sheet.value = (saved && saved.sheet) || '';
+    sheet.setAttribute('aria-label', `${s.label} 결과 시트 링크`);
+    const openSheet = el('button', 'btn btn-ghost btn-small', '시트 열기');
+    openSheet.type = 'button';
+    openSheet.addEventListener('click', async () => {
+      const ok = await window.office.openSheet(s.name, sheet.value.trim());
+      msg.textContent = ok ? '' : '결과 시트 링크(https://docs.google.com/spreadsheets/…)를 먼저 넣어 주세요.';
+    });
+    sheetRow.appendChild(el('span', 'conn-label', '시트'));
+    sheetRow.appendChild(sheet);
+    sheetRow.appendChild(openSheet);
+    card.appendChild(sheetRow);
+    const extra = document.querySelector(`.webapp-extra[data-for="${s.name}"]`);
+    if (extra) {
+      extra.hidden = false;
+      card.appendChild(extra);
+    }
+    // 표시: 링크 없음(경고) · 링크 있음 · 연결 확인 결과(✅ / ⚠️)
+    const paint = (checked) => {
+      const has = !!url.value.trim();
+      let tone = has ? '' : 'warn';
+      if (checked === true) tone = 'ok';
+      if (checked === false) tone = 'warn';
+      badge.textContent = { ok: '✅ 연결됨', warn: has ? '⚠️ 확인 필요' : '⚠️ 링크 없음' }[tone] || '링크 있음';
+      badge.className = `conn-state ${tone}`.trim();
+      updateConnectBadge();
+    };
+    url.addEventListener('input', () => { msg.textContent = ''; paint(); });
+    check.addEventListener('click', async () => {
+      msg.textContent = '확인하는 중… (최대 30초)';
+      check.disabled = true;
+      try {
+        const r = await window.office.webappCheck(s.name, url.value);
+        msg.textContent = r.text;
+        paint(!!r.ok);
+        if (Array.isArray(r.vehicles)) fillVehicleList(r.vehicles);
+      } catch (err) {
+        msg.textContent = cleanError(err);
+      } finally {
+        check.disabled = false;
+      }
+    });
+    box.appendChild(card);
+    paint();
+  }
+  if (!box.children.length) box.appendChild(el('p', 'muted', '웹앱을 쓰는 비서가 아직 없습니다.'));
+}
+
+function collectWebapps() {
+  const out = {};
+  $('webappCards').querySelectorAll('.conn-card').forEach((c) => {
+    out[c.dataset.skill] = { url: c.querySelector('.webapp-url').value.trim(), sheet: c.querySelector('.webapp-sheet').value.trim() };
+  });
+  return out;
+}
+
+// 링크가 빈 웹앱이 있으면 왼쪽 '연결' 메뉴에 ! 표시
+function updateConnectBadge() {
+  $('connectBadge').hidden = !Array.from($('webappCards').querySelectorAll('.webapp-url')).some((i) => !i.value.trim());
+}
+
+function fillVehicleList(vehicles) {
+  const list = $('vehicleCarList');
+  list.textContent = '';
+  for (const v of vehicles) {
+    const o = el('option');
+    o.value = v;
+    list.appendChild(o);
+  }
 }
 
 // 이름이나 대상(시트 주소·파일)을 하나라도 적은 줄만 저장한다 (빈 줄은 버림)
@@ -843,9 +957,10 @@ $('galleryLogin').addEventListener('click', async () => {
 });
 $('perfLogin').addEventListener('click', async () => {
   $('perfLoginMsg').textContent = '여는 중…';
-  // 방금 고친 주소로 열 수 있게 주소만 먼저 저장한다
+  // 방금 고친 링크로 열 수 있게 실적 링크만 먼저 저장한다
+  const card = document.querySelector('.conn-card[data-skill="performance-entry"] .webapp-url');
   try {
-    await window.office.saveSettings({ perfUrl: $('setPerfUrl').value });
+    await window.office.saveSettings({ webapps: { 'performance-entry': { url: card ? card.value.trim() : '' } } });
   } catch (err) {
     $('perfLoginMsg').textContent = cleanError(err);
     return;
@@ -862,8 +977,6 @@ $('openOutput').addEventListener('click', () => window.office.openOutputFolder()
 $('openSettings').addEventListener('click', async () => {
   const s = await window.office.getSettings();
   $('setModel').value = s.model || '';
-  $('setPerfUrl').value = s.perfUrl;
-  $('setPerfSheetUrl').value = s.perfSheetUrl || '';
   $('setPerfHidden').checked = s.perfHidden !== false;
   $('setAutoUpdate').value = s.autoUpdate || 'idle';
   $('setDeskPet').checked = s.deskPet !== false;
@@ -896,6 +1009,9 @@ $('openSettings').addEventListener('click', async () => {
   $('perfLoginMsg').textContent = '';
   $('setOfficeDir').value = s.officeDir;
   $('setClaudePath').value = s.claudePath;
+  renderWebappCards(s.webapps || {});
+  $('setVehicleDriver').value = (s.vehicle && s.vehicle.driver) || '';
+  $('setVehicleCar').value = (s.vehicle && s.vehicle.car) || '';
   $('sheetRows').textContent = '';
   (s.sheets || []).forEach(addSheetRow);
   $('templateRows').textContent = '';
@@ -914,8 +1030,8 @@ $('settingsSave').addEventListener('click', async () => {
   try {
     const saved = await window.office.saveSettings({
       model: $('setModel').value,
-      perfUrl: $('setPerfUrl').value,
-      perfSheetUrl: $('setPerfSheetUrl').value,
+      webapps: collectWebapps(),
+      vehicle: { driver: $('setVehicleDriver').value, car: $('setVehicleCar').value },
       perfHidden: $('setPerfHidden').checked,
       autoUpdate: $('setAutoUpdate').value,
       deskPet: $('setDeskPet').checked,
