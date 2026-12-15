@@ -8,7 +8,8 @@ html.web body { padding-top: 0; height: 100dvh; }
 html.web #openSettings,
 html.web #openFolder,
 html.web #updateBar,
-html.web #savedOpen { display: none !important; }
+html.web .only-pc { display: none !important; }
+html:not(.web) .only-web { display: none !important; }
 
 /* 연결이 끊기면 위에 띠를 보여 준다 */
 html.web.offline body::before {

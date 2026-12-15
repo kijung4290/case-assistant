@@ -477,6 +477,9 @@ test('휴대폰 웹: 코드로 연결, 열쇠 없으면 거절, 웹에서 못 �
     const bad = await (await post('/api/call', { method: 'saveSettings' }, { cookie })).json();
     assert.equal(bad.ok, false);
     assert.equal((await fetch(`${base}/../electron/main.cjs`, { headers: { cookie } })).status, 404);
+    // 작성한 문서 내려받기: 앱 본체가 주지 않는 이름은 404, 쿠키가 없으면 401
+    assert.equal((await fetch(`${base}/api/file?name=${encodeURIComponent('../config/office.json')}`, { headers: { cookie } })).status, 404);
+    assert.equal((await fetch(`${base}/api/file?name=a.hwp`)).status, 401);
     // fetch는 Host 머리글을 못 바꾸므로 http(s)로 직접 (다른 이름으로 들어온 요청은 거절)
     const spoofed = await new Promise((resolve, reject) => {
       const opts = { host: ip, port, path: '/index.html', headers: { cookie, host: 'evil.example' } };
@@ -765,4 +768,32 @@ test('휴대폰 https: tailscale cert 출력에서 인증서 묶음과 키를 �
   assert.equal(r.key, `${k}\n`);
   assert.equal(splitPem(c1), null); // 키가 없으면 https로 열지 않는다
   assert.equal(splitPem('error: cert access denied'), null);
+});
+
+// ── 바탕화면 캐릭터 말 걸기 ─────────────────────────────────────────
+test('캐릭터 말 걸기: 밤에는 조용히, 시간대·비서에 맞는 말, 최근 말은 되풀이하지 않음', () => {
+  const { pickLine, timeLines, normalizePetTalk, nextDelayMs } = require('../electron/pet-talk.cjs');
+  const at = (y, m, d, h, min = 0) => new Date(y, m - 1, d, h, min);
+  assert.equal(pickLine({ now: at(2026, 12, 15, 22) }), null); // 밤 10시
+  assert.equal(pickLine({ now: at(2026, 12, 15, 6) }), null); // 아침 6시
+  assert.ok(pickLine({ now: at(2026, 12, 15, 22), force: true })); // "한마디 해 줘"는 밤에도
+  assert.ok(timeLines(at(2026, 12, 15, 12)).some((l) => /점심/.test(l))); // 화요일 점심
+  assert.ok(timeLines(at(2026, 12, 18, 15)).some((l) => /주간업무일지/.test(l))); // 금요일 오후
+  assert.ok(!timeLines(at(2026, 12, 19, 17, 30)).some((l) => /실적/.test(l))); // 토요일엔 실적 알림 없음
+  // 차량일지 대화창이면 그 비서 말이 나올 수 있다
+  const lines = new Set();
+  for (let i = 0; i < 300; i += 1) lines.add(pickLine({ now: at(2026, 12, 15, 10, 30), agent: 'vehicle-log', voice: { enabled: true, hotkey: 'Ctrl+Alt+Space' } }));
+  assert.ok([...lines].some((l) => /km|차량일지/.test(l)));
+  assert.ok([...lines].some((l) => /Ctrl\+Alt\+Space/.test(l)));
+  // 최근에 한 말은 빼고 고른다
+  const all = [...lines];
+  const recent = all.slice(0, all.length - 1);
+  const left = all[all.length - 1];
+  const r = () => 0; // 항상 첫 후보
+  const picked = pickLine({ now: at(2026, 12, 15, 10, 30), agent: 'vehicle-log', voice: { enabled: true, hotkey: 'Ctrl+Alt+Space' }, recent, random: r });
+  assert.ok(!recent.includes(picked) || picked === left);
+  assert.deepEqual(normalizePetTalk({}), { enabled: true, freq: 'normal' });
+  assert.deepEqual(normalizePetTalk({ enabled: false, freq: 'x' }), { enabled: false, freq: 'normal' });
+  assert.equal(nextDelayMs('often', () => 0), 3 * 60000);
+  assert.equal(nextDelayMs('rare', () => 1), 60 * 60000);
 });

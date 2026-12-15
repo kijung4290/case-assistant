@@ -87,7 +87,83 @@ function setAgent(skill) {
   $('thinkingAvatar').replaceChildren(renderSprite(state.agent, 22));
   document.documentElement.style.setProperty('--agent', ch.body);
   document.querySelectorAll('.skill').forEach((b) => b.classList.toggle('active', b.dataset.name === state.agent));
+  updateSheetBtn();
 }
+
+// ── 결과 시트 (웹앱 비서가 저장하는 구글 시트) ─────────────────────────
+state.sheetLinks = {};
+async function refreshSheetLinks() {
+  try {
+    state.sheetLinks = (await window.office.sheetLinks()) || {};
+  } catch {
+    state.sheetLinks = {};
+  }
+  updateSheetBtn();
+}
+function updateSheetBtn() {
+  $('sheetBtn').hidden = !(state.agent && state.sheetLinks[state.agent]);
+}
+// 휴대폰은 누른 순간에 새 탭을 열어야 막히지 않으므로 기다리지 않고 바로 부른다
+function openSheetFor(skill) {
+  const opened = window.office.openSheet(skill);
+  Promise.resolve(opened).then((ok) => {
+    if (ok === false) addMessage('system', '결과 시트 링크가 없습니다. PC 설정 → 연결에서 그 비서 카드의 결과 시트 링크를 넣어 주세요.');
+  });
+}
+$('sheetBtn').addEventListener('click', () => openSheetFor(state.agent));
+
+// ── 작성한 문서 (output 폴더) ──────────────────────────────────────
+const sizeText = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+// PC는 [열기](한글로 바로), 휴대폰은 [내려받기] 링크
+function docAction(name) {
+  const url = window.office.docUrl(name);
+  if (url) {
+    const a = el('a', 'btn btn-ghost btn-small', '내려받기');
+    a.href = url;
+    a.setAttribute('download', name);
+    return a;
+  }
+  const b = el('button', 'btn btn-ghost btn-small', '열기');
+  b.type = 'button';
+  b.addEventListener('click', async () => {
+    try {
+      await window.office.openDoc(name);
+    } catch (err) {
+      addMessage('error', cleanError(err));
+    }
+  });
+  return b;
+}
+function addDocMessage(ev) {
+  const node = el('div', 'msg msg-system doc-line');
+  node.appendChild(el('span', '', `📄 문서를 만들었습니다: ${ev.name} (${sizeText(ev.size || 0)})`));
+  node.appendChild(docAction(ev.name));
+  $('messages').appendChild(node);
+  syncHero();
+  scrollDown();
+}
+$('openDocs').addEventListener('click', async () => {
+  const list = $('docList');
+  list.textContent = '';
+  let docs = [];
+  try {
+    docs = await window.office.listDocs();
+  } catch (err) {
+    list.appendChild(el('li', 'muted', cleanError(err)));
+  }
+  if (!docs.length && !list.children.length) list.appendChild(el('li', 'muted', '아직 작성한 문서가 없습니다.'));
+  for (const d of docs) {
+    const li = el('li', 'doc-item');
+    const meta = el('span', 'doc-meta');
+    meta.appendChild(el('span', 'doc-name', d.name));
+    meta.appendChild(el('span', 'muted doc-sub', `${new Date(d.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${sizeText(d.size)}`));
+    li.append(meta, docAction(d.name));
+    list.appendChild(li);
+  }
+  $('docs').showModal();
+});
+$('docsClose').addEventListener('click', () => $('docs').close());
+$('docsFolder').addEventListener('click', () => window.office.openOutputFolder());
 
 function setBusy(busy) {
   state.busy = busy;
@@ -409,7 +485,15 @@ window.office.onEvent((ev) => {
     addMessage('system', `⏰ 예약 실행: ${ev.name} (${ev.when})`);
     setBusy(true);
   } else if (ev.kind === 'notice') {
-    addMessage('system', ev.text);
+    const node = addMessage('system', ev.text);
+    if (ev.sheetSkill && state.sheetLinks[ev.sheetSkill]) {
+      const b = el('button', 'btn btn-ghost btn-small notice-action', '📗 시트 열기');
+      b.type = 'button';
+      b.addEventListener('click', () => openSheetFor(ev.sheetSkill));
+      node.appendChild(b);
+    }
+  } else if (ev.kind === 'document') {
+    addDocMessage(ev);
   } else if (ev.kind === 'auto_approved' || ev.kind === 'auto_denied') {
     const mark = ev.kind === 'auto_approved' ? '🔓 자동 허용' : '⛔ 설정에서 막음';
     $('messages').appendChild(el('div', 'activity', `${mark}: ${ev.label || ev.toolName}`));
@@ -465,8 +549,8 @@ $('savedOpen').addEventListener('click', () => {
 });
 $('savedClose').addEventListener('click', () => $('saved').close());
 $('savedSheet').addEventListener('click', async () => {
-  const ok = await window.office.openSheet();
-  if (!ok) alert('설정에 실적 시트 주소를 먼저 넣어 주세요.');
+  const ok = await window.office.openSheet('performance-entry');
+  if (ok === false) alert('PC 설정 → 연결 → 실적 입력 카드에 결과 시트 링크를 먼저 넣어 주세요.');
 });
 
 // ── 승인 창 (삭제처럼 확인이 필요한 일만. 요청이 동시에 와도 하나씩) ──────
@@ -981,6 +1065,8 @@ $('openSettings').addEventListener('click', async () => {
   $('setAutoUpdate').value = s.autoUpdate || 'idle';
   window.office.getUpdateState().then(paintUpdate).catch(() => {});
   $('setDeskPet').checked = s.deskPet !== false;
+  $('setPetTalk').checked = !(s.petTalk && s.petTalk.enabled === false);
+  $('setPetTalkFreq').value = (s.petTalk && s.petTalk.freq) || 'normal';
   $('setChatHistory').value = s.chatHistory || 'keep';
   $('setTheme').value = s.theme || 'light';
   $('setLockEnabled').checked = !!(s.lock && s.lock.enabled);
@@ -1037,6 +1123,7 @@ $('settingsSave').addEventListener('click', async () => {
       perfHidden: $('setPerfHidden').checked,
       autoUpdate: $('setAutoUpdate').value,
       deskPet: $('setDeskPet').checked,
+      petTalk: { enabled: $('setPetTalk').checked, freq: $('setPetTalkFreq').value },
       chatHistory: $('setChatHistory').value,
       theme: $('setTheme').value,
       lock: { enabled: $('setLockEnabled').checked },
@@ -1372,6 +1459,7 @@ async function init() {
   applyTheme(s.themeMode);
   state.aiProvider = (s.ai && s.ai.provider) || 'subscription';
   await loadSkills();
+  refreshSheetLinks();
   $('brandSprite').replaceChildren(renderSprite(null, 34));
   let room = { agent: state.agent };
   try {

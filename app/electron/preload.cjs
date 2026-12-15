@@ -39,6 +39,10 @@ contextBridge.exposeInMainWorld('office', {
   pickOfficeDir: () => ipcRenderer.invoke('office:pick'),
   pickTemplate: () => ipcRenderer.invoke('template:pick'),
   openOutputFolder: () => ipcRenderer.invoke('output:open'),
+  listDocs: () => ipcRenderer.invoke('docs:list'),
+  openDoc: (name) => ipcRenderer.invoke('docs:open', name),
+  docUrl: () => '', // PC는 내려받지 않고 바로 연다
+  sheetLinks: () => ipcRenderer.invoke('sheet:links'),
   runScheduleNow: (id) => ipcRenderer.invoke('schedule:run-now', String(id)),
   perfLogin: () => ipcRenderer.invoke('perf:login'),
   webappCheck: (skill, url) => ipcRenderer.invoke('webapp:check', skill, url),

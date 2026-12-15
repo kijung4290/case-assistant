@@ -20,6 +20,7 @@ const { savePhotos, attachmentLine, makeEncoder } = require('./photo-inbox.cjs')
 const credentials = require('./credential-store.cjs');
 const aiProvider = require('./ai-provider.cjs');
 const voiceMod = require('./voice.cjs');
+const petTalk = require('./pet-talk.cjs');
 const { WebRemote } = require('./web-remote.cjs');
 const engines = require('./engines.cjs');
 const { normalizeSchedules, describeSchedule, syncTasks } = require('./scheduler.cjs');
@@ -161,6 +162,7 @@ function loadSettings() {
     remote: normalizeRemote(saved.remote), // 설정 → 휴대폰 연결: Tailscale 웹 화면 (기본 꺼짐)
     gallery: { team: saved.gallery && typeof saved.gallery.team === 'string' && saved.gallery.team.trim() ? saved.gallery.team.trim() : DEFAULT_TEAM },
     vehicle: normalizeVehicle(saved.vehicle), // 차량일지: 기본 운전원·기본 차량 (링크는 webapps에)
+    petTalk: petTalk.normalizePetTalk(saved.petTalk), // 바탕화면 캐릭터가 가끔 말 걸기 (기본 켬·보통)
     voice: voiceMod.normalizeVoice(saved.voice), // 설정 → 음성: ElevenLabs 받아 적기·읽어 주기 (기본 꺼짐, 키는 자격 증명 관리자에)
   };
 }
@@ -303,6 +305,7 @@ function saveSettings(next) {
     gallery: { team: next.gallery && typeof next.gallery.team === 'string' ? next.gallery.team.trim().replace(/^\[|\]$/g, '').slice(0, 20) || DEFAULT_TEAM : cur.gallery.team },
     vehicle: next.vehicle && typeof next.vehicle === 'object' ? normalizeVehicle({ ...cur.vehicle, ...next.vehicle }) : cur.vehicle,
     voice: next.voice && typeof next.voice === 'object' ? voiceMod.normalizeVoice({ ...cur.voice, ...next.voice }) : cur.voice,
+    petTalk: next.petTalk && typeof next.petTalk === 'object' ? petTalk.normalizePetTalk({ ...cur.petTalk, ...next.petTalk }) : cur.petTalk,
   };
   for (const [skill, w] of Object.entries(merged.webapps)) {
     const label = ((listSkills(merged.officeDir).find((s) => s.name === skill) || {}).webapp || {}).label || skill;
@@ -443,7 +446,7 @@ function vehicleRoute(fn) {
 // 차량일지를 제출하면 대화창에 한 줄 남기고, 실행 기록에는 날짜만 남긴다(용무·목적지는 남기지 않음)
 function onVehicleSaved(values, status) {
   const when = `${String(values.startTime || '').replace('T', ' ')}~${String(values.endTime || '').slice(11)}`;
-  sendEvent({ kind: 'notice', text: status === 'saved' ? `🚗 차량일지 제출: ${values.vehicle} ${when}` : `⚠️ 차량일지 제출 결과 확인 불가: ${values.vehicle} ${when} (시트에서 확인 필요)` });
+  sendEvent({ kind: 'notice', sheetSkill: 'vehicle-log', text: status === 'saved' ? `🚗 차량일지 제출: ${values.vehicle} ${when}` : `⚠️ 차량일지 제출 결과 확인 불가: ${values.vehicle} ${when} (시트에서 확인 필요)` });
   if (status !== 'saved') return;
   try {
     const date = String(values.startTime || '').slice(0, 10);
@@ -814,6 +817,87 @@ function redactKeys(ev) {
   return changed ? JSON.parse(text) : ev;
 }
 
+// ── 작성한 문서 (output 폴더) ───────────────────────────────────────
+const DOC_EXTS = ['.hwp', '.hwpx', '.pdf', '.docx', '.xlsx', '.pptx', '.md', '.txt'];
+const DOC_MAX_BYTES = 50 * 1024 * 1024;
+const outputDir = () => path.join(loadSettings().officeDir, 'output');
+
+/** output 폴더 바로 아래의 문서 이름만 받아 전체 경로로 (하위 폴더·다른 확장자·너무 큰 파일은 null) */
+function outputFile(name) {
+  const n = String(name || '');
+  if (!n || n !== path.basename(n) || /[\\/:*?"<>|]/.test(n) || n.startsWith('.')) return null;
+  if (!DOC_EXTS.includes(path.extname(n).toLowerCase())) return null;
+  const full = path.join(outputDir(), n);
+  try {
+    const st = fs.statSync(full);
+    return st.isFile() && st.size <= DOC_MAX_BYTES ? full : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 최근 작성한 문서 목록 (새것부터 30개) */
+function listDocuments() {
+  let names = [];
+  try {
+    names = fs.readdirSync(outputDir());
+  } catch {
+    return [];
+  }
+  return names
+    .map((name) => {
+      const full = outputFile(name);
+      if (!full) return null;
+      const st = fs.statSync(full);
+      return { name, size: st.size, at: st.mtime.toISOString() };
+    })
+    .filter(Boolean)
+    .sort((a, b) => (a.at < b.at ? 1 : -1))
+    .slice(0, 30);
+}
+
+// output 폴더에 새 문서가 생기면 대화창에 [열기]/[내려받기] 줄을 띄운다 (양식 작성 비서가 저장했을 때)
+let docWatcher = null;
+let docWatchDir = '';
+const docSeen = new Map(); // 이름 → 마지막으로 알린 수정 시각 (같은 파일을 여러 번 알리지 않게)
+function watchDocuments() {
+  const dir = outputDir();
+  if (docWatcher && docWatchDir === dir) return;
+  if (docWatcher) docWatcher.close();
+  docWatcher = null;
+  docWatchDir = dir;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    for (const d of listDocuments()) docSeen.set(d.name, d.at); // 이미 있던 문서는 알리지 않는다
+    const timers = new Map();
+    docWatcher = fs.watch(dir, (_type, name) => {
+      if (!name) return;
+      clearTimeout(timers.get(name));
+      // 쓰기가 끝날 때까지 잠깐 기다렸다가 본다
+      timers.set(name, setTimeout(() => {
+        timers.delete(name);
+        const full = outputFile(name);
+        if (!full) return;
+        const st = fs.statSync(full);
+        const at = st.mtime.toISOString();
+        if (docSeen.get(name) === at) return;
+        docSeen.set(name, at);
+        sendEvent({ kind: 'document', name, size: st.size });
+      }, 1500));
+    });
+    docWatcher.on('error', () => { docWatcher = null; });
+  } catch (err) {
+    console.error('작성한 문서 폴더를 지켜보지 못했습니다:', err.message);
+  }
+}
+
+/** 웹앱 비서별 결과 시트 링크 { 스킬: 주소 } (시트 링크가 있는 것만) */
+function sheetLinks() {
+  const out = {};
+  for (const [skill, w] of Object.entries(loadSettings().webapps)) if (w.sheet && isSheetUrl(w.sheet)) out[skill] = w.sheet;
+  return out;
+}
+
 function sendEvent(raw) {
   const ev = redactKeys(raw);
   if (SMOKE) console.log('[event]', JSON.stringify(ev));
@@ -832,6 +916,31 @@ let deskPet = null;
 let tray = null;
 let isQuitting = false;
 const petEnabled = () => !SMOKE && loadSettings().deskPet !== false;
+
+// ── 바탕화면 캐릭터 말 걸기 ──────────────────────────────────────────
+// 캐릭터가 보이고, 비서가 쉬고 있고, 최근 1분 반 안에 다른 말풍선(알림)이 없을 때만 한 줄
+let petTalkTimer = null;
+const petRecent = [];
+function petSay(force) {
+  if (!deskPet || !deskPet.isVisible()) return;
+  if (!force && (run || starting || pending.size || Date.now() - deskPet.lastBubbleAt < 90000)) return;
+  const v = loadSettings().voice;
+  const line = petTalk.pickLine({ agent: currentAgent, voice: { enabled: v.enabled, hotkey: v.hotkey }, recent: petRecent, force });
+  if (!line) return;
+  petRecent.push(line);
+  if (petRecent.length > 8) petRecent.shift();
+  deskPet.set({ bubble: line });
+}
+function schedulePetTalk() {
+  clearTimeout(petTalkTimer);
+  petTalkTimer = null;
+  const t = loadSettings().petTalk;
+  if (!t.enabled || SMOKE) return;
+  petTalkTimer = setTimeout(() => {
+    petSay(false);
+    schedulePetTalk();
+  }, petTalk.nextDelayMs(t.freq));
+}
 
 // ── 화면 테마 (박주임 Clay Kit 낮·밤) ───────────────────────────────
 const THEME_COLORS = { light: { bg: '#ECEEF2', symbol: '#4E5968' }, night: { bg: '#1B1F27', symbol: '#B4BDCB' } };
@@ -1283,7 +1392,7 @@ async function webCall(method, args) {
       return listSkills(loadSettings().officeDir);
     case 'getSettings': {
       const s = loadSettings();
-      return { model: s.model, names: s.names, ai: { provider: s.ai.provider, model: s.ai.model }, perfSheetUrl: (s.webapps['performance-entry'] || {}).sheet || '', themeMode: themeMode(), web: true };
+      return { model: s.model, names: s.names, ai: { provider: s.ai.provider, model: s.ai.model }, perfSheetUrl: (s.webapps['performance-entry'] || {}).sheet || '', sheetLinks: sheetLinks(), themeMode: themeMode(), web: true };
     }
     case 'setModel':
       if (!MODELS.includes(a.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
@@ -1315,6 +1424,8 @@ async function webCall(method, args) {
     case 'respondApproval':
       answerApproval(String(a.id || ''), a.allow === true);
       return true;
+    case 'listDocs':
+      return listDocuments();
     case 'voiceStatus': {
       // 휴대폰 마이크는 https에서만 되므로, http로 열렸으면 꺼진 것으로 알린다
       const st = await voiceStatusNow();
@@ -1350,6 +1461,10 @@ async function applyRemote() {
       saveDevices: (devices) => saveRemoteDevices(devices),
       history: webHistory,
       call: webCall,
+      readDocument: (name) => {
+        const full = outputFile(name);
+        return full ? { name: path.basename(full), data: fs.readFileSync(full) } : null;
+      },
     });
   }
   if (web.running() && web.port === r.port) return { ok: true, text: '휴대폰 웹 화면이 열려 있습니다.', urls: web.urls() };
@@ -1569,6 +1684,8 @@ function registerIpc() {
       else if (canEncrypt()) deleteAllChats();
     }
     if (tray) tray.setToolTip(appName()); // 이름을 바꾸면 트레이 글자도 바로
+    watchDocuments(); // 비서실 폴더가 바뀌었으면 새 output 폴더를 지켜본다
+    if (next && next.petTalk) schedulePetTalk(); // 말 걸기 간격을 바꿨으면 다시 잰다
     const hotkeyWarn = applyVoiceHotkey(); // 음성 단축키 다시 등록
     if (hotkeyWarn) saved.warnings = [...(saved.warnings || []), hotkeyWarn];
     const remote = await applyRemote(); // 휴대폰 웹 화면 켜기·끄기·포트
@@ -1696,6 +1813,13 @@ function registerIpc() {
     });
     return res.canceled ? null : res.filePaths[0];
   });
+  ipcMain.handle('docs:list', () => listDocuments());
+  ipcMain.handle('docs:open', (_e, name) => {
+    const full = outputFile(name);
+    if (!full) throw new Error('그 문서를 찾지 못했습니다 (작성한 문서 폴더에 있는 문서만 열 수 있습니다)');
+    return shell.openPath(full);
+  });
+  ipcMain.handle('sheet:links', () => Object.fromEntries(Object.keys(sheetLinks()).map((k) => [k, true])));
   ipcMain.handle('output:open', () => {
     const dir = path.join(loadSettings().officeDir, 'output');
     fs.mkdirSync(dir, { recursive: true });
@@ -1880,11 +2004,21 @@ app.whenReady().then(async () => {
     html: path.join(__dirname, '..', 'renderer', 'pet.html'),
     onOpen: openMain,
     onQuit: quitApp,
+    onTalk: () => petSay(true),
+    isTalkOn: () => loadSettings().petTalk.enabled,
+    onToggleTalk: () => {
+      const on = !loadSettings().petTalk.enabled;
+      saveSettings({ petTalk: { enabled: on } });
+      schedulePetTalk();
+      if (deskPet) deskPet.set({ bubble: on ? '가끔 말 걸게요 🙂' : '조용히 있을게요. 오른쪽 버튼으로 다시 켤 수 있어요' });
+    },
   });
+  schedulePetTalk();
   setupTray();
   // 컴퓨터를 켜서 자동 실행됐고 '바탕화면 캐릭터로 시작'이면 창 없이 캐릭터만 (잠금이 켜져 있으면 열 때 비밀번호)
   const quietStart = startedByLogin && loadSettings().autoStartHidden && petEnabled();
   allowMicOnlyForApp();
+  watchDocuments();
   createWindow({ hidden: quietStart });
   applyVoiceHotkey();
   if (quietStart) deskPet.show();
@@ -1915,6 +2049,7 @@ app.on('before-quit', () => {
   if (hope) hope.close(); // 연결만 끊고 크롬(로그인)은 그대로 둔다
   if (gallery) gallery.close();
   globalShortcut.unregisterAll();
+  if (docWatcher) docWatcher.close();
   if (web) web.stop();
   if (bridge) bridge.close();
   try {

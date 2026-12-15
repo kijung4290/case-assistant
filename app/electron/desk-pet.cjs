@@ -10,7 +10,8 @@ const TICK_MS = 40;
 
 class DeskPet {
   /**
-   * @param {{ preload: string, html: string, onOpen: () => void, onQuit: () => void }} opts
+   * @param {{ preload: string, html: string, onOpen: () => void, onQuit: () => void,
+   *           onTalk?: () => void, isTalkOn?: () => boolean, onToggleTalk?: () => void }} opts  onTalk: '한마디 해 줘'
    */
   constructor(opts) {
     this.opts = opts;
@@ -23,6 +24,7 @@ class DeskPet {
     this.timer = null;
     this.state = { agent: null, busy: false, moving: false, dir: 1, bubble: '' };
     this.lastSent = '';
+    this.lastBubbleAt = 0; // 마지막으로 말풍선을 띄운 때 (알림 말풍선을 잡담으로 덮지 않게)
     this.registerIpc();
   }
 
@@ -43,6 +45,8 @@ class DeskPet {
       if (!fromPet(e)) return;
       Menu.buildFromTemplate([
         { label: '비서실 열기', click: () => this.opts.onOpen() },
+        ...(this.opts.onTalk ? [{ label: '한마디 해 줘', click: () => this.opts.onTalk() }] : []),
+        ...(this.opts.onToggleTalk ? [{ label: this.opts.isTalkOn && this.opts.isTalkOn() ? '말 걸기 끄기' : '말 걸기 켜기', click: () => this.opts.onToggleTalk() }] : []),
         { label: this.walking ? '산책 멈추기' : '산책하기', click: () => { this.walking = !this.walking; this.target = null; } },
         { label: '캐릭터 숨기기 (트레이에서 다시 열기)', click: () => this.hide() },
         { type: 'separator' },
@@ -105,6 +109,7 @@ class DeskPet {
 
   /** 상태를 바꾸고 화면에 보낸다 (agent, busy, bubble, sticky) */
   set(partial) {
+    if (partial && partial.bubble) this.lastBubbleAt = Date.now();
     Object.assign(this.state, partial);
     this.push(false, partial);
   }

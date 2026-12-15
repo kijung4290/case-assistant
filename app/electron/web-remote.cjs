@@ -311,6 +311,16 @@ class WebRemote {
 
     if (p === '/api/events' && req.method === 'GET') return this.events(req, res, dev.id);
     if (p === '/api/history' && req.method === 'GET') return this.send(res, 200, this.opts.history());
+    // 작성한 문서 내려받기 (output 폴더의 문서만 — 검사는 앱 본체 readDocument가 한다)
+    if (p === '/api/file' && req.method === 'GET') {
+      const doc = this.opts.readDocument ? this.opts.readDocument(url.searchParams.get('name')) : null;
+      if (!doc) return this.send(res, 404, { error: '그 문서를 찾지 못했습니다' });
+      const ascii = doc.name.replace(/[^\w.-]/g, '_');
+      return this.send(res, 200, doc.data, {
+        'content-type': 'application/octet-stream',
+        'content-disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(doc.name)}`,
+      });
+    }
     if (p === '/api/logout' && isPost) {
       this.opts.saveDevices(this.opts.getDevices().filter((d) => d.id !== dev.id));
       this.dropDevice(dev.id);

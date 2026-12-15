@@ -40,6 +40,7 @@
       <button type="button" id="newChat" class="btn btn-ghost">새 대화</button>
       <button type="button" id="openSettings" class="btn btn-ghost">설정</button>
       <button type="button" id="openFolder" class="btn btn-ghost">비서실 폴더</button>
+      <button type="button" id="openDocs" class="btn btn-ghost">작성한 문서</button>
       <p id="appVersion" class="muted app-version"></p>
     </div>
   </aside>
@@ -52,6 +53,7 @@
         <strong id="agentName">비서</strong>
         <span id="agentRole" class="agent-role">무엇이든 물어보세요</span>
       </div>
+      <button type="button" id="sheetBtn" class="btn btn-ghost btn-small sheet-btn" title="이 비서가 저장한 구글 시트 열기 (잘못 들어간 건 고치기)" hidden>📗 결과 시트</button>
       <span class="agent-status"><span class="live-dot" aria-hidden="true"></span>대기 중</span>
     </header>
     <div id="notice" class="notice" hidden></div>
@@ -122,6 +124,16 @@
     <div class="dialog-actions">
       <button type="button" id="savedSheet" class="btn btn-ghost">실적 시트 열기</button>
       <button type="button" id="savedClose" class="btn">닫기</button>
+    </div>
+  </dialog>
+
+  <dialog id="docs" class="dialog">
+    <h2>작성한 문서</h2>
+    <p class="muted">양식 작성 비서가 만든 문서입니다 (새것부터 30개). <span class="only-pc">한글에서 열어 고치세요.</span><span class="only-web">휴대폰에 내려받아 한글 앱이나 파일 앱으로 엽니다.</span></p>
+    <ul id="docList" class="doc-list"></ul>
+    <div class="dialog-actions">
+      <button type="button" id="docsFolder" class="btn btn-ghost only-pc">폴더 열기</button>
+      <button type="button" id="docsClose" class="btn">닫기</button>
     </div>
   </dialog>
 
@@ -199,6 +211,14 @@
         </select>
       </label>
       <label class="check"><input id="setDeskPet" type="checkbox"> 창을 닫거나 최소화하면 바탕화면 캐릭터로 두기 (끄면 닫을 때 앱 종료)</label>
+      <div class="row pet-talk-row">
+        <label class="check"><input id="setPetTalk" type="checkbox"> 캐릭터가 가끔 말 걸기 (시간대 인사·할 일 알림·사용 요령, 밤 9시~아침 7시는 조용히)</label>
+        <select id="setPetTalkFreq" aria-label="말 거는 간격">
+          <option value="often">자주 (3~6분)</option>
+          <option value="normal">보통 (10~20분)</option>
+          <option value="rare">가끔 (30~60분)</option>
+        </select>
+      </div>
       <p class="muted">캐릭터를 누르면 비서실이 다시 열립니다. 끝내려면 캐릭터나 작업 표시줄 트레이 아이콘을 우클릭 → 종료.</p>
       <details class="advanced">
         <summary>고급 · 비서실 폴더와 claude 경로 (보통 그대로)</summary>

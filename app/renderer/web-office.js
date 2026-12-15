@@ -90,10 +90,22 @@
     stop: () => call('stop'),
     respondApproval: (id, allow) => call('respondApproval', { id: String(id), allow: allow === true }),
     agentChanged: () => {},
-    openSheet: () => {
-      if (settingsCache.perfSheetUrl) window.open(settingsCache.perfSheetUrl, '_blank', 'noopener');
-      return Promise.resolve();
+    // 휴대폰은 누른 순간에 새 탭을 열어야 막히지 않으므로, 미리 받아 둔 링크로 바로 연다
+    openSheet: (skill) => {
+      const links = settingsCache.sheetLinks || {};
+      const url = links[skill || 'performance-entry'] || (!skill || skill === 'performance-entry' ? settingsCache.perfSheetUrl : '');
+      if (!url) return Promise.resolve(false);
+      window.open(url, '_blank', 'noopener');
+      return Promise.resolve(true);
     },
+    sheetLinks: async () => {
+      settingsCache = await call('getSettings');
+      return Object.fromEntries(Object.keys(settingsCache.sheetLinks || {}).map((k) => [k, true]));
+    },
+    // 작성한 문서: 목록은 PC에서 받고, 파일은 /api/file로 내려받는다 (쿠키로 확인)
+    listDocs: () => call('listDocs'),
+    openDoc: onlyOnPc,
+    docUrl: (name) => `/api/file?name=${encodeURIComponent(String(name || ''))}`,
     onEvent: on('agent:event'),
     onApproval: on('approval:request'),
     onApprovalCancelAll: on('approval:cancel-all'),
