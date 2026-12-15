@@ -1033,6 +1033,7 @@ $('settingsSave').addEventListener('click', async () => {
       model: $('setModel').value,
       webapps: collectWebapps(),
       vehicle: { driver: $('setVehicleDriver').value, car: $('setVehicleCar').value },
+      voice: typeof collectVoice === 'function' ? collectVoice() : undefined, // voice.js
       perfHidden: $('setPerfHidden').checked,
       autoUpdate: $('setAutoUpdate').value,
       deskPet: $('setDeskPet').checked,

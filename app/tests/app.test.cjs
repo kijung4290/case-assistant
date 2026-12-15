@@ -719,3 +719,33 @@ test('잠금: 비밀번호 해시·확인, 비밀번호 없으면 못 켬, 5번 
   t = 30001;
   assert.equal(at.waitMs(), 0);
 });
+
+// ── 음성 모드 ────────────────────────────────────────────────────
+test('음성 모드: 기본 꺼짐, 실적·상담일지는 막고 설정으로만 연다', () => {
+  const { normalizeVoice, voiceAllowed, DEFAULT_VOICE, DEFAULT_HOTKEY } = require('../electron/voice.cjs');
+  const v = normalizeVoice({});
+  assert.equal(v.enabled, false);
+  assert.equal(v.speak, true);
+  assert.equal(v.autoListen, true);
+  assert.equal(v.allowPrivate, false);
+  assert.equal(v.voiceId, DEFAULT_VOICE);
+  assert.equal(v.hotkey, DEFAULT_HOTKEY);
+  assert.equal(normalizeVoice({ voiceId: '<script>', hotkey: 'Ctrl+<x>' }).voiceId, DEFAULT_VOICE);
+  assert.equal(normalizeVoice({ hotkey: 'Ctrl+한글' }).hotkey, DEFAULT_HOTKEY);
+  assert.equal(voiceAllowed(v, 'vehicle-log').ok, false); // 꺼져 있으면 아무 데서도
+  const on = normalizeVoice({ enabled: true });
+  assert.equal(voiceAllowed(on, 'vehicle-log').ok, true);
+  assert.equal(voiceAllowed(on, null).ok, true);
+  assert.equal(voiceAllowed(on, 'performance-entry').ok, false);
+  assert.equal(voiceAllowed(on, 'case-note').private, true);
+  assert.equal(voiceAllowed(normalizeVoice({ enabled: true, allowPrivate: true }), 'case-note').ok, true);
+});
+
+test('음성 모드: 읽을 글은 표·코드·기호를 빼고 길면 자른다', () => {
+  const { speakableText } = require('../electron/voice.cjs');
+  const said = speakableText('## 결과\n\n차량일지를 **제출**했습니다. 🚗\n\n| # | 차량 |\n|---|---|\n| 1 | 레이 |\n\n- 확인은 [시트](https://docs.google.com/x)에서');
+  assert.equal(said, '결과 차량일지를 제출했습니다. 확인은 시트에서 자세한 내용은 화면의 표를 봐 주세요.');
+  const long = speakableText('가나다라마바사. '.repeat(120));
+  assert.ok(long.length < 700 && long.endsWith('나머지는 화면에서 확인해 주세요.'), long.slice(-40));
+  assert.equal(speakableText('```\ncode\n```'), '');
+});

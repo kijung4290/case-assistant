@@ -332,3 +332,12 @@ details.advanced[open] summary { margin-bottom: 12px; }
 .conn-table select { min-width: 100px; }
 /* 설정 → 기본 → 업데이트 확인 줄 */
 .update-row { margin: -4px 0 16px; }
+
+/* ── 음성 모드: 🎙️ 버튼과 상태 줄 ── */
+.btn-mic { width: 38px; height: 34px; padding: 0; font-size: 16px; border-radius: 10px; background: var(--surface-card); color: var(--ink-primary); box-shadow: var(--lift-sm); }
+.btn-mic.listening { background: var(--clay-red); color: #fff; animation: mic-pulse 1.1s ease-in-out infinite; }
+.btn-mic.working { background: var(--clay-blue); color: #fff; }
+.btn-mic:disabled { opacity: .45; cursor: not-allowed; }
+@keyframes mic-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--clay-red) 55%, transparent); } 50% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--clay-red) 0%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .btn-mic.listening { animation: none; } }
+.voice-state { margin: 0 auto 8px; padding: 7px 14px; width: fit-content; max-width: 100%; border-radius: 999px; background: var(--surface-card); box-shadow: var(--lift-sm); font-size: 13px; font-weight: 600; color: var(--ink-secondary); }

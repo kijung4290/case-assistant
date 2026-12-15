@@ -26,6 +26,7 @@ const STATIC = {
   'sprites.js': 'text/javascript; charset=utf-8',
   'help-render.js': 'text/javascript; charset=utf-8',
   'web-office.js': 'text/javascript; charset=utf-8',
+  'voice.js': 'text/javascript; charset=utf-8', // 휴대폰에서는 음성 모드가 꺼진 것으로 보여 마이크 버튼이 숨는다
   'pair.js': 'text/javascript; charset=utf-8',
   'clay-theme.css': 'text/css; charset=utf-8',
   'fonts/PretendardVariable.woff2': 'font/woff2',

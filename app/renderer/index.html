@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self'; script-src 'self'">
   <title>사례관리 비서실</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="clay-theme.css">
@@ -83,6 +83,7 @@
         <button type="button" id="savedOpen" class="btn btn-ghost btn-small">보기·고치기</button>
       </div>
     <div id="attachments" class="attachments" aria-label="첨부한 사진" hidden></div>
+    <div id="voiceState" class="voice-state" role="status" aria-live="polite" hidden></div>
     <form id="composer" class="composer">
       <textarea id="input" rows="3" placeholder="무엇을 도와드릴까요?  ·  Enter 보내기 · Shift+Enter 줄바꿈"></textarea>
       <div class="composer-actions">
@@ -98,6 +99,7 @@
           </select>
         </label>
         <button type="button" id="stop" class="btn btn-ghost btn-stop" hidden>■ 멈춤</button>
+        <button type="button" id="mic" class="btn btn-ghost btn-mic" title="말로 시키기" aria-label="말로 시키기" hidden>🎙️</button>
         <button type="submit" id="send" class="btn btn-send" aria-label="보내기" title="보내기 (Enter)">↑</button>
       </div>
     </form>
@@ -133,6 +135,7 @@
         <button type="button" class="tab" data-tab="tabNames" data-title="이름" data-desc="앱 이름과 비서마다 부를 이름"><span class="tab-ico" aria-hidden="true">🏷️</span>이름</button>
         <p class="nav-group">AI · 연결</p>
         <button type="button" class="tab" data-tab="tabAi" data-title="AI 연결" data-desc="구독 · API 키 · ChatGPT · Gemini 등 비서를 움직이는 AI"><span class="tab-ico" aria-hidden="true">🤖</span>AI 연결</button>
+        <button type="button" class="tab" data-tab="tabVoice" data-title="음성" data-desc="말로 시키고 대답을 소리로 듣기 · ElevenLabs"><span class="tab-ico" aria-hidden="true">🎙️</span>음성</button>
         <button type="button" class="tab" data-tab="tabRemote" data-title="휴대폰 연결" data-desc="Tailscale로 휴대폰 브라우저에서 쓰기"><span class="tab-ico" aria-hidden="true">📱</span>휴대폰 연결</button>
         <p class="nav-group">업무 연결</p>
         <button type="button" class="tab" data-tab="tabConnect" data-title="연결" data-desc="비서가 쓰는 웹앱 · 구글 시트 · 한글 양식을 한곳에서. 링크가 바뀌면 여기만 고치세요"><span class="tab-ico" aria-hidden="true">🔗</span>연결<span id="connectBadge" class="tab-badge" hidden>!</span></button>
@@ -273,6 +276,45 @@
       </div>
     </section>
 
+    <section id="tabVoice" class="tab-panel" hidden>
+      <label class="check"><input id="setVoiceEnabled" type="checkbox"> 음성 모드 켜기 (입력창에 🎙️ 버튼과 단축키가 생깁니다)</label>
+      <p class="muted">🎙️을 누르거나 단축키를 누르고 말하면, 말을 멈출 때 받아 적어 바로 비서에게 보냅니다. 대답은 소리로 읽어 줍니다. 듣는 중에 다시 누르면 바로 보내고, 읽는 중에 누르면 멈춥니다.</p>
+      <h3 class="sub-title">ElevenLabs API 키</h3>
+      <p class="muted"><b>이 PC의 Windows 자격 증명 관리자</b>에만 저장합니다. 설정 파일·기록·화면에는 남지 않습니다.</p>
+      <p id="voiceKeyState" class="muted"></p>
+      <div class="row"><input id="voiceKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk_로 시작하는 API 키 붙여넣기"></div>
+      <div class="row-actions">
+        <button type="button" id="voiceKeySave" class="btn btn-ghost btn-small">키 저장</button>
+        <button type="button" id="voiceKeyRemove" class="btn btn-ghost btn-small">키 지우기</button>
+        <span id="voiceKeyMsg" class="muted"></span>
+      </div>
+      <h3 class="sub-title">목소리와 듣기</h3>
+      <div class="row">
+        <label class="field">목소리
+          <select id="setVoiceId"></select>
+        </label>
+        <label class="field">읽는 방식
+          <select id="setVoiceQuality">
+            <option value="fast">빠르게 (대화에 알맞음)</option>
+            <option value="natural">자연스럽게 (조금 느림)</option>
+          </select>
+        </label>
+      </div>
+      <div class="row-actions">
+        <button type="button" id="voiceLoadVoices" class="btn btn-ghost btn-small">내 목소리 목록 불러오기</button>
+        <button type="button" id="voiceTest" class="btn btn-ghost btn-small">🔊 들어 보기</button>
+        <span id="voiceMsg" class="muted" aria-live="polite"></span>
+      </div>
+      <label class="check"><input id="setVoiceSpeak" type="checkbox"> 대답을 소리로 읽어 주기 (표는 "화면의 표를 봐 주세요"로 줄여 읽음)</label>
+      <label class="check"><input id="setVoiceAutoListen" type="checkbox"> 다 읽고 나면 다시 듣기 (대화 모드 · "그만"이라고 하면 멈춤)</label>
+      <label class="field">단축키 (다른 창을 보고 있어도 누르면 비서실이 열리고 듣기 시작)
+        <input id="setVoiceHotkey" type="text" maxlength="40" placeholder="Ctrl+Alt+Space">
+      </label>
+      <h3 class="sub-title">개인정보</h3>
+      <label class="check"><input id="setVoiceAllowPrivate" type="checkbox"> 실적 입력·상담일지 대화창에서도 쓰기 (이용자 이름이 ElevenLabs로 보내짐)</label>
+      <p class="warn-line">⚠️ 음성 모드는 내 목소리(녹음)와 읽어 줄 대답 글을 <b>ElevenLabs(외부 회사)</b>로 보내고, 쓴 만큼 ElevenLabs 요금이 나갑니다. 실적 입력·상담일지는 기본으로 막아 두었습니다. 전체 대화창에서 이용자 이름을 말해도 그 말은 보내지니 주의해 주세요.</p>
+    </section>
+
     <section id="tabRemote" class="tab-panel" hidden>
       <p class="muted">휴대폰·노트북 브라우저에서 이 비서를 쓰는 화면입니다. <b>내 Tailscale에 로그인한 기기에서만</b> 열리고 일반 인터넷에서는 보이지 않습니다. 실제 일은 이 PC가 하므로 PC와 앱이 켜져 있어야 합니다(창을 닫아도 바탕화면 캐릭터로 켜져 있음).</p>
       <label class="check"><input id="setRemoteEnabled" type="checkbox"> 휴대폰 웹 화면 켜기</label>
@@ -400,5 +442,6 @@
   <script src="sprites.js"></script>
   <script src="help-render.js"></script>
   <script src="app.js"></script>
+  <script src="voice.js"></script>
 </body>
 </html>

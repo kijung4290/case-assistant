@@ -2,7 +2,7 @@
 // 화면(renderer) ↔ 이 파일 ↔ Claude Code(claude -p, 비서실 폴더) ↔ MCP 서버 ↔ 로컬 다리(bridge) ↔ 이 파일
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Tray, Menu, nativeImage, safeStorage, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Tray, Menu, nativeImage, safeStorage, nativeTheme, globalShortcut, session } = require('electron');
 const { DeskPet } = require('./desk-pet.cjs');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -19,6 +19,7 @@ const { GalleryBrowser, DEFAULT_TEAM } = require('./gallery-browser.cjs');
 const { savePhotos, attachmentLine, makeEncoder } = require('./photo-inbox.cjs');
 const credentials = require('./credential-store.cjs');
 const aiProvider = require('./ai-provider.cjs');
+const voiceMod = require('./voice.cjs');
 const { WebRemote } = require('./web-remote.cjs');
 const engines = require('./engines.cjs');
 const { normalizeSchedules, describeSchedule, syncTasks } = require('./scheduler.cjs');
@@ -160,6 +161,7 @@ function loadSettings() {
     remote: normalizeRemote(saved.remote), // 설정 → 휴대폰 연결: Tailscale 웹 화면 (기본 꺼짐)
     gallery: { team: saved.gallery && typeof saved.gallery.team === 'string' && saved.gallery.team.trim() ? saved.gallery.team.trim() : DEFAULT_TEAM },
     vehicle: normalizeVehicle(saved.vehicle), // 차량일지: 기본 운전원·기본 차량 (링크는 webapps에)
+    voice: voiceMod.normalizeVoice(saved.voice), // 설정 → 음성: ElevenLabs 받아 적기·읽어 주기 (기본 꺼짐, 키는 자격 증명 관리자에)
   };
 }
 
@@ -300,6 +302,7 @@ function saveSettings(next) {
     remote: next.remote && typeof next.remote === 'object' ? normalizeRemote({ ...next.remote, devices: cur.remote.devices }) : cur.remote,
     gallery: { team: next.gallery && typeof next.gallery.team === 'string' ? next.gallery.team.trim().replace(/^\[|\]$/g, '').slice(0, 20) || DEFAULT_TEAM : cur.gallery.team },
     vehicle: next.vehicle && typeof next.vehicle === 'object' ? normalizeVehicle({ ...cur.vehicle, ...next.vehicle }) : cur.vehicle,
+    voice: next.voice && typeof next.voice === 'object' ? voiceMod.normalizeVoice({ ...cur.voice, ...next.voice }) : cur.voice,
   };
   for (const [skill, w] of Object.entries(merged.webapps)) {
     const label = ((listSkills(merged.officeDir).find((s) => s.name === skill) || {}).webapp || {}).label || skill;
@@ -894,6 +897,55 @@ function quitApp() {
   app.quit();
 }
 
+// ── 음성 모드 도우미 ────────────────────────────────────────────────
+// ElevenLabs 키: 자격 증명 관리자에서 한 번 읽어 기억 (말할 때마다 PowerShell을 띄우지 않게, 저장·지우면 비움)
+let voiceKeyCache = null;
+async function voiceKey() {
+  if (voiceKeyCache !== null) return voiceKeyCache;
+  const c = await credentials.readCredential(voiceMod.CREDENTIAL).catch(() => null);
+  voiceKeyCache = (c && c.password) || '';
+  return voiceKeyCache;
+}
+async function requireVoiceKey() {
+  const k = await voiceKey();
+  if (!k) throw new Error('설정 → 음성에서 ElevenLabs API 키를 먼저 저장해 주세요.');
+  return k;
+}
+
+// 전역 단축키: 다른 창을 보고 있어도 누르면 비서실이 열리고 바로 듣기 시작 (잠겨 있으면 열기만)
+let voiceHotkey = '';
+function applyVoiceHotkey() {
+  if (voiceHotkey) {
+    try { globalShortcut.unregister(voiceHotkey); } catch { /* 이미 풀림 */ }
+    voiceHotkey = '';
+  }
+  const v = loadSettings().voice;
+  if (!v.enabled || SMOKE) return '';
+  try {
+    const ok = globalShortcut.register(v.hotkey, () => {
+      openMain();
+      if (!locked && win && !win.isDestroyed()) win.webContents.send('voice:hotkey');
+    });
+    if (!ok) return `음성 단축키 ${v.hotkey}를 다른 프로그램이 쓰고 있어 등록하지 못했습니다. 설정 → 음성에서 바꿔 주세요.`;
+    voiceHotkey = v.hotkey;
+    return '';
+  } catch {
+    return `음성 단축키 '${v.hotkey}' 모양이 올바르지 않습니다 (예: Ctrl+Alt+Space).`;
+  }
+}
+
+// 마이크: 음성 모드가 켜져 있을 때 비서실 창의 '소리만' 허용. 다른 권한은 예전(Electron 기본값)과 같게 둔다
+function allowMicOnlyForApp() {
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (permission === 'media') {
+      const types = (details && details.mediaTypes) || [];
+      callback(!!win && !win.isDestroyed() && wc === win.webContents && types.length > 0 && types.every((t) => t === 'audio') && loadSettings().voice.enabled);
+      return;
+    }
+    callback(true);
+  });
+}
+
 // 트레이 → 업데이트 확인: 결과를 Windows 알림으로 (받아 둔 게 있으면 알림을 눌러 바로 설치)
 async function trayCheckUpdate() {
   const s = await checkUpdateNow();
@@ -1400,6 +1452,43 @@ function registerIpc() {
   ipcMain.handle('update:install', () => installNow());
   ipcMain.handle('update:check', () => checkUpdateNow());
   ipcMain.handle('update:state', () => (updater ? { ...updateState, current: app.getVersion() } : { status: 'dev', current: app.getVersion() }));
+  // ── 음성 모드 (ElevenLabs). 키는 main에서만 쓰고, 지금 대화창이 허용될 때만 보낸다 ──
+  ipcMain.handle('voice:status', async () => {
+    const v = loadSettings().voice;
+    const key = await voiceKey().catch(() => '');
+    return { enabled: v.enabled, hasKey: !!key, speak: v.speak, autoListen: v.autoListen, hotkey: v.hotkey, allowed: voiceMod.voiceAllowed(v, currentAgent) };
+  });
+  ipcMain.handle('voice:transcribe', async (_e, bytes, mime) => {
+    const v = loadSettings().voice;
+    const allowed = voiceMod.voiceAllowed(v, currentAgent);
+    if (!allowed.ok) throw new Error(allowed.reason);
+    return voiceMod.transcribe(await requireVoiceKey(), bytes, mime);
+  });
+  ipcMain.handle('voice:speak', async (_e, text) => {
+    const v = loadSettings().voice;
+    const allowed = voiceMod.voiceAllowed(v, currentAgent);
+    if (!allowed.ok || !v.speak) return null; // 읽지 않는 대화창이면 조용히 넘어간다
+    const say = voiceMod.speakableText(text);
+    return say ? voiceMod.synthesize(await requireVoiceKey(), say, v) : null;
+  });
+  ipcMain.handle('voice:test', async (_e, draft) => {
+    const v = voiceMod.normalizeVoice({ ...loadSettings().voice, ...(draft && typeof draft === 'object' ? draft : {}) });
+    return voiceMod.synthesize(await requireVoiceKey(), '안녕하세요. 사례관리 비서실입니다. 무엇을 도와드릴까요?', v);
+  });
+  ipcMain.handle('voice:voices', async () => voiceMod.listVoices(await requireVoiceKey()));
+  ipcMain.handle('voice:key-status', async () => ({ saved: !!(await voiceKey().catch(() => '')) }));
+  ipcMain.handle('voice:key-save', async (_e, key) => {
+    const k = String(key || '').trim();
+    if (!/^[A-Za-z0-9_-]{20,120}$/.test(k)) throw new Error('ElevenLabs API 키 모양이 아닙니다 (sk_로 시작하는 긴 글자).');
+    await credentials.saveCredential(voiceMod.CREDENTIAL, 'api-key', k);
+    voiceKeyCache = null;
+    return true;
+  });
+  ipcMain.handle('voice:key-remove', async () => {
+    await credentials.removeCredential(voiceMod.CREDENTIAL);
+    voiceKeyCache = null;
+    return true;
+  });
   ipcMain.handle('skills:list', () => listSkills(loadSettings().officeDir));
   ipcMain.handle('chat:send', async (_e, text, images) => {
     await chatSend(text, images);
@@ -1459,6 +1548,8 @@ function registerIpc() {
       else if (canEncrypt()) deleteAllChats();
     }
     if (tray) tray.setToolTip(appName()); // 이름을 바꾸면 트레이 글자도 바로
+    const hotkeyWarn = applyVoiceHotkey(); // 음성 단축키 다시 등록
+    if (hotkeyWarn) saved.warnings = [...(saved.warnings || []), hotkeyWarn];
     const remote = await applyRemote(); // 휴대폰 웹 화면 켜기·끄기·포트
     if (next && next.remote && next.remote.enabled && !remote.ok) saved.warnings = [...(saved.warnings || []), remote.text];
     if (next && Array.isArray(next.schedules)) {
@@ -1772,7 +1863,9 @@ app.whenReady().then(async () => {
   setupTray();
   // 컴퓨터를 켜서 자동 실행됐고 '바탕화면 캐릭터로 시작'이면 창 없이 캐릭터만 (잠금이 켜져 있으면 열 때 비밀번호)
   const quietStart = startedByLogin && loadSettings().autoStartHidden && petEnabled();
+  allowMicOnlyForApp();
   createWindow({ hidden: quietStart });
+  applyVoiceHotkey();
   if (quietStart) deskPet.show();
   applyRemote().then((r) => { if (!r.ok && r.text) console.error('휴대폰 웹 화면:', r.text); });
   // Tailscale이 앱보다 늦게 켜지거나 주소가 바뀌면 30초마다 확인해 다시 연다
@@ -1800,6 +1893,7 @@ app.on('before-quit', () => {
   if (vehicle) vehicle.close();
   if (hope) hope.close(); // 연결만 끊고 크롬(로그인)은 그대로 둔다
   if (gallery) gallery.close();
+  globalShortcut.unregisterAll();
   if (web) web.stop();
   if (bridge) bridge.close();
   try {
