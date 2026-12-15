@@ -446,7 +446,9 @@ test('휴대폰 웹: 코드로 연결, 열쇠 없으면 거절, 웹에서 못 �
   const port = 18000 + Math.floor(Math.random() * 1000);
   const started = await web.start(port);
   assert.equal(started.ok, true, started.text);
-  const base = `http://${ip}:${port}`;
+  // 인증서를 받을 수 있는 PC면 https(*.ts.net 이름)로, 아니면 http(IP)로 열린다
+  const base = started.secure ? started.urls[0] : `http://${ip}:${port}`;
+  if (started.secure) assert.match(base, /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net:\d+$/);
   try {
     const home = await fetch(`${base}/`);
     assert.match(await home.text(), /연결 코드/); // 열쇠가 없으면 코드 화면
@@ -461,6 +463,7 @@ test('휴대폰 웹: 코드로 연결, 열쇠 없으면 거절, 웹에서 못 �
     assert.equal(ok.status, 200);
     const cookie = ok.headers.get('set-cookie').split(';')[0];
     assert.match(ok.headers.get('set-cookie'), /HttpOnly/);
+    if (started.secure) assert.match(ok.headers.get('set-cookie'), /; Secure/); // https에서는 암호화된 연결로만 보내는 쿠키
     assert.equal(devices.length, 1);
     assert.equal(devices[0].name, '시험 폰');
     assert.ok(!JSON.stringify(devices).includes(cookie.split('=')[1])); // 열쇠 자체는 저장하지 않음(해시만)
@@ -474,9 +477,11 @@ test('휴대폰 웹: 코드로 연결, 열쇠 없으면 거절, 웹에서 못 �
     const bad = await (await post('/api/call', { method: 'saveSettings' }, { cookie })).json();
     assert.equal(bad.ok, false);
     assert.equal((await fetch(`${base}/../electron/main.cjs`, { headers: { cookie } })).status, 404);
-    // fetch는 Host 머리글을 못 바꾸므로 http로 직접 (다른 이름으로 들어온 요청은 거절)
+    // fetch는 Host 머리글을 못 바꾸므로 http(s)로 직접 (다른 이름으로 들어온 요청은 거절)
     const spoofed = await new Promise((resolve, reject) => {
-      http.get({ host: ip, port, path: '/index.html', headers: { cookie, host: 'evil.example' } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+      const opts = { host: ip, port, path: '/index.html', headers: { cookie, host: 'evil.example' } };
+      if (started.secure) opts.servername = new URL(base).hostname; // 인증서는 *.ts.net 이름으로 확인
+      (started.secure ? require('node:https') : http).get(opts, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
     });
     assert.equal(spoofed, 403);
     const out = await post('/api/logout', {}, { cookie });
@@ -748,4 +753,16 @@ test('음성 모드: 읽을 글은 표·코드·기호를 빼고 길면 자른�
   const long = speakableText('가나다라마바사. '.repeat(120));
   assert.ok(long.length < 700 && long.endsWith('나머지는 화면에서 확인해 주세요.'), long.slice(-40));
   assert.equal(speakableText('```\ncode\n```'), '');
+});
+
+test('휴대폰 https: tailscale cert 출력에서 인증서 묶음과 키를 나눈다', () => {
+  const { splitPem } = require('../electron/web-remote.cjs');
+  const c1 = '-----BEGIN CERTIFICATE-----\nAAA\n-----END CERTIFICATE-----';
+  const c2 = '-----BEGIN CERTIFICATE-----\nBBB\n-----END CERTIFICATE-----';
+  const k = '-----BEGIN EC PRIVATE KEY-----\nKKK\n-----END EC PRIVATE KEY-----';
+  const r = splitPem(`${c1}\n${c2}\n${k}\n`);
+  assert.equal(r.cert, `${c1}\n${c2}\n`);
+  assert.equal(r.key, `${k}\n`);
+  assert.equal(splitPem(c1), null); // 키가 없으면 https로 열지 않는다
+  assert.equal(splitPem('error: cert access denied'), null);
 });

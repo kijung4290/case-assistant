@@ -912,6 +912,24 @@ async function requireVoiceKey() {
   return k;
 }
 
+// PC 창과 휴대폰 웹이 함께 쓰는 음성 처리 (지금 대화창이 허용될 때만 ElevenLabs로 보낸다)
+async function voiceStatusNow() {
+  const v = loadSettings().voice;
+  const key = await voiceKey().catch(() => '');
+  return { enabled: v.enabled, hasKey: !!key, speak: v.speak, autoListen: v.autoListen, hotkey: v.hotkey, allowed: voiceMod.voiceAllowed(v, currentAgent) };
+}
+async function voiceTranscribeNow(bytes, mime) {
+  const allowed = voiceMod.voiceAllowed(loadSettings().voice, currentAgent);
+  if (!allowed.ok) throw new Error(allowed.reason);
+  return voiceMod.transcribe(await requireVoiceKey(), bytes, mime);
+}
+async function voiceSpeakNow(text) {
+  const v = loadSettings().voice;
+  if (!voiceMod.voiceAllowed(v, currentAgent).ok || !v.speak) return null; // 읽지 않는 대화창이면 조용히 넘어간다
+  const say = voiceMod.speakableText(text);
+  return say ? voiceMod.synthesize(await requireVoiceKey(), say, v) : null;
+}
+
 // 전역 단축키: 다른 창을 보고 있어도 누르면 비서실이 열리고 바로 듣기 시작 (잠겨 있으면 열기만)
 let voiceHotkey = '';
 function applyVoiceHotkey() {
@@ -1297,6 +1315,22 @@ async function webCall(method, args) {
     case 'respondApproval':
       answerApproval(String(a.id || ''), a.allow === true);
       return true;
+    case 'voiceStatus': {
+      // 휴대폰 마이크는 https에서만 되므로, http로 열렸으면 꺼진 것으로 알린다
+      const st = await voiceStatusNow();
+      return web && web.secure ? st : { ...st, enabled: false, reason: 'https가 아니라 휴대폰에서는 음성을 쓸 수 없습니다' };
+    }
+    case 'voiceTranscribe': {
+      if (!web || !web.secure) throw new Error('https가 아니라 휴대폰에서는 음성을 쓸 수 없습니다');
+      const b64 = String(a.base64 || '');
+      if (!/^[A-Za-z0-9+/=]+$/.test(b64) || b64.length > 14 * 1024 * 1024) throw new Error('녹음 파일이 올바르지 않거나 너무 깁니다');
+      return voiceTranscribeNow(Buffer.from(b64, 'base64'), String(a.mime || ''));
+    }
+    case 'voiceSpeak': {
+      if (!web || !web.secure) return null;
+      const audio = await voiceSpeakNow(String(a.text || ''));
+      return audio ? Buffer.from(audio).toString('base64') : null;
+    }
     default:
       throw new Error('웹 화면에서는 할 수 없는 일입니다 (PC 앱에서 해 주세요)');
   }
@@ -1358,6 +1392,8 @@ function remoteStatus() {
     port: r.port,
     running: !!(web && web.running()),
     urls: web && web.running() ? web.urls() : [],
+    secure: !!(web && web.running() && web.secure), // https로 열렸는지 (휴대폰 음성 가능)
+    tlsError: web && web.running() ? web.tlsError : '',
     devices: r.devices.map(({ id, name, created, lastSeen }) => ({ id, name, created, lastSeen })),
   };
 }
@@ -1453,24 +1489,9 @@ function registerIpc() {
   ipcMain.handle('update:check', () => checkUpdateNow());
   ipcMain.handle('update:state', () => (updater ? { ...updateState, current: app.getVersion() } : { status: 'dev', current: app.getVersion() }));
   // ── 음성 모드 (ElevenLabs). 키는 main에서만 쓰고, 지금 대화창이 허용될 때만 보낸다 ──
-  ipcMain.handle('voice:status', async () => {
-    const v = loadSettings().voice;
-    const key = await voiceKey().catch(() => '');
-    return { enabled: v.enabled, hasKey: !!key, speak: v.speak, autoListen: v.autoListen, hotkey: v.hotkey, allowed: voiceMod.voiceAllowed(v, currentAgent) };
-  });
-  ipcMain.handle('voice:transcribe', async (_e, bytes, mime) => {
-    const v = loadSettings().voice;
-    const allowed = voiceMod.voiceAllowed(v, currentAgent);
-    if (!allowed.ok) throw new Error(allowed.reason);
-    return voiceMod.transcribe(await requireVoiceKey(), bytes, mime);
-  });
-  ipcMain.handle('voice:speak', async (_e, text) => {
-    const v = loadSettings().voice;
-    const allowed = voiceMod.voiceAllowed(v, currentAgent);
-    if (!allowed.ok || !v.speak) return null; // 읽지 않는 대화창이면 조용히 넘어간다
-    const say = voiceMod.speakableText(text);
-    return say ? voiceMod.synthesize(await requireVoiceKey(), say, v) : null;
-  });
+  ipcMain.handle('voice:status', () => voiceStatusNow());
+  ipcMain.handle('voice:transcribe', (_e, bytes, mime) => voiceTranscribeNow(bytes, mime));
+  ipcMain.handle('voice:speak', (_e, text) => voiceSpeakNow(text));
   ipcMain.handle('voice:test', async (_e, draft) => {
     const v = voiceMod.normalizeVoice({ ...loadSettings().voice, ...(draft && typeof draft === 'object' ? draft : {}) });
     return voiceMod.synthesize(await requireVoiceKey(), '안녕하세요. 사례관리 비서실입니다. 무엇을 도와드릴까요?', v);

@@ -98,7 +98,9 @@ async function transcribe(key, bytes, mime) {
   form.append('model_id', STT_MODEL);
   form.append('language_code', 'ko');
   form.append('tag_audio_events', 'false');
-  form.append('file', new Blob([buf], { type }), type.includes('ogg') ? 'voice.ogg' : 'voice.webm');
+  // 아이폰 Safari는 mp4(m4a)로 녹음한다
+  const name = type.includes('ogg') ? 'voice.ogg' : /mp4|m4a|aac/.test(type) ? 'voice.m4a' : 'voice.webm';
+  form.append('file', new Blob([buf], { type }), name);
   const res = await fetch(`${API}/v1/speech-to-text`, {
     method: 'POST',
     headers: { 'xi-api-key': key },

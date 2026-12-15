@@ -1260,6 +1260,9 @@ async function refreshRemote() {
   if (st.running && st.urls.length) {
     box.appendChild(el('p', '', '휴대폰 브라우저에서 이 주소를 여세요:'));
     for (const u of st.urls) box.appendChild(el('code', 'remote-url', u));
+    box.appendChild(el('p', 'muted', st.secure
+      ? '🔒 https로 열려 있어 휴대폰에서도 🎙️ 음성을 쓸 수 있습니다 (설정 → 음성이 켜져 있을 때).'
+      : `https가 아니라 휴대폰 음성은 쓸 수 없습니다${st.tlsError ? ` (${st.tlsError})` : ''}.`));
   } else {
     box.appendChild(el('p', 'muted', st.enabled ? '켜져 있지만 열지 못했습니다. Tailscale이 켜져 있는지 확인하고 다시 저장해 주세요.' : '지금은 꺼져 있습니다.'));
   }

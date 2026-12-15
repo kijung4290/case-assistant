@@ -42,17 +42,45 @@ async function refreshVoice() {
   if (!s || !s.enabled) mic.title = '';
   else if (blocked) mic.title = s.allowed.reason;
   else if (!s.hasKey) mic.title = '설정 → 음성에서 ElevenLabs API 키를 먼저 저장해 주세요';
-  else mic.title = `말로 시키기 (${s.hotkey})`;
+  else mic.title = s.mobile ? '말로 시키기' : `말로 시키기 (${s.hotkey})`; // 휴대폰에는 단축키가 없다
   return s;
+}
+
+// 아이폰 Safari: 소리 처리(AudioContext)와 재생은 사용자가 누른 순간에만 열린다.
+// 🎙️를 누를 때 한 번 열어 두고 계속 같은 것을 쓴다 (대화 모드에서 다시 들을 때·대답을 읽을 때도 되도록)
+function silentWavUrl() {
+  const buf = new ArrayBuffer(46);
+  const v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i += 1) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 38, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, 2, true); v.setInt16(44, 0, true);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+
+function unlockAudio() {
+  if (!voice.ctx) voice.ctx = new AudioContext();
+  if (voice.ctx.state === 'suspended') voice.ctx.resume().catch(() => {});
+  if (!voice.player) {
+    voice.player = new Audio();
+    voice.player.setAttribute('playsinline', '');
+  }
+  if (!voice.unlocked) {
+    voice.unlocked = true;
+    const url = silentWavUrl();
+    voice.player.src = url;
+    voice.player.play().catch(() => {}).finally(() => URL.revokeObjectURL(url));
+  }
 }
 
 function releaseMic() {
   clearInterval(voice.timer);
   voice.timer = null;
+  if (voice.source) voice.source.disconnect();
+  voice.source = null;
   if (voice.stream) voice.stream.getTracks().forEach((t) => t.stop());
   voice.stream = null;
-  if (voice.ctx) voice.ctx.close().catch(() => {});
-  voice.ctx = null;
 }
 
 function stopListening() {
@@ -85,7 +113,8 @@ async function startListening() {
     addMessage('error', `마이크를 열지 못했습니다 (${err.message}). Windows 설정 → 개인 정보 및 보안 → 마이크에서 앱 접근을 확인해 주세요.`);
     return;
   }
-  const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
+  // PC·안드로이드는 webm, 아이폰 Safari는 mp4만 된다
+  const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
   const rec = new MediaRecorder(voice.stream, mime ? { mimeType: mime } : undefined);
   const chunks = [];
   let spoke = false;
@@ -94,13 +123,17 @@ async function startListening() {
   rec.onstop = () => finishRecording(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), spoke);
   voice.rec = rec;
   rec.start(250);
-  setPhase('listening', `🎙️ 듣는 중… 말을 멈추면 보냅니다 (🎙️·${s.hotkey} 바로 보내기 · Esc 취소)`);
+  setPhase('listening', s.mobile
+    ? '🎙️ 듣는 중… 말을 멈추면 보냅니다 (🎙️ 바로 보내기)'
+    : `🎙️ 듣는 중… 말을 멈추면 보냅니다 (🎙️·${s.hotkey} 바로 보내기 · Esc 취소)`);
 
   // 소리 크기로 말이 끝났는지 본다
-  voice.ctx = new AudioContext();
+  if (!voice.ctx) voice.ctx = new AudioContext();
+  if (voice.ctx.state === 'suspended') await voice.ctx.resume().catch(() => {});
   const analyser = voice.ctx.createAnalyser();
   analyser.fftSize = 1024;
-  voice.ctx.createMediaStreamSource(voice.stream).connect(analyser);
+  voice.source = voice.ctx.createMediaStreamSource(voice.stream);
+  voice.source.connect(analyser);
   const data = new Float32Array(analyser.fftSize);
   const started = Date.now();
   let lastLoud = started;
@@ -162,7 +195,12 @@ async function finishRecording(blob, spoke) {
 function playAudio(bytes) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
-    const a = new Audio(url);
+    // 🎙️를 누를 때 열어 둔 같은 재생기를 쓴다 (아이폰은 새 재생기를 누르지 않고 틀 수 없음)
+    if (!voice.player) voice.player = new Audio();
+    const a = voice.player;
+    a.onended = null;
+    a.onerror = null;
+    a.src = url;
     let settled = false;
     const done = (ok) => {
       if (settled) return;
@@ -220,6 +258,7 @@ function cancelVoice() {
 }
 
 function toggleVoice() {
+  unlockAudio(); // 누른 순간에 소리 처리·재생을 열어 둔다 (아이폰)
   if (voice.phase === 'listening') return stopListening(); // 바로 보내기
   if (voice.phase === 'speaking') return cancelVoice();
   if (voice.phase === 'transcribing' || voice.phase === 'waiting') return undefined;

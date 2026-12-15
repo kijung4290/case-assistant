@@ -102,10 +102,21 @@
     onUpdateReady: on('update:ready'),
     installUpdate: onlyOnPc,
     checkUpdate: onlyOnPc,
-    // 음성 모드는 PC 앱에서만 (휴대폰 웹 화면에서는 마이크 버튼을 숨김)
-    voiceStatus: async () => ({ enabled: false, hasKey: false, allowed: { ok: false } }),
-    voiceTranscribe: onlyOnPc,
-    voiceSpeak: async () => null,
+    // 음성 모드: 휴대폰은 녹음·재생만, 받아 적기·읽기(ElevenLabs 키)는 PC가 한다.
+    // 마이크는 https에서만 되므로 http로 열렸으면 꺼진 것으로 본다 (버튼 숨김)
+    voiceStatus: async () => {
+      if (!window.isSecureContext || !navigator.mediaDevices) return { enabled: false, hasKey: false, allowed: { ok: false } };
+      return { ...(await call('voiceStatus')), mobile: true };
+    },
+    voiceTranscribe: async (bytes, mime) => call('voiceTranscribe', { base64: await toBase64(new Blob([bytes])), mime: String(mime || '') }),
+    voiceSpeak: async (text) => {
+      const b64 = await call('voiceSpeak', { text: String(text || '') });
+      if (!b64) return null;
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+      return out;
+    },
     voiceTest: onlyOnPc,
     voiceVoices: onlyOnPc,
     voiceKeyStatus: async () => ({ saved: false }),

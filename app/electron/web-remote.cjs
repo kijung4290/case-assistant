@@ -3,11 +3,13 @@
 // - 처음 쓰는 기기는 PC 설정 화면에 뜬 6자리 코드를 넣어야 한다. 통과하면 기기별 열쇠(쿠키)를 준다.
 // - 화면은 앱 창과 같은 renderer 파일을 그대로 보내고, window.office만 웹용(web-office.js)으로 바꾼다.
 // - 실제 일(Claude 실행·브라우저 조작·비밀번호)은 모두 PC 안에서 하고, 웹으로는 대화 글과 승인 답만 오간다.
+// - Tailscale 인증서를 받을 수 있으면 https로 연다(휴대폰 마이크는 https에서만 됨). 못 받으면 예전처럼 http.
 'use strict';
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
+const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
@@ -17,6 +19,7 @@ const CODE_TTL_MS = 10 * 60 * 1000;
 const CODE_MAX_FAILS = 5;
 const BODY_MAX = 40 * 1024 * 1024; // 사진 9장(휴대폰에서 줄여 보냄)
 const MAX_DEVICES = 10;
+const CERT_REFRESH_MS = 24 * 3600e3; // 하루에 한 번 인증서를 다시 받아 본다 (만료가 가까우면 Tailscale이 새로 발급)
 
 // 웹으로 내보내는 파일 (이 목록 밖은 보내지 않는다)
 const STATIC = {
@@ -85,8 +88,30 @@ function webIndex(html) {
     .replace('<script src="sprites.js"></script>', '<script src="web-office.js"></script>\n  <script src="sprites.js"></script>');
 }
 
+const tailscaleExe = () => ['C:\\Program Files\\Tailscale\\tailscale.exe', 'tailscale'].find((p) => p === 'tailscale' || fs.existsSync(p));
+
+/** `tailscale cert` 표준 출력(인증서 묶음 + 개인 키)을 나눈다. 키는 파일로 쓰지 않고 메모리에만 둔다 */
+function splitPem(text) {
+  const str = String(text || '');
+  const certs = str.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) || [];
+  const key = (str.match(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/) || [])[0];
+  return certs.length && key ? { cert: `${certs.join('\n')}\n`, key: `${key}\n` } : null;
+}
+
+/** 이 PC 이름(*.ts.net)의 인증서를 받는다. 못 받으면 { error } */
+function tailscaleCert(dnsName) {
+  if (!/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/i.test(String(dnsName || ''))) return Promise.resolve({ error: 'MagicDNS 이름이 없습니다' });
+  return new Promise((resolve) => {
+    execFile(tailscaleExe(), ['cert', '--cert-file', '-', '--key-file', '-', dnsName], { windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+      const pem = splitPem(stdout);
+      if (pem) return resolve(pem);
+      resolve({ error: String(stderr || (err && err.message) || '인증서를 받지 못했습니다').trim().split(/\r?\n/)[0].slice(0, 200) });
+    });
+  });
+}
+
 function tailscaleDnsName() {
-  const exe = ['C:\\Program Files\\Tailscale\\tailscale.exe', 'tailscale'].find((p) => p === 'tailscale' || fs.existsSync(p));
+  const exe = tailscaleExe();
   return new Promise((resolve) => {
     execFile(exe, ['status', '--json'], { windowsHide: true, timeout: 5000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
       if (err) return resolve('');
@@ -113,6 +138,9 @@ class WebRemote {
     this.clients = new Set();
     this.code = null; // { value, expires, fails }
     this.ping = null;
+    this.secure = false; // https로 열었는지
+    this.tlsError = ''; // https로 못 연 까닭 (화면에 보여 줌)
+    this.certTimer = null;
   }
 
   running() {
@@ -121,6 +149,8 @@ class WebRemote {
 
   urls() {
     if (!this.server) return [];
+    // https 인증서는 *.ts.net 이름에만 맞으므로 https일 때는 그 주소 하나만 알려 준다
+    if (this.secure) return [`https://${this.dnsName}:${this.port}`];
     const list = [];
     if (this.dnsName) list.push(`http://${this.dnsName}:${this.port}`);
     list.push(`http://${this.ip}:${this.port}`);
@@ -134,7 +164,11 @@ class WebRemote {
     this.ip = ip;
     this.port = port;
     this.dnsName = await tailscaleDnsName();
-    const server = http.createServer((req, res) => this.handle(req, res).catch((err) => this.send(res, 500, { error: err.message })));
+    const handler = (req, res) => this.handle(req, res).catch((err) => this.send(res, 500, { error: err.message }));
+    const tls = await tailscaleCert(this.dnsName);
+    this.secure = !tls.error;
+    this.tlsError = tls.error || '';
+    const server = this.secure ? https.createServer({ cert: tls.cert, key: tls.key }, handler) : http.createServer(handler);
     server.requestTimeout = 120000;
     await new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -144,11 +178,25 @@ class WebRemote {
     });
     this.server = server;
     this.ping = setInterval(() => this.broadcastRaw(': ping\n\n'), 25000);
-    return { ok: true, text: '휴대폰 웹 화면을 열었습니다.', urls: this.urls() };
+    if (this.secure) {
+      // 열어 둔 채로 인증서만 바꾼다 (연결된 휴대폰이 끊기지 않게)
+      this.certTimer = setInterval(async () => {
+        const next = await tailscaleCert(this.dnsName);
+        if (!next.error && this.server && this.server.setSecureContext) this.server.setSecureContext({ cert: next.cert, key: next.key });
+      }, CERT_REFRESH_MS);
+    }
+    return {
+      ok: true,
+      text: this.secure ? '휴대폰 웹 화면을 https로 열었습니다.' : `휴대폰 웹 화면을 열었습니다 (https 아님: ${this.tlsError}. 휴대폰 음성은 쓸 수 없습니다).`,
+      urls: this.urls(),
+      secure: this.secure,
+    };
   }
 
   async stop() {
     clearInterval(this.ping);
+    clearInterval(this.certTimer);
+    this.certTimer = null;
     this.code = null; // 끊고 다시 열면 예전 코드는 못 쓴다
     for (const c of this.clients) c.res.end();
     this.clients.clear();
@@ -302,7 +350,7 @@ class WebRemote {
     const devices = [...this.opts.getDevices(), { id: crypto.randomUUID(), name, hash: sha256(token), created: new Date().toISOString(), lastSeen: new Date().toISOString() }];
     this.opts.saveDevices(devices.slice(-MAX_DEVICES));
     if (this.opts.onChange) this.opts.onChange();
-    return this.send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` });
+    return this.send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${this.secure ? '; Secure' : ''}` });
   }
 
   touch(dev) {
@@ -325,4 +373,4 @@ class WebRemote {
   }
 }
 
-module.exports = { WebRemote, isTailscaleAddress, tailscaleIp, allowedHost, webIndex, parseCookies, sha256 };
+module.exports = { WebRemote, isTailscaleAddress, tailscaleIp, allowedHost, webIndex, parseCookies, sha256, splitPem };
