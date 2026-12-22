@@ -123,7 +123,7 @@
         ]
       },
       {
-        "matcher": "mcp__claude_ai_Google_Sheets__.*",
+        "matcher": "mcp__claude_ai_Google_Sheets__.*|mcp__.*__(read|download)_file_content",
         "hooks": [
           {
             "type": "command",

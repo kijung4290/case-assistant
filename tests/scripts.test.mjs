@@ -194,6 +194,29 @@ test('시트 훅: 등록한 시트만, 쓰기는 읽기·쓰기 시트에만', a
   assert.match(checkSheets('mcp__claude_ai_Google_Sheets__read_range', { spreadsheetId: R }, []), /등록하지 않은/); // 목록이 없으면 막음
 });
 
+test('시트 훅: 드라이브로 돌아서 읽기·모르는 주소 모양도 막는다', async () => {
+  const { checkSheets, findIds } = await import('../scripts/guard-sheets.mjs');
+  const R = '1ZyXwVuTsRqPoNmLkJiHgFeDcBa9876543210zyxw';
+  const X = 'X'.repeat(30);
+  const sheets = [{ name: '상담일지', id: R, access: 'read' }];
+  assert.deepEqual(findIds({ url: `https://docs.google.com/spreadsheets/u/0/d/${R}/edit` }), [R]);
+  for (const tool of ['mcp__claude_ai_Google_Drive__read_file_content', 'mcp__plugin_claude-for-nonprofits_google-drive__download_file_content']) {
+    assert.equal(checkSheets(tool, { fileId: R }, sheets), null);
+    assert.match(checkSheets(tool, { fileId: X }, sheets), /등록하지 않은/);
+    assert.match(checkSheets(tool, { fileId: 'short' }, sheets), /등록하지 않은/);
+    assert.match(checkSheets(tool, {}, sheets), /어느 파일/);
+  }
+  assert.match(checkSheets('mcp__claude_ai_Google_Sheets__get_values', { spreadsheetId: 'https://example.com/x' }, sheets), /등록하지 않은/);
+  // settings.json이 실제로 그 도구들에 훅을 거는지
+  const hooks = JSON.parse(fs.readFileSync(new URL('../.claude/settings.json', import.meta.url), 'utf8')).hooks.PreToolUse;
+  const guard = hooks.find((h) => h.hooks[0].command.includes('guard-sheets'));
+  const matches = (name) => new RegExp(`^(?:${guard.matcher})$`).test(name);
+  assert.ok(matches('mcp__claude_ai_Google_Sheets__get_values'));
+  assert.ok(matches('mcp__claude_ai_Google_Drive__read_file_content'));
+  assert.ok(matches('mcp__plugin_claude-for-nonprofits_google-drive__download_file_content'));
+  assert.ok(!matches('mcp__claude_ai_Google_Drive__search_files'));
+});
+
 test('드라이브 올리기 훅: 주간업무 초안만 통과', async () => {
   const { checkUpload } = await import('../scripts/guard-drive-upload.mjs');
   assert.equal(checkUpload({ title: '주간업무_2026-12-07 (초안)', textContent: '# 주간업무\n- 회의' }), null);

@@ -730,7 +730,21 @@ function addSheetRow(s = {}) {
     access.appendChild(o);
   });
   access.value = s.access === 'write' ? 'write' : 'read';
-  const cells = [input(s.name, '예: 상담일지'), input(s.id ? `https://docs.google.com/spreadsheets/d/${s.id}/edit` : '', SHEET_PLACEHOLDER), input(s.tab, '예: 상담일지'), skillSelect(s.skill), input(s.purpose, '예: 상담 기록 원본'), access, removeButton(tr)];
+  const link = input(s.id ? `https://docs.google.com/spreadsheets/d/${s.id}/edit` : '', SHEET_PLACEHOLDER);
+  link.title = link.value; // 칸보다 긴 주소는 마우스를 올려 확인
+  link.addEventListener('input', () => { link.title = link.value; });
+  const open = el('button', 'btn btn-ghost btn-small', '열기');
+  open.type = 'button';
+  open.title = '저장하기 전에도 이 시트를 열어 확인할 수 있습니다';
+  open.addEventListener('click', async () => {
+    const typed = link.value.trim();
+    const ok = typed ? await window.office.openSheet('', typed) : false; // 빈 칸이면 다른 시트가 열리지 않게 여기서 멈춘다
+    $('settingsMsg').textContent = ok ? '' : '시트의 전체 주소나 ID를 먼저 넣어 주세요.';
+  });
+  const buttons = el('span', 'row');
+  buttons.appendChild(open);
+  buttons.appendChild(removeButton(tr));
+  const cells = [input(s.name, '예: 상담일지'), link, input(s.tab, '예: 상담일지'), skillSelect(s.skill), input(s.purpose, '예: 상담 기록 원본'), access, buttons];
   cells.forEach((c) => { const td = el('td'); td.appendChild(c); tr.appendChild(td); });
   tr.dataset.kind = 'sheet';
   $('sheetRows').appendChild(tr);

@@ -812,3 +812,30 @@ test('시트 칸: 전체 주소와 ID를 똑같이 받는다', () => {
     assert.equal(toSheetUrl(bad), '');
   }
 });
+
+test('설정 파일: 깨지면 백업으로 되살리고, 없으면 처음 실행으로 본다', () => {
+  const fs = require('node:fs');
+  const { readSettings, writeSettings, repairSettings } = require('../electron/settings-store.cjs');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'case-settings-'));
+  const file = path.join(dir, 'settings.json');
+  const backup = path.join(dir, 'settings.backup.json');
+  assert.deepEqual(readSettings(file), { data: {}, status: 'new' });
+  assert.equal(repairSettings(file), 'new');
+  fs.writeFileSync(file, '{"theme":"night"}'); // 예전 버전이 남긴 파일: 백업이 없으면 만들어 둔다
+  assert.equal(repairSettings(file), 'ok');
+  assert.deepEqual(JSON.parse(fs.readFileSync(backup, 'utf8')), { theme: 'night' });
+  writeSettings(file, { theme: 'light', sheets: [1] });
+  assert.equal(fs.existsSync(`${file}.tmp`), false);
+  for (const bad of ['{"theme":"li', '', '\u0000\u0000', 'null', '[]']) {
+    fs.writeFileSync(file, bad);
+    assert.deepEqual(readSettings(file), { data: { theme: 'light', sheets: [1] }, status: 'recovered' });
+  }
+  assert.equal(repairSettings(file), 'recovered');
+  assert.equal(readSettings(file).status, 'ok');
+  assert.equal(fs.readFileSync(path.join(dir, 'settings.broken.json'), 'utf8'), '[]');
+  fs.writeFileSync(file, 'x');
+  fs.writeFileSync(backup, 'x');
+  assert.equal(repairSettings(file), 'broken');
+  assert.deepEqual(readSettings(file).data, {});
+  fs.rmSync(dir, { recursive: true, force: true });
+});

@@ -10,6 +10,7 @@ const path = require('node:path');
 const { AgentRun, findClaude, MODELS } = require('./agent.cjs');
 const { startBridge } = require('./bridge.cjs');
 const { parseSheetId, toSheetUrl } = require('./sheet-link.cjs');
+const { readSettings, writeSettings, repairSettings } = require('./settings-store.cjs');
 const { listSkills, routeSkill } = require('./skills.cjs');
 const { ChatStore, titleFrom } = require('./chat-store.cjs');
 const appLock = require('./app-lock.cjs');
@@ -126,12 +127,7 @@ function normalizeRemote(raw) {
 }
 
 function loadSettings() {
-  let saved = {};
-  try {
-    saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-  } catch {
-    // 처음 실행
-  }
+  const saved = readSettings(settingsFile()).data;
   return {
     officeDir: typeof saved.officeDir === 'string' && saved.officeDir ? saved.officeDir : defaultOfficeDir(),
     // 설정 → 연결 → 웹앱: 비서(스킬 이름)마다 { 웹앱 링크, 결과 시트 링크 }.
@@ -217,6 +213,13 @@ function normalizeSheets(list) {
     out.push({ name, id, tab, skill, access, purpose: String(raw.purpose || '').trim().slice(0, 200) });
   }
   return out;
+}
+
+/** 상담일지 비서는 '읽기·쓰기' 시트에만 입력한다 (case-note SKILL.md 1번). 쓸 시트가 하나도 없으면 알린다 */
+function sheetWarnings(sheets) {
+  const mine = sheets.filter((s) => s.skill === 'case-note');
+  if (!mine.length || mine.some((s) => s.access === 'write')) return [];
+  return [`상담일지에 연결한 '${mine[0].name}' 시트가 '읽기'라서 상담일지를 입력할 수 없습니다. 권한을 '읽기·쓰기'로 바꾸고 다시 저장해 주세요`];
 }
 
 function normalizeTemplates(list) {
@@ -315,11 +318,11 @@ function saveSettings(next) {
   if (!MODELS.includes(merged.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
   const aiErrors = aiProvider.checkAi(merged.ai);
   if (aiErrors.length) throw new Error(aiErrors.join(' / '));
-  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-  fs.writeFileSync(settingsFile(), JSON.stringify(merged, null, 2));
+  writeSettings(settingsFile(), merged);
   let warnings = [];
   if (Array.isArray(next.sheets) || Array.isArray(next.templates) || next.officeDir) {
     warnings = syncConnections(merged);
+    if (Array.isArray(next.sheets)) warnings.push(...sheetWarnings(merged.sheets));
   }
   return { ...merged, warnings };
 }
@@ -1472,27 +1475,15 @@ async function applyRemote() {
 
 // 잠금 값만 바꿔 저장 (다른 설정은 그대로)
 function saveRawLock(lock) {
-  let saved = {};
-  try {
-    saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-  } catch {
-    // 처음
-  }
-  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-  fs.writeFileSync(settingsFile(), JSON.stringify({ ...saved, lock: appLock.normalizeLock(lock) }, null, 2));
+  const saved = readSettings(settingsFile()).data;
+  writeSettings(settingsFile(), { ...saved, lock: appLock.normalizeLock(lock) });
 }
 
 // 기기 목록만 바꿔 저장 (다른 설정은 그대로)
 function saveRemoteDevices(devices) {
-  let saved = {};
-  try {
-    saved = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-  } catch {
-    // 처음
-  }
+  const saved = readSettings(settingsFile()).data;
   const remote = normalizeRemote({ ...(saved.remote || {}), devices });
-  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
-  fs.writeFileSync(settingsFile(), JSON.stringify({ ...saved, remote }, null, 2));
+  writeSettings(settingsFile(), { ...saved, remote });
 }
 
 function remoteStatus() {
@@ -1929,6 +1920,19 @@ function installWhenIdle(version) {
 
 app.whenReady().then(async () => {
   if (!gotLock) return;
+  try {
+    const state = repairSettings(settingsFile());
+    if (!SMOKE && (state === 'recovered' || state === 'broken')) {
+      dialog.showMessageBox({
+        type: 'warning',
+        title: DEFAULT_APP_NAME,
+        message: state === 'recovered' ? '설정 파일이 깨져 있어 백업으로 되살렸습니다.' : '설정 파일이 깨졌고 백업도 없어 기본 설정으로 시작합니다.',
+        detail: '설정 → 연결과 예약이 맞는지 한 번 확인해 주세요. 깨진 파일은 settings.broken.json으로 남겨 두었습니다.',
+      }).catch(() => {});
+    }
+  } catch (err) {
+    console.error('설정 파일 점검 실패:', err.message);
+  }
   try {
     provisionOffice();
   } catch (err) {

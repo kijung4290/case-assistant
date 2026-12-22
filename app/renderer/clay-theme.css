@@ -330,6 +330,7 @@ details.advanced[open] summary { margin-bottom: 12px; }
 .conn-table .btn { white-space: nowrap; }
 .conn-table td:last-child { width: 1%; }
 .conn-table select { min-width: 100px; }
+#sheetRows td:nth-child(2) { width: 30%; } /* 시트 주소는 길어서 넓게 */
 /* 설정 → 기본 → 업데이트 확인 줄 */
 .update-row { margin: -4px 0 16px; }
 

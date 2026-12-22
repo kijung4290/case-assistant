@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// PreToolUse 훅: 구글 시트 도구는 앱 설정 → 데이터 연결에 등록한 시트만 쓰게 한다.
+// PreToolUse 훅: 구글 시트 도구와 드라이브 파일 읽기·내려받기는 앱 설정 → 연결에 등록한 시트만 쓰게 한다.
 // - 등록하지 않은 시트 ID가 들어 있으면 막는다 (읽기도)
+// - 시트 ID 칸의 값을 알아볼 수 없거나, 드라이브에서 어느 파일을 읽는지 모르면 막는다
 // - 쓰기 계열 도구는 '읽기·쓰기'로 등록한 시트에만, 어느 시트인지 알 수 없으면 막는다
 // 등록 목록은 앱이 쓰는 config/connections.json (에이전트는 고칠 수 없음). 못 읽으면 빈 목록으로 본다.
 import fs from 'node:fs';
@@ -10,7 +11,9 @@ import { fileURLToPath } from 'node:url';
 const WRITE_WORDS = /(update|append|write|clear|batch|create|delete|insert|copy|move|format|set|add|remove|rename|duplicate|sort|merge|edit|modify|put|replace)/i;
 const ID_KEY = /(spreadsheet_?id|file_?id|^id$|sheet_?id|document_?id)/i;
 const ID_RE = /^[A-Za-z0-9_-]{20,}$/;
-const URL_RE = /spreadsheets\/d\/([A-Za-z0-9_-]{20,})/g;
+const URL_RE = /spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{20,})/g;
+const FILE_KEY = /^(spreadsheet_?id|file_?id)$/i; // 반드시 파일 하나를 가리키는 칸
+const DRIVE_READ = /^(read|download)_file_content$/;
 
 export function loadSheets(root) {
   try {
@@ -25,8 +28,11 @@ export function findIds(toolInput) {
   const ids = new Set();
   const walk = (value, key) => {
     if (typeof value === 'string') {
-      for (const m of value.matchAll(URL_RE)) ids.add(m[1]);
-      if (ID_KEY.test(key) && ID_RE.test(value.trim())) ids.add(value.trim());
+      const urls = [...value.matchAll(URL_RE)].map((m) => m[1]);
+      urls.forEach((id) => ids.add(id));
+      const text = value.trim();
+      // 파일 칸인데 모양을 모르면 그대로 넣어 '등록하지 않은 시트'로 막히게 한다
+      if (ID_KEY.test(key) && (ID_RE.test(text) || (FILE_KEY.test(key) && text && !urls.length))) ids.add(text);
     } else if (Array.isArray(value)) {
       value.forEach((v) => walk(v, key));
     } else if (value && typeof value === 'object') {
@@ -44,7 +50,8 @@ export function checkSheets(toolName, toolInput, sheets) {
   const ids = findIds(toolInput);
   const byId = new Map(sheets.map((s) => [s.id, s]));
   const unknown = ids.filter((id) => !byId.has(id));
-  if (unknown.length) return '앱 설정 → 데이터 연결에 등록하지 않은 시트라서 막았습니다. 쓰려면 사례관리자가 먼저 등록해야 합니다.';
+  if (unknown.length) return '앱 설정 → 연결에 등록하지 않은 시트(파일)라서 막았습니다. 쓰려면 사례관리자가 먼저 등록해야 합니다.';
+  if (DRIVE_READ.test(action) && !ids.length) return '드라이브에서 어느 파일을 읽는지 알 수 없어 막았습니다. 등록한 시트만 읽을 수 있습니다.';
   if (writing) {
     if (!ids.length) return '어느 시트에 쓰는지 알 수 없어 막았습니다. 등록한 시트의 ID를 넣어 다시 시도하세요.';
     const readOnly = ids.map((id) => byId.get(id)).filter((s) => s.access !== 'write');
