@@ -357,7 +357,7 @@
 
     <section id="tabConnect" class="tab-panel" hidden>
       <h3 class="sub-title first">🌐 웹앱</h3>
-      <p class="muted">웹앱으로 입력하는 비서마다 <b>웹앱 링크</b>와 <b>결과 시트 링크</b>(잘못 들어간 건을 고치러 갈 때)가 있습니다. 새 비서가 생기면 카드가 저절로 늘어납니다. 웹앱 주인이 <b>배포 관리 → ✏️ 수정 → 새 버전</b>으로 고치면 링크는 바뀌지 않습니다(새 배포를 만들 때만 바뀜).</p>
+      <p class="muted">웹앱으로 입력하는 비서마다 <b>웹앱 링크</b>와 <b>결과 시트</b>(잘못 들어간 건을 고치러 갈 때 여는 시트, 비워도 입력은 됩니다) 칸이 있습니다. 시트 칸에는 <b>전체 주소나 ID</b> 중 아무거나 넣으세요. 새 비서가 생기면 카드가 저절로 늘어납니다. 웹앱 주인이 <b>배포 관리 → ✏️ 수정 → 새 버전</b>으로 고치면 링크는 바뀌지 않습니다(새 배포를 만들 때만 바뀜).</p>
       <div id="webappCards" class="conn-cards"></div>
 
       <!-- 비서별 추가 칸: 화면을 열 때 그 비서 카드 안으로 옮겨진다 (data-for = 스킬 이름) -->
@@ -381,9 +381,9 @@
       </div>
 
       <h3 class="sub-title">📗 구글 시트</h3>
-      <p class="muted">비서가 이름으로 찾아 쓰는 시트입니다. 링크가 바뀌면 새 링크를 통째로 붙여 넣으세요(ID만 뽑아 저장). '읽기·쓰기'로 둔 시트에만 값을 씁니다.</p>
+      <p class="muted">비서가 이름으로 찾아 쓰는 시트입니다. <b>전체 주소나 ID</b> 중 아무거나 넣으세요. '읽기·쓰기'로 둔 시트에만 값을 씁니다.</p>
       <table class="grid conn-table">
-        <thead><tr><th>이름</th><th>시트 링크 또는 ID</th><th>탭 이름</th><th>쓰는 업무</th><th>용도</th><th>권한</th><th></th></tr></thead>
+        <thead><tr><th>이름</th><th>시트 전체 주소 또는 ID</th><th>탭 이름</th><th>쓰는 업무</th><th>용도</th><th>권한</th><th></th></tr></thead>
         <tbody id="sheetRows"></tbody>
       </table>
       <button type="button" id="addSheet" class="btn btn-ghost btn-small">+ 시트 추가</button>

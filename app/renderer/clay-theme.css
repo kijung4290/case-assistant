@@ -325,7 +325,7 @@ details.advanced[open] summary { margin-bottom: 12px; }
 .tab-badge { display: inline-grid; place-items: center; margin-left: auto; width: 17px; height: 17px; border-radius: 50%; background: var(--clay-red); color: #fff; font-size: 11px; font-weight: 800; }
 .settings-nav .tab { display: flex; align-items: center; }
 .conn-card .webapp-sheet { flex: 1; min-width: 0; padding: 9px 12px; }
-.conn-label { flex: none; width: 34px; font-size: 12px; font-weight: 700; color: var(--ink-muted); }
+.conn-label { flex: none; width: 52px; font-size: 12px; font-weight: 700; color: var(--ink-muted); }
 /* 시트·양식 표: 버튼 글자가 줄바꿈되지 않게, 권한 칸이 잘리지 않게 */
 .conn-table .btn { white-space: nowrap; }
 .conn-table td:last-child { width: 1%; }

@@ -10,6 +10,7 @@ const { parseStreamLine, toolLabel } = require('../electron/stream-parser.cjs');
 const { listSkills, parseFrontmatter } = require('../electron/skills.cjs');
 const { validateRecord } = require('../electron/perf-browser.cjs');
 const { startBridge } = require('../electron/bridge.cjs');
+const { parseSheetId, toSheetUrl } = require('../electron/sheet-link.cjs');
 const { buildArgs } = require('../electron/agent.cjs');
 
 const OFFICE = path.resolve(__dirname, '..', '..');
@@ -796,4 +797,18 @@ test('캐릭터 말 걸기: 밤에는 조용히, 시간대·비서에 맞는 말
   assert.deepEqual(normalizePetTalk({ enabled: false, freq: 'x' }), { enabled: false, freq: 'normal' });
   assert.equal(nextDelayMs('often', () => 0), 3 * 60000);
   assert.equal(nextDelayMs('rare', () => 1), 60 * 60000);
+});
+
+test('시트 칸: 전체 주소와 ID를 똑같이 받는다', () => {
+  const id = 'A1b2C3d4E5f6G7h8I9j0_-xyz';
+  const url = `https://docs.google.com/spreadsheets/d/${id}/edit`;
+  for (const typed of [id, ` ${id} `, url, `${url}#gid=12`, `https://docs.google.com/spreadsheets/u/0/d/${id}/edit`]) {
+    assert.equal(parseSheetId(typed), id);
+  }
+  assert.equal(toSheetUrl(id), url);
+  assert.equal(toSheetUrl(`${url}#gid=12`), `${url}#gid=12`); // 탭 위치는 남긴다
+  for (const bad of ['', undefined, '상담일지', 'https://example.com/']) {
+    assert.equal(parseSheetId(bad), '');
+    assert.equal(toSheetUrl(bad), '');
+  }
 });

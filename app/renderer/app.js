@@ -719,6 +719,8 @@ function skillSelect(value) {
   return sel;
 }
 
+const SHEET_PLACEHOLDER = '시트 전체 주소 또는 ID'; // 시트를 받는 칸은 모두 같은 안내
+
 function addSheetRow(s = {}) {
   const tr = el('tr');
   const access = el('select');
@@ -728,7 +730,7 @@ function addSheetRow(s = {}) {
     access.appendChild(o);
   });
   access.value = s.access === 'write' ? 'write' : 'read';
-  const cells = [input(s.name, '예: 상담일지'), input(s.id, '시트 주소 또는 ID'), input(s.tab, '예: 상담일지'), skillSelect(s.skill), input(s.purpose, '예: 상담 기록 원본'), access, removeButton(tr)];
+  const cells = [input(s.name, '예: 상담일지'), input(s.id ? `https://docs.google.com/spreadsheets/d/${s.id}/edit` : '', SHEET_PLACEHOLDER), input(s.tab, '예: 상담일지'), skillSelect(s.skill), input(s.purpose, '예: 상담 기록 원본'), access, removeButton(tr)];
   cells.forEach((c) => { const td = el('td'); td.appendChild(c); tr.appendChild(td); });
   tr.dataset.kind = 'sheet';
   $('sheetRows').appendChild(tr);
@@ -796,17 +798,17 @@ function renderWebappCards(webapps) {
     // 결과 시트: 웹앱이 저장하는 구글 시트. 잘못 들어간 건을 사람이 고치러 갈 때 연다
     const sheetRow = el('div', 'row');
     const sheet = el('input', 'webapp-sheet');
-    sheet.type = 'url';
-    sheet.placeholder = '결과 시트 링크 https://docs.google.com/spreadsheets/d/… (고치러 갈 때)';
+    sheet.type = 'text'; // ID만 넣을 수도 있어 url 칸이 아니다
+    sheet.placeholder = SHEET_PLACEHOLDER;
     sheet.value = (saved && saved.sheet) || '';
-    sheet.setAttribute('aria-label', `${s.label} 결과 시트 링크`);
+    sheet.setAttribute('aria-label', `${s.label} 결과 시트 전체 주소 또는 ID`);
     const openSheet = el('button', 'btn btn-ghost btn-small', '시트 열기');
     openSheet.type = 'button';
     openSheet.addEventListener('click', async () => {
       const ok = await window.office.openSheet(s.name, sheet.value.trim());
-      msg.textContent = ok ? '' : '결과 시트 링크(https://docs.google.com/spreadsheets/…)를 먼저 넣어 주세요.';
+      msg.textContent = ok ? '' : '결과 시트의 전체 주소나 ID를 먼저 넣어 주세요.';
     });
-    sheetRow.appendChild(el('span', 'conn-label', '시트'));
+    sheetRow.appendChild(el('span', 'conn-label', '결과 시트'));
     sheetRow.appendChild(sheet);
     sheetRow.appendChild(openSheet);
     card.appendChild(sheetRow);

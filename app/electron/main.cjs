@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { AgentRun, findClaude, MODELS } = require('./agent.cjs');
 const { startBridge } = require('./bridge.cjs');
+const { parseSheetId, toSheetUrl } = require('./sheet-link.cjs');
 const { listSkills, routeSkill } = require('./skills.cjs');
 const { ChatStore, titleFrom } = require('./chat-store.cjs');
 const appLock = require('./app-lock.cjs');
@@ -167,7 +168,6 @@ function loadSettings() {
   };
 }
 
-const isSheetUrl = (url) => /^https:\/\/docs\.google\.com\/spreadsheets\//.test(String(url || '').trim());
 const webappOf = (skill) => loadSettings().webapps[skill] || { url: '', sheet: '' };
 const cleanText = (s, max) => (typeof s === 'string' ? s.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, max) : '');
 
@@ -202,13 +202,6 @@ const TEMPLATE_EXTS = ['.hwp', '.hwpx']; // 서식을 그대로 두고 칸만 �
 const TEMPLATE_MAX_BYTES = 20 * 1024 * 1024;
 const cleanName = (s) => String(s || '').trim().replace(/[\\/:*?"<>|]/g, '').slice(0, 30);
 
-function parseSheetId(input) {
-  const s = String(input || '').trim();
-  const m = s.match(/spreadsheets\/d\/([A-Za-z0-9_-]{20,})/);
-  if (m) return m[1];
-  return /^[A-Za-z0-9_-]{20,}$/.test(s) ? s : '';
-}
-
 function normalizeSheets(list) {
   const out = [];
   for (const raw of list) {
@@ -216,7 +209,7 @@ function normalizeSheets(list) {
     if (!name) throw new Error('구글 시트: 시트 이름을 적어 주세요');
     if (out.some((s) => s.name === name)) throw new Error(`구글 시트: '${name}' 이름이 두 번 있습니다`);
     const id = parseSheetId(raw.id);
-    if (!id) throw new Error(`구글 시트: '${name}'의 시트 ID(또는 주소)가 올바르지 않습니다`);
+    if (!id) throw new Error(`구글 시트: '${name}'의 시트 주소(또는 ID)가 올바르지 않습니다`);
     const access = raw.access === 'write' ? 'write' : 'read';
     // 탭 이름(시트 안의 탭)과 쓰는 업무(예: case-note → 상담일지 탭에 입력)
     const tab = String(raw.tab || '').trim().replace(/[\\/?*[\]:]/g, '').slice(0, 50);
@@ -312,8 +305,10 @@ function saveSettings(next) {
     if (w.url && !isWebAppUrl(w.url)) {
       throw new Error(`${label} 링크는 https://script.google.com/…/exec 모양이어야 합니다 (웹앱 배포 링크를 그대로 붙여 넣어 주세요)`);
     }
-    if (w.sheet && !isSheetUrl(w.sheet)) {
-      throw new Error(`${label}의 결과 시트 링크는 https://docs.google.com/spreadsheets/ 으로 시작해야 합니다`);
+    if (w.sheet) {
+      const sheetUrl = toSheetUrl(w.sheet); // ID만 넣어도 주소로 바꿔 저장
+      if (!sheetUrl) throw new Error(`${label}의 결과 시트 주소(또는 ID)가 올바르지 않습니다`);
+      w.sheet = sheetUrl;
     }
   }
   if (!(Number.isInteger(merged.hopePort) && merged.hopePort > 1024 && merged.hopePort < 65536)) throw new Error('희망이음 디버깅 포트는 1025~65535 사이 숫자입니다');
@@ -894,7 +889,7 @@ function watchDocuments() {
 /** 웹앱 비서별 결과 시트 링크 { 스킬: 주소 } (시트 링크가 있는 것만) */
 function sheetLinks() {
   const out = {};
-  for (const [skill, w] of Object.entries(loadSettings().webapps)) if (w.sheet && isSheetUrl(w.sheet)) out[skill] = w.sheet;
+  for (const [skill, w] of Object.entries(loadSettings().webapps)) if (toSheetUrl(w.sheet)) out[skill] = toSheetUrl(w.sheet);
   return out;
 }
 
@@ -1798,10 +1793,10 @@ function registerIpc() {
     return true;
   });
   ipcMain.handle('office:open', () => shell.openPath(loadSettings().officeDir));
-  // 웹앱 비서의 결과 시트 열기. 설정 화면에서는 저장 전 링크(typed)로도 연다. 구글 시트 주소만 연다
+  // 웹앱 비서의 결과 시트 열기. 설정 화면에서는 저장 전 주소·ID(typed)로도 연다. 구글 시트 주소만 연다
   ipcMain.handle('sheet:open', (_e, skill, typed) => {
-    const url = typeof typed === 'string' && typed.trim() ? typed.trim() : webappOf(typeof skill === 'string' && skill ? skill : 'performance-entry').sheet;
-    if (!isSheetUrl(url)) return false;
+    const url = toSheetUrl(typeof typed === 'string' && typed.trim() ? typed : webappOf(typeof skill === 'string' && skill ? skill : 'performance-entry').sheet);
+    if (!url) return false;
     shell.openExternal(url);
     return true;
   });
