@@ -326,8 +326,8 @@ function collectVoice() {
   };
 }
 
-$('openSettings').addEventListener('click', async () => {
-  const s = await window.office.getSettings();
+$('settings').addEventListener('settings:open', (e) => {
+  const s = (e && e.detail) || {};
   const v = s.voice || {};
   $('setVoiceEnabled').checked = !!v.enabled;
   $('setVoiceSpeak').checked = v.speak !== false;

@@ -1694,6 +1694,7 @@ function registerIpc() {
     if (tray) tray.setToolTip(appName()); // 이름을 바꾸면 트레이 글자도 바로
     if (deskPet) deskPet.set({ glasses: saved.glasses }); // 바탕화면 캐릭터 안경도 바로 반영
     broadcast('appearance:changed', { names: saved.names, glasses: saved.glasses }); // 휴대폰 웹 등 다른 화면도 바로 반영
+    broadcast('theme:changed', themeMode()); // 화면 테마 변경도 바로 반영
     watchDocuments(); // 비서실 폴더가 바뀌었으면 새 output 폴더를 지켜본다
     if (next && next.petTalk) schedulePetTalk(); // 말 걸기 간격을 바꿨으면 다시 잰다
     const hotkeyWarn = applyVoiceHotkey(); // 음성 단축키 다시 등록
@@ -2034,6 +2035,14 @@ app.whenReady().then(async () => {
       saveSettings({ petTalk: { enabled: on } });
       schedulePetTalk();
       if (deskPet) deskPet.set({ bubble: on ? '가끔 말 걸게요 🙂' : '조용히 있을게요. 오른쪽 버튼으로 다시 켤 수 있어요' });
+    },
+    onSetGlasses: (key, style) => {
+      const cur = { ...loadSettings().glasses };
+      if (style) cur[key] = style;
+      else delete cur[key];
+      const saved = saveSettings({ glasses: cur });
+      if (deskPet) deskPet.set({ glasses: saved.glasses, bubble: style ? '어때요, 잘 어울리나요? 👓' : '안경을 벗었어요!' });
+      broadcast('appearance:changed', { names: saved.names, glasses: saved.glasses });
     },
   });
   deskPet.set({ glasses: loadSettings().glasses });

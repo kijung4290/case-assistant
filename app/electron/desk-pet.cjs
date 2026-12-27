@@ -43,10 +43,30 @@ class DeskPet {
     });
     ipcMain.on('pet:menu', (e) => {
       if (!fromPet(e)) return;
+      const curKey = this.state.agent || 'default';
+      const curGlasses = (this.state.glasses && this.state.glasses[curKey]) || '';
+      const glassesMenu = this.opts.onSetGlasses
+        ? [{
+          label: '안경 바꾸기',
+          submenu: [
+            ['', '안 씀'],
+            ['black', '검정 뿔테'],
+            ['round', '둥근 금테'],
+            ['blue', '파란 뿔테'],
+            ['sun', '선글라스'],
+          ].map(([id, label]) => ({
+            label,
+            type: 'radio',
+            checked: curGlasses === id,
+            click: () => this.opts.onSetGlasses(curKey, id),
+          })),
+        }]
+        : [];
       Menu.buildFromTemplate([
         { label: '비서실 열기', click: () => this.opts.onOpen() },
         ...(this.opts.onTalk ? [{ label: '한마디 해 줘', click: () => this.opts.onTalk() }] : []),
         ...(this.opts.onToggleTalk ? [{ label: this.opts.isTalkOn && this.opts.isTalkOn() ? '말 걸기 끄기' : '말 걸기 켜기', click: () => this.opts.onToggleTalk() }] : []),
+        ...glassesMenu,
         { label: this.walking ? '산책 멈추기' : '산책하기', click: () => { this.walking = !this.walking; this.target = null; } },
         { label: '캐릭터 숨기기 (트레이에서 다시 열기)', click: () => this.hide() },
         { type: 'separator' },

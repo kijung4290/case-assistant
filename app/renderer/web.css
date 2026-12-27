@@ -41,7 +41,12 @@ html.web.offline body::before {
   html.web body.empty .hero-sprite { width: 110px; height: 110px; }
   html.web body.empty .hero h2 { font-size: 22px; }
   html.web body.empty .dock { padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
-  html.web .msg-row .msg { max-width: calc(100vw - 80px); }
+  html.web .msg-row .msg, html.web .msg-wrap { max-width: calc(100vw - 74px); }
+  html.web .agent-actions { gap: 5px; }
+  html.web .agent-status { display: none; }
+  html.web .hero-quick { gap: 6px; margin-top: 10px; }
+  html.web .quick-chip { font-size: 12px; padding: 6px 11px; }
+  html.web .scroll-bottom { right: 14px; }
   html.web .model-pick select { max-width: 110px; }
   html.web .dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 40px); padding: 18px 16px; }
   html.web .thumbs img { width: 30%; height: auto; aspect-ratio: 4 / 3; }

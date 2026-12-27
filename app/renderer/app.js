@@ -12,17 +12,44 @@ const el = (tag, cls, text) => {
 const cleanError = (err) => String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 // agent: 지금 고른 비서(스킬 이름). 없으면 기본 비서. 화면의 도트 캐릭터가 이걸 따라 바뀐다
-const state = { busy: false, tools: new Map(), approvals: [], saved: [], skills: [], agent: null };
+const state = { busy: false, tools: new Map(), approvals: [], saved: [], skills: [], agent: null, themeMode: 'light' };
 
-function scrollDown() {
-  $('stage').scrollTop = $('stage').scrollHeight;
+function isNearBottom() {
+  const s = $('stage');
+  return s.scrollHeight - s.scrollTop - s.clientHeight < 140;
 }
+function syncScrollBtn() {
+  const btn = $('scrollBottom');
+  if (!btn) return;
+  const hasMsgs = $('messages').childElementCount > 0;
+  btn.hidden = !hasMsgs || isNearBottom();
+}
+function scrollDown(force = false) {
+  const s = $('stage');
+  if (force || isNearBottom()) s.scrollTop = s.scrollHeight;
+  syncScrollBtn();
+}
+$('stage').addEventListener('scroll', syncScrollBtn);
+$('scrollBottom').addEventListener('click', () => scrollDown(true));
+
+// 입력창 높이 자동 조절 (여러 줄 붙여넣기 편하게, 최대 220px)
+function fitInput() {
+  const ta = $('input');
+  if (!ta) return;
+  ta.style.height = 'auto';
+  const max = 220;
+  const h = Math.min(ta.scrollHeight, max);
+  ta.style.height = ta.value ? `${h}px` : '';
+  ta.style.overflowY = ta.scrollHeight > max ? 'auto' : 'hidden';
+}
+$('input').addEventListener('input', fitInput);
 
 // 대화가 시작되면 가운데 환영 화면을 숨긴다. 대화도 도움말도 없으면 채팅창만 가운데 크게 둔다
 function syncHero() {
   const talking = $('messages').childElementCount > 0;
   $('hero').hidden = talking || !$('help').hidden; // 도움말을 볼 때는 큰 캐릭터 대신 도움말만
   document.body.classList.toggle('empty', !talking && $('help').hidden);
+  syncScrollBtn();
 }
 
 // 왼쪽 비서 목록 접기·펴기 (상태는 이 PC에만 기억)
@@ -40,6 +67,14 @@ document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
     e.preventDefault();
     setSidebar(document.body.classList.contains('nav-collapsed'));
+  } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
+    if ($('settings').open || $('approval').open || state.locked) return;
+    e.preventDefault();
+    $('newChat').click();
+  } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key === ',') {
+    if (window.office.isWeb || $('settings').open || $('approval').open || state.locked) return;
+    e.preventDefault();
+    openSettings();
   }
 });
 try {
@@ -48,7 +83,22 @@ try {
   // 무시
 }
 
+function copyText(text, btn) {
+  const ok = () => {
+    btn.textContent = '✓ 복사됨';
+    btn.classList.add('copied');
+    setTimeout(() => {
+      btn.textContent = '복사';
+      btn.classList.remove('copied');
+    }, 1600);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(ok).catch(() => {});
+  }
+}
+
 function addMessage(role, text) {
+  const sticky = role === 'user' || isNearBottom();
   let node;
   if (role === 'assistant') {
     node = el('div', 'msg-row');
@@ -56,13 +106,22 @@ function addMessage(role, text) {
     avatar.dataset.agent = state.agent || '';
     avatar.appendChild(renderSprite(state.agent, 30));
     node.appendChild(avatar);
-    node.appendChild(el('div', 'msg msg-assistant', text));
+    const wrap = el('div', 'msg-wrap');
+    const bubble = el('div', 'msg msg-assistant');
+    if (typeof renderMarkdown === 'function') renderMarkdown(bubble, text);
+    else bubble.textContent = text;
+    const copyBtn = el('button', 'msg-copy', '복사');
+    copyBtn.type = 'button';
+    copyBtn.title = '이 답변을 클립보드에 복사';
+    copyBtn.addEventListener('click', () => copyText(text, copyBtn));
+    wrap.append(bubble, copyBtn);
+    node.appendChild(wrap);
   } else {
     node = el('div', `msg msg-${role}`, text);
   }
   $('messages').appendChild(node);
   syncHero();
-  scrollDown();
+  scrollDown(sticky);
   return node;
 }
 
@@ -70,6 +129,45 @@ function addMessage(role, text) {
 function roleOf(skill) {
   const first = String(skill.description || '').split(/[.。]\s/)[0].replace(/^[^.]*비서\.\s*/, '');
   return first.length > 70 ? `${first.slice(0, 70)}…` : first;
+}
+
+const DEFAULT_QUICK = [
+  { label: '📊 오늘 실적 넣기', text: '오늘 실적 넣어줘:\n- ' },
+  { label: '📆 이번 주 일정 보기', text: '이번 주 일정 정리해서 알려줘' },
+  { label: '🚗 차량일지 쓰기', text: '차량일지 넣어줘:\n- ' },
+  { label: '📄 주간업무일지 쓰기', text: '이번 주 주간업무일지 작성해줘' },
+];
+
+function firstExampleOf(skill) {
+  if (!skill || !skill.help || typeof parseHelp !== 'function') return '';
+  const hit = parseHelp(skill.help).find((b) => b.type === 'example' && b.text.trim());
+  return hit ? hit.text : '';
+}
+
+function renderHeroQuick(skill) {
+  const box = $('heroQuick');
+  if (!box) return;
+  box.textContent = '';
+  if (!skill) {
+    for (const q of DEFAULT_QUICK) {
+      const b = el('button', 'quick-chip', q.label);
+      b.type = 'button';
+      b.addEventListener('click', () => useExample(q.text));
+      box.appendChild(b);
+    }
+    return;
+  }
+  const ex = firstExampleOf(skill);
+  if (ex) {
+    const b = el('button', 'quick-chip', '⚡ 예시 바로 채우기');
+    b.type = 'button';
+    b.addEventListener('click', () => useExample(ex));
+    box.appendChild(b);
+  }
+  const helpBtn = el('button', 'quick-chip', '📖 사용 방법 보기');
+  helpBtn.type = 'button';
+  helpBtn.addEventListener('click', () => showHelp(skill));
+  box.appendChild(helpBtn);
 }
 
 /** 지금 일할 비서를 바꾼다: 위 이름표·가운데 캐릭터·생각 중 표시·답변 옆 얼굴 */
@@ -80,16 +178,28 @@ function setAgent(skill) {
   $('agentAvatar').replaceChildren(renderSprite(state.agent, 30));
   $('agentName').textContent = skill ? `${ch.name} (${skill.label})` : ch.name;
   $('agentRole').textContent = skill ? roleOf(skill) : '무엇이든 물어보세요';
+  $('helpToggle').hidden = !skill;
   $('heroSprite').replaceChildren(renderSprite(state.agent, 120));
   $('heroTitle').textContent = skill ? `${skill.label} 담당 ${ch.name}예요` : '무엇을 도와드릴까요?';
   $('heroSub').textContent = skill
     ? '아래 사용 방법을 보고, 채팅창에 요청을 적어 주세요.'
-    : '왼쪽에서 비서를 고르면 사용 방법이 나와요. 요청은 아래 채팅창에 적어 주세요.';
+    : '왼쪽에서 비서를 고르거나 아래 빠른 버튼으로 시작해 보세요.';
+  renderHeroQuick(skill);
   $('thinkingAvatar').replaceChildren(renderSprite(state.agent, 22));
   document.documentElement.style.setProperty('--agent', ch.body);
   document.querySelectorAll('.skill').forEach((b) => b.classList.toggle('active', b.dataset.name === state.agent));
   updateSheetBtn();
 }
+
+$('helpToggle').addEventListener('click', () => {
+  const s = skillOf(state.agent);
+  if (!s) return;
+  if ($('help').hidden) showHelp(s);
+  else {
+    $('help').hidden = true;
+    syncHero();
+  }
+});
 
 // ── 결과 시트 (웹앱 비서가 저장하는 구글 시트) ─────────────────────────
 state.sheetLinks = {};
@@ -173,11 +283,13 @@ function setBusy(busy) {
   $('modelQuick').disabled = busy;
   $('thinking').hidden = !busy;
   if (busy) $('thinkingText').textContent = '생각하는 중';
+  if ($('agentStatusText')) $('agentStatusText').textContent = busy ? '일하는 중' : '대기 중';
   document.body.classList.toggle('busy', busy);
 }
 
 function useExample(text) {
   $('input').value = text;
+  fitInput();
   $('input').focus();
   $('input').setSelectionRange(text.length, text.length);
 }
@@ -441,6 +553,7 @@ async function send(text) {
   if ((!prompt && !count) || state.busy) return;
   $('help').hidden = true; // 요청을 보내면 도움말은 접는다 (업무 버튼으로 다시 열 수 있음)
   $('input').value = '';
+  fitInput();
   setBusy(true);
   try {
     if (count) {
@@ -451,7 +564,10 @@ async function send(text) {
       await window.office.send(prompt);
     }
   } catch (err) {
-    if (!$('input').value) $('input').value = prompt; // 못 보냈으면 적은 글을 돌려 둔다
+    if (!$('input').value) {
+      $('input').value = prompt; // 못 보냈으면 적은 글을 돌려 둔다
+      fitInput();
+    }
     addMessage('error', cleanError(err));
     setBusy(false);
   }
@@ -496,8 +612,9 @@ window.office.onEvent((ev) => {
   } else if (ev.kind === 'document') {
     addDocMessage(ev);
   } else if (ev.kind === 'auto_approved' || ev.kind === 'auto_denied') {
-    const mark = ev.kind === 'auto_approved' ? '🔓 자동 허용' : '⛔ 설정에서 막음';
-    $('messages').appendChild(el('div', 'activity', `${mark}: ${ev.label || ev.toolName}`));
+    const isAuto = ev.kind === 'auto_approved';
+    const mark = isAuto ? '🔓 자동 허용' : '⛔ 설정에서 막음';
+    $('messages').appendChild(el('div', `activity ${isAuto ? 'act-auto' : 'act-deny'}`, `${mark}: ${ev.label || ev.toolName}`));
     scrollDown();
   } else if (ev.kind === 'text') addMessage('assistant', ev.text);
   else if (ev.kind === 'tool') {
@@ -508,7 +625,10 @@ window.office.onEvent((ev) => {
     scrollDown();
   } else if (ev.kind === 'tool_result') {
     const t = state.tools.get(ev.id);
-    if (t) t.line.textContent = `${ev.isError ? '⚠️' : '✓'} ${t.label}`;
+    if (t) {
+      t.line.textContent = `${ev.isError ? '⚠️' : '✓'} ${t.label}`;
+      t.line.classList.add(ev.isError ? 'act-err' : 'act-ok');
+    }
   } else if (ev.kind === 'done') {
     if (!ev.ok) addMessage('error', ev.text || '요청을 끝내지 못했습니다.');
   } else if (ev.kind === 'idle') {
@@ -1103,7 +1223,7 @@ $('addSheet').addEventListener('click', () => addSheetRow());
 $('addTemplate').addEventListener('click', () => addTemplateRow());
 $('openOutput').addEventListener('click', () => window.office.openOutputFolder());
 
-$('openSettings').addEventListener('click', async () => {
+async function openSettings(targetTab) {
   const s = await window.office.getSettings();
   $('setModel').value = s.model || '';
   $('setPerfHidden').checked = s.perfHidden !== false;
@@ -1151,8 +1271,15 @@ $('openSettings').addEventListener('click', async () => {
   $('scheduleRows').textContent = '';
   (s.schedules || []).forEach(addScheduleRow);
   $('settingsMsg').textContent = '';
+  $('settings').dispatchEvent(new CustomEvent('settings:open', { detail: s }));
+  if (targetTab) {
+    const tab = document.querySelector(`#settings .tab[data-tab="${targetTab}"]`);
+    if (tab) tab.click();
+  }
   $('settings').showModal();
-});
+}
+$('openSettings').addEventListener('click', () => openSettings());
+$('permPill').addEventListener('click', () => openSettings('tabApprovals'));
 $('pickOfficeDir').addEventListener('click', async () => {
   const dir = await window.office.pickOfficeDir();
   if (dir) $('setOfficeDir').value = dir;
@@ -1434,9 +1561,48 @@ $('remoteRemoveAll').addEventListener('click', async () => {
 
 // ── 화면 테마 (박주임 Clay Kit 낮·밤) ───────────────────────────────
 function applyTheme(mode) {
-  document.body.classList.toggle('night-mode', mode === 'night');
+  state.themeMode = mode === 'night' ? 'night' : 'light';
+  document.body.classList.toggle('night-mode', state.themeMode === 'night');
+  const btn = $('themeToggle');
+  if (btn) {
+    btn.textContent = state.themeMode === 'night' ? '☀️' : '🌙';
+    btn.title = state.themeMode === 'night' ? '낮 화면(밝은 점토)으로 바꾸기' : '밤 화면(따뜻한 스탠드 조명)으로 바꾸기';
+  }
 }
 if (window.office.onThemeChanged) window.office.onThemeChanged((mode) => applyTheme(mode));
+$('themeToggle').addEventListener('click', async () => {
+  const next = state.themeMode === 'night' ? 'light' : 'night';
+  applyTheme(next);
+  if (!window.office.isWeb) {
+    try {
+      await window.office.saveSettings({ theme: next });
+    } catch {
+      // 저장 실패해도 현재 화면 표시 유지
+    }
+  }
+});
+
+// ── 상단 권한 상태 표시 ─────────────────────────────────────────
+function updatePermPill(approvals) {
+  const pill = $('permPill');
+  if (!pill || !approvals || window.office.isWeb) return;
+  const vals = Object.values(approvals);
+  const askCount = vals.filter((v) => v === 'ask').length;
+  const denyCount = vals.filter((v) => v === 'deny').length;
+  pill.hidden = false;
+  if (!askCount && !denyCount) {
+    pill.className = 'perm-pill only-pc is-auto';
+    pill.textContent = '🔓 자동 진행';
+    pill.title = '모든 권한 자동 허용 중 · 눌러서 승인 방식 변경';
+  } else {
+    const bits = [];
+    if (askCount) bits.push(`확인 ${askCount}`);
+    if (denyCount) bits.push(`막기 ${denyCount}`);
+    pill.className = 'perm-pill only-pc is-guarded';
+    pill.textContent = `🛡️ ${bits.join(' · ')}`;
+    pill.title = '권한 설정 적용 중 · 눌러서 승인 방식 변경';
+  }
+}
 
 // ── 캐릭터·이름 (설정 → 캐릭터·이름) ─────────────────────────────
 const DEFAULT_APP_NAME = '사례관리 비서실';
@@ -1568,6 +1734,7 @@ async function init() {
   applyModelQuick(s);
   applyNames(s);
   applyTheme(s.themeMode);
+  updatePermPill(s.approvals);
   state.aiProvider = (s.ai && s.ai.provider) || 'subscription';
   await loadSkills();
   refreshSheetLinks();

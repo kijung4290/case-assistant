@@ -875,3 +875,44 @@ test('승인 방식 안내: 모두 자동 허용이면 확인 없이 진행, 권
   assert.equal(categorize('mcp__plugin_google-sheets__append_values'), 'sheet_write');
   assert.equal(categorize('mcp__plugin_google-sheets__read_range'), 'sheet_read');
 });
+
+test('차량일지 캐릭터: 전용 이름 차량이와 자동차 소품', () => {
+  const { characterFor, ACCESSORIES } = require('../renderer/sprites.js');
+  const ch = characterFor('vehicle-log');
+  assert.equal(ch.name, '차량이');
+  assert.equal(ch.acc, 'car');
+  assert.ok(Array.isArray(ACCESSORIES.car) && ACCESSORIES.car.length === 3);
+});
+
+test('비서 답변 마크다운 해석: 표·목록·코드·굵게·안전한 https 링크만 허용', () => {
+  const { parseMarkdown, parseInline } = require('../renderer/md-render.js');
+  const md = [
+    '## 실적 저장 결과',
+    '',
+    '| # | 대상자 | 결과 |',
+    '|---|---|---|',
+    '| 1 | 홍** | 저장됨 |',
+    '',
+    '- **확인**: `보기·고치기` 또는 [시트 열기](https://docs.google.com/spreadsheets/d/abc)',
+    '- 위험 링크 [클릭](javascript:alert(1)) 및 <script>alert(1)</script>',
+    '- 자동 링크: https://wonjubokji.or.kr/board/board.php?num=1.',
+  ].join('\n');
+  const blocks = parseMarkdown(md);
+  assert.deepEqual(blocks.map((b) => b.type), ['heading', 'table', 'ul']);
+  assert.equal(blocks[0].text, '실적 저장 결과');
+  assert.deepEqual(blocks[1].headers, ['#', '대상자', '결과']);
+  assert.deepEqual(blocks[1].rows, [['1', '홍**', '저장됨']]);
+  assert.equal(blocks[2].items.length, 3);
+  const inline1 = parseInline(blocks[2].items[0]);
+  assert.ok(inline1.some((t) => t.type === 'strong' && t.text === '확인'));
+  assert.ok(inline1.some((t) => t.type === 'code' && t.text === '보기·고치기'));
+  assert.ok(inline1.some((t) => t.type === 'link' && t.href === 'https://docs.google.com/spreadsheets/d/abc'));
+  // javascript: 스킴이나 HTML 태그는 링크로 해석하지 않고 일반 글자로 둔다
+  const inline2 = parseInline(blocks[2].items[1]);
+  assert.ok(!inline2.some((t) => t.type === 'link'));
+  assert.ok(inline2.some((t) => t.type === 'text' && t.text.includes('<script>')));
+  // 문장 끝 마침표는 링크 주소에서 떼어 낸다
+  const inline3 = parseInline(blocks[2].items[2]);
+  assert.ok(inline3.some((t) => t.type === 'link' && t.href === 'https://wonjubokji.or.kr/board/board.php?num=1'));
+  assert.ok(inline3.some((t) => t.type === 'text' && t.text === '.'));
+});

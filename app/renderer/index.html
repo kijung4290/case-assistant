@@ -33,7 +33,7 @@
     <nav id="skills" class="skills" aria-label="업무"></nav>
     <div class="chat-list-head">
       <p class="section-label">최근 대화</p>
-      <button type="button" id="chatDeleteAll" class="link-btn" title="이 대화창의 대화를 모두 지웁니다">모두 지우기</button>
+      <button type="button" id="chatDeleteAll" class="link-btn" title="모든 비서의 저장된 대화를 모두 지웁니다">모두 지우기</button>
     </div>
     <nav id="chatList" class="chat-list" aria-label="최근 대화"></nav>
     <div class="sidebar-actions">
@@ -53,8 +53,13 @@
         <strong id="agentName">비서</strong>
         <span id="agentRole" class="agent-role">무엇이든 물어보세요</span>
       </div>
-      <button type="button" id="sheetBtn" class="btn btn-ghost btn-small sheet-btn" title="이 비서가 저장한 구글 시트 열기 (잘못 들어간 건 고치기)" hidden>📗 결과 시트</button>
-      <span class="agent-status"><span class="live-dot" aria-hidden="true"></span>대기 중</span>
+      <div class="agent-actions">
+        <button type="button" id="helpToggle" class="btn btn-ghost btn-small" title="이 비서의 사용 방법 보기·접기" hidden>❓ 사용법</button>
+        <button type="button" id="sheetBtn" class="btn btn-ghost btn-small sheet-btn" title="이 비서가 저장한 구글 시트 열기 (잘못 들어간 건 고치기)" hidden>📗 결과 시트</button>
+        <button type="button" id="permPill" class="perm-pill only-pc" title="승인 방식 설정 열기" hidden></button>
+        <button type="button" id="themeToggle" class="btn btn-ghost btn-small theme-toggle" title="낮·밤 화면 테마 바꾸기" aria-label="낮·밤 화면 테마 바꾸기">🌙</button>
+        <span class="agent-status"><span class="live-dot" aria-hidden="true"></span><span id="agentStatusText">대기 중</span></span>
+      </div>
     </header>
     <div id="notice" class="notice" hidden></div>
     <div id="updateBar" class="update-bar" hidden>
@@ -67,6 +72,7 @@
           <span id="heroSprite" class="hero-sprite" aria-hidden="true"></span>
           <h2 id="heroTitle">무엇을 도와드릴까요?</h2>
           <p id="heroSub">왼쪽에서 비서를 고르면 사용 방법이 나와요. 요청은 아래 채팅창에 적어 주세요.</p>
+          <div id="heroQuick" class="hero-quick" aria-label="자주 쓰는 요청"></div>
         </section>
         <section id="help" class="help" aria-live="polite" hidden>
           <button type="button" id="helpClose" class="help-close" aria-label="도움말 닫기">✕</button>
@@ -76,6 +82,7 @@
       </div>
     </div>
     <div class="dock">
+      <button type="button" id="scrollBottom" class="btn btn-ghost btn-small scroll-bottom" hidden>↓ 맨 아래로</button>
       <div id="thinking" class="thinking" hidden>
         <span id="thinkingAvatar" class="thinking-avatar" aria-hidden="true"></span>
         <span id="thinkingText">생각하는 중</span><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -468,6 +475,7 @@
 
   <script src="sprites.js"></script>
   <script src="help-render.js"></script>
+  <script src="md-render.js"></script>
   <script src="app.js"></script>
   <script src="voice.js"></script>
 </body>
