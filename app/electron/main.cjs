@@ -26,7 +26,7 @@ const petTalk = require('./pet-talk.cjs');
 const { WebRemote } = require('./web-remote.cjs');
 const engines = require('./engines.cjs');
 const { normalizeSchedules, describeSchedule, syncTasks } = require('./scheduler.cjs');
-const { CATEGORIES, normalizePolicy, decide } = require('./approval-policy.cjs');
+const { CATEGORIES, normalizePolicy, decide, approvalGuidance } = require('./approval-policy.cjs');
 
 const MAX_PROMPT = 8000;
 const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
@@ -114,6 +114,20 @@ function normalizeNames(raw) {
   return out;
 }
 
+const GLASSES_STYLES = ['black', 'round', 'blue', 'sun'];
+
+/** 캐릭터 안경 설정 정리: 비서 키(default 또는 스킬 이름) → 허용된 안경 스타일 */
+function normalizeGlasses(raw) {
+  const out = {};
+  const src = raw && typeof raw === 'object' ? raw : {};
+  for (const [key, value] of Object.entries(src)) {
+    if (/^[a-z0-9-]{1,40}$/.test(key) && typeof value === 'string' && GLASSES_STYLES.includes(value)) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
 const appName = () => loadSettings().names.app || DEFAULT_APP_NAME;
 
 const REMOTE_PORT = 8795; // pii-shield(8790·8791)와 겹치지 않게
@@ -154,7 +168,8 @@ function loadSettings() {
     lock: appLock.normalizeLock(saved.lock), // 잠금: 비밀번호 해시만 (켜기는 비밀번호가 있을 때만)
     autoStartHidden: saved.autoStartHidden !== false, // 컴퓨터를 켜서 자동 실행될 때 창 대신 바탕화면 캐릭터로 (기본)
     theme: ['light', 'night', 'system'].includes(saved.theme) ? saved.theme : 'light', // 화면: 박주임 클레이 낮(기본)·밤·Windows 따라
-    names: normalizeNames(saved.names), // 설정 → 이름: 앱 이름·비서 이름 (비우면 기본 이름)
+    names: normalizeNames(saved.names), // 설정 → 캐릭터·이름: 앱 이름·비서 이름 (비우면 기본 이름)
+    glasses: normalizeGlasses(saved.glasses), // 설정 → 캐릭터·이름: 비서별 안경 스타일 (비우면 안 씀)
     ai: aiProvider.normalizeAi(saved.ai), // 설정 → AI 연결: 구독(기본) 또는 API 키 (키는 자격 증명 관리자에)
     remote: normalizeRemote(saved.remote), // 설정 → 휴대폰 연결: Tailscale 웹 화면 (기본 꺼짐)
     gallery: { team: saved.gallery && typeof saved.gallery.team === 'string' && saved.gallery.team.trim() ? saved.gallery.team.trim() : DEFAULT_TEAM },
@@ -295,6 +310,7 @@ function saveSettings(next) {
     theme: ['light', 'night', 'system'].includes(next.theme) ? next.theme : cur.theme,
     lock: appLock.normalizeLock({ ...cur.lock, enabled: next.lock && typeof next.lock.enabled === 'boolean' ? next.lock.enabled : cur.lock.enabled }),
     names: next.names && typeof next.names === 'object' ? normalizeNames(next.names) : cur.names,
+    glasses: next.glasses && typeof next.glasses === 'object' ? normalizeGlasses(next.glasses) : cur.glasses,
     ai: next.ai && typeof next.ai === 'object' ? aiProvider.normalizeAi(next.ai) : cur.ai,
     // 연결한 기기 목록은 화면에서 덮어쓰지 않는다 (켜기·포트만)
     remote: next.remote && typeof next.remote === 'object' ? normalizeRemote({ ...next.remote, devices: cur.remote.devices }) : cur.remote,
@@ -522,9 +538,11 @@ function routes() {
   return {
     '/approve': async (body) => {
       const toolName = String(body.tool_name || '');
-      // 갤러리 등록은 도구 안(gallery-browser.post)에서 승인 방식('홈페이지 갤러리 등록')대로 썸네일이 있는 확인 창을 띄운다.
-      // 여기서 또 묻으면 확인 창이 두 번 뜨므로 도구 실행만 통과시킨다 (막기·확인은 도구 안에서 그대로 적용됨)
-      if (toolName === 'mcp__office__gallery_post') return { behavior: 'allow', updatedInput: body.input || {} };
+      // 아래 4개 도구는 앱 안의 각 브라우저 핸들러가 승인 방식(자동·확인·막기)을 직접 적용하며,
+      // 확인 시 전용 요약·썸네일·화면 캡처 창을 띄운다. 여기서 또 묻으면 확인 창이 두 번 뜨므로 통과시킨다
+      if (['mcp__office__perf_save', 'mcp__office__vehicle_save', 'mcp__office__hope_save', 'mcp__office__gallery_post'].includes(toolName)) {
+        return { behavior: 'allow', updatedInput: body.input || {} };
+      }
       // 일의 종류별 설정대로: 자동 허용(대화창에 기록만) / 막기 / 확인 창.
       // (settings.json의 deny 규칙과 훅은 이 경로보다 먼저 적용되므로 그대로 막힌다)
       const { key, mode } = decide(loadSettings().approvals, toolName, body.input);
@@ -1145,7 +1163,11 @@ async function startChatNow(prompt, opts) {
   const providerKey = `${ai.provider}:${ai.model}:${ai.baseUrl}`;
   if (sessionProvider !== providerKey) sessionId = null;
   sessionProvider = providerKey;
-  if (opts.skillHint && !sessionId) prompt = `${opts.skillHint}\n${prompt}`; // 새 세션에만 (화면에는 안 보임)
+  const hints = [];
+  if (opts.skillHint && !sessionId) hints.push(opts.skillHint); // 새 세션에만 (화면에는 안 보임)
+  const policyHint = approvalGuidance(settings.approvals); // 현재 승인 방식(모든 권한 자동 허용 / 항목별 확인)을 매 요청에 반영
+  if (policyHint) hints.push(policyHint);
+  if (hints.length) prompt = `${hints.join('\n')}\n${prompt}`;
   const chosen = opts.model !== undefined && opts.model !== '' ? opts.model : settings.model;
   const model = aiProvider.modelArg(ai, chosen);
   if (kind === 'codex' || kind === 'gemini') {
@@ -1390,7 +1412,7 @@ async function webCall(method, args) {
       return listSkills(loadSettings().officeDir);
     case 'getSettings': {
       const s = loadSettings();
-      return { model: s.model, names: s.names, ai: { provider: s.ai.provider, model: s.ai.model }, perfSheetUrl: (s.webapps['performance-entry'] || {}).sheet || '', sheetLinks: sheetLinks(), themeMode: themeMode(), web: true };
+      return { model: s.model, names: s.names, glasses: s.glasses, ai: { provider: s.ai.provider, model: s.ai.model }, perfSheetUrl: (s.webapps['performance-entry'] || {}).sheet || '', sheetLinks: sheetLinks(), themeMode: themeMode(), web: true };
     }
     case 'setModel':
       if (!MODELS.includes(a.model)) throw new Error('모델은 기본·opus·sonnet·haiku 중에서 고를 수 있습니다');
@@ -1554,8 +1576,8 @@ function registerIpc() {
     return fn(e, ...args);
   });
   ipcMain.handle('lock:status', () => {
-    const l = loadSettings().lock;
-    return { enabled: l.enabled, hasPassword: !!l.hash, locked, appName: appName(), themeMode: themeMode() };
+    const s = loadSettings();
+    return { enabled: s.lock.enabled, hasPassword: !!s.lock.hash, locked, appName: appName(), themeMode: themeMode(), glasses: s.glasses };
   });
   ipcMain.handle('lock:unlock', (_e, password) => {
     if (!locked) return { ok: true };
@@ -1670,6 +1692,8 @@ function registerIpc() {
       else if (canEncrypt()) deleteAllChats();
     }
     if (tray) tray.setToolTip(appName()); // 이름을 바꾸면 트레이 글자도 바로
+    if (deskPet) deskPet.set({ glasses: saved.glasses }); // 바탕화면 캐릭터 안경도 바로 반영
+    broadcast('appearance:changed', { names: saved.names, glasses: saved.glasses }); // 휴대폰 웹 등 다른 화면도 바로 반영
     watchDocuments(); // 비서실 폴더가 바뀌었으면 새 output 폴더를 지켜본다
     if (next && next.petTalk) schedulePetTalk(); // 말 걸기 간격을 바꿨으면 다시 잰다
     const hotkeyWarn = applyVoiceHotkey(); // 음성 단축키 다시 등록
@@ -2012,6 +2036,7 @@ app.whenReady().then(async () => {
       if (deskPet) deskPet.set({ bubble: on ? '가끔 말 걸게요 🙂' : '조용히 있을게요. 오른쪽 버튼으로 다시 켤 수 있어요' });
     },
   });
+  deskPet.set({ glasses: loadSettings().glasses });
   schedulePetTalk();
   setupTray();
   // 컴퓨터를 켜서 자동 실행됐고 '바탕화면 캐릭터로 시작'이면 창 없이 캐릭터만 (잠금이 켜져 있으면 열 때 비밀번호)

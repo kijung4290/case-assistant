@@ -53,6 +53,7 @@ function addMessage(role, text) {
   if (role === 'assistant') {
     node = el('div', 'msg-row');
     const avatar = el('span', 'msg-avatar');
+    avatar.dataset.agent = state.agent || '';
     avatar.appendChild(renderSprite(state.agent, 30));
     node.appendChild(avatar);
     node.appendChild(el('div', 'msg msg-assistant', text));
@@ -971,6 +972,28 @@ function collectSchedules() {
 // 승인 방식 ─ 일의 종류마다 자동 허용 / 확인 후 허용 / 막기
 const APPROVAL_MODES = [['auto', '자동 허용'], ['ask', '확인 후 허용'], ['deny', '막기']];
 
+function updateApprovalSummary() {
+  const box = $('approvalSummary');
+  if (!box) return;
+  const ask = [];
+  const deny = [];
+  $('approvalRows').querySelectorAll('select').forEach((s) => {
+    const label = s.dataset.label || s.dataset.key;
+    if (s.value === 'ask') ask.push(label);
+    else if (s.value === 'deny') deny.push(label);
+  });
+  if (!ask.length && !deny.length) {
+    box.className = 'approval-summary is-auto';
+    box.textContent = '🔓 모든 권한이 자동 허용 상태입니다. 비서가 따로 물어보거나 확인 창을 띄우지 않고 요청을 끝까지 바로 진행합니다.';
+    return;
+  }
+  const parts = [];
+  if (ask.length) parts.push(`확인 후 허용 ${ask.length}개(${ask.slice(0, 3).join(', ')}${ask.length > 3 ? ` 외 ${ask.length - 3}개` : ''})`);
+  if (deny.length) parts.push(`막기 ${deny.length}개(${deny.slice(0, 3).join(', ')}${deny.length > 3 ? ` 외 ${deny.length - 3}개` : ''})`);
+  box.className = 'approval-summary is-guarded';
+  box.textContent = `✅ 권한 설정 적용 중 · ${parts.join(' / ')} — 확인은 설정된 항목에서만 받고, 나머지 자동 허용 항목은 묻지 않고 바로 진행합니다.`;
+}
+
 function renderApprovalRows(categories, approvals) {
   const body = $('approvalRows');
   body.textContent = '';
@@ -980,17 +1003,20 @@ function renderApprovalRows(categories, approvals) {
     tr.appendChild(el('td', 'muted', c.hint));
     const sel = el('select');
     sel.dataset.key = c.key;
+    sel.dataset.label = c.label;
     for (const [v, label] of APPROVAL_MODES) {
       const o = el('option', '', label);
       o.value = v;
       sel.appendChild(o);
     }
     sel.value = approvals[c.key] || 'auto';
+    sel.addEventListener('change', updateApprovalSummary);
     const td = el('td');
     td.appendChild(sel);
     tr.appendChild(td);
     body.appendChild(tr);
   }
+  updateApprovalSummary();
 }
 
 function collectApprovals() {
@@ -999,7 +1025,10 @@ function collectApprovals() {
   return out;
 }
 
-const setAllApprovals = (mode) => $('approvalRows').querySelectorAll('select').forEach((s) => { s.value = mode; });
+const setAllApprovals = (mode) => {
+  $('approvalRows').querySelectorAll('select').forEach((s) => { s.value = mode; });
+  updateApprovalSummary();
+};
 $('approvalsAllAuto').addEventListener('click', () => setAllApprovals('auto'));
 $('approvalsAllAsk').addEventListener('click', () => setAllApprovals('ask'));
 
@@ -1100,7 +1129,7 @@ $('openSettings').addEventListener('click', async () => {
   $('setRemotePort').value = (s.remote && s.remote.port) || 8795;
   $('remoteCodeView').textContent = '';
   refreshRemote();
-  renderNameRows(s.names);
+  renderNameRows(s.names, s.glasses);
   $('setHopePhone').value = s.hopePhone || '';
   $('setHopeProxy').value = s.hopeProxy || '';
   $('setHopePort').value = s.hopePort || 9222;
@@ -1146,6 +1175,7 @@ $('settingsSave').addEventListener('click', async () => {
       autoStart: $('setAutoStart').checked,
       autoStartHidden: $('setAutoStartHidden').checked,
       names: collectNames(),
+      glasses: collectGlasses(),
       ai: collectAi(),
       remote: { enabled: $('setRemoteEnabled').checked, port: Number($('setRemotePort').value) },
       hopePhone: $('setHopePhone').value,
@@ -1408,43 +1438,92 @@ function applyTheme(mode) {
 }
 if (window.office.onThemeChanged) window.office.onThemeChanged((mode) => applyTheme(mode));
 
-// ── 이름 (설정 → 이름) ──────────────────────────────────────────
+// ── 캐릭터·이름 (설정 → 캐릭터·이름) ─────────────────────────────
 const DEFAULT_APP_NAME = '사례관리 비서실';
+
+function refreshMessageAvatars() {
+  $('messages').querySelectorAll('.msg-avatar').forEach((avatar) => {
+    const agent = avatar.dataset.agent || null;
+    avatar.replaceChildren(renderSprite(agent, 30));
+  });
+}
 
 function applyNames(s) {
   const names = (s && s.names) || {};
   setCharacterNames(names.agents || {});
+  setCharacterGlasses((s && s.glasses) || {});
   const appName = names.app || DEFAULT_APP_NAME;
   document.title = appName;
   $('titlebarText').textContent = `${appName} · Agent`;
   // 왼쪽 위: 기본 비서 캐릭터 옆에 그 이름, 아래 작은 줄에 앱 이름
   $('brandName').textContent = characterFor(null).name;
   $('brandApp').textContent = appName;
+  refreshMessageAvatars();
 }
 
-function renderNameRows(names) {
+function glassesSelect(value, ariaLabel) {
+  const sel = el('select', 'glasses-select');
+  sel.setAttribute('aria-label', ariaLabel);
+  for (const g of GLASSES_OPTIONS) {
+    const o = el('option', '', g.label);
+    o.value = g.id;
+    sel.appendChild(o);
+  }
+  sel.value = value || '';
+  return sel;
+}
+
+function renderNameRows(names, glasses) {
+  const bulk = $('allGlassesStyle');
+  if (bulk && !bulk.options.length) {
+    for (const g of GLASSES_OPTIONS.filter((x) => x.id)) {
+      const o = el('option', '', g.label);
+      o.value = g.id;
+      bulk.appendChild(o);
+    }
+  }
   const body = $('nameRows');
   body.textContent = '';
   const agents = (names && names.agents) || {};
+  const gmap = (glasses && typeof glasses === 'object') ? glasses : {};
   const rows = [{ name: 'default', label: '기본 비서 (비서를 고르지 않았을 때)' }, ...state.skills];
   for (const r of rows) {
     const tr = el('tr');
+    const skill = r.name === 'default' ? null : r.name;
     const face = el('td', 'name-face');
-    face.appendChild(renderSprite(r.name === 'default' ? null : r.name, 26));
+    const currentGlasses = gmap[r.name] || '';
+    face.appendChild(renderSprite(skill, 38, { glasses: currentGlasses }));
     tr.appendChild(face);
     tr.appendChild(el('td', '', r.label));
     const td = el('td');
-    const input = el('input');
-    input.type = 'text';
-    input.maxLength = 12;
-    input.dataset.key = r.name;
-    input.placeholder = defaultCharacterName(r.name === 'default' ? null : r.name);
-    input.value = agents[r.name] || '';
-    td.appendChild(input);
+    const nameInput = el('input');
+    nameInput.type = 'text';
+    nameInput.maxLength = 12;
+    nameInput.dataset.key = r.name;
+    nameInput.placeholder = defaultCharacterName(skill);
+    nameInput.value = agents[r.name] || '';
+    td.appendChild(nameInput);
     tr.appendChild(td);
+    const gtd = el('td', 'name-glasses');
+    const gsel = glassesSelect(currentGlasses, `${r.label} 안경`);
+    gsel.dataset.glassesKey = r.name;
+    gsel.addEventListener('change', () => {
+      face.replaceChildren(renderSprite(skill, 38, { glasses: gsel.value }));
+    });
+    gtd.appendChild(gsel);
+    tr.appendChild(gtd);
     body.appendChild(tr);
   }
 }
+
+function setAllRowGlasses(style) {
+  $('nameRows').querySelectorAll('select[data-glasses-key]').forEach((sel) => {
+    sel.value = style;
+    sel.dispatchEvent(new Event('change'));
+  });
+}
+$('applyAllGlasses').addEventListener('click', () => setAllRowGlasses($('allGlassesStyle').value));
+$('clearAllGlasses').addEventListener('click', () => setAllRowGlasses(''));
 
 function collectNames() {
   const agents = {};
@@ -1453,6 +1532,22 @@ function collectNames() {
     if (v) agents[input.dataset.key] = v;
   }
   return { app: $('setAppName').value.trim(), agents };
+}
+
+function collectGlasses() {
+  const out = {};
+  for (const sel of $('nameRows').querySelectorAll('select[data-glasses-key]')) {
+    if (sel.value) out[sel.dataset.glassesKey] = sel.value;
+  }
+  return out;
+}
+
+if (window.office.onAppearanceChanged) {
+  window.office.onAppearanceChanged((next) => {
+    applyNames(next || {});
+    $('brandSprite').replaceChildren(renderSprite(null, 34));
+    loadSkills().then(() => setAgent(skillOf(state.agent))).catch(() => {});
+  });
 }
 
 // ── 시작 ────────────────────────────────────────────────────────
@@ -1498,6 +1593,7 @@ function showLock(info) {
   // 열려 있던 창(설정·확인 창)은 닫는다 (잠금 화면 위로 보이지 않게)
   if ($('settings').open) $('settings').close();
   if ($('approval').open) $('approval').close();
+  if (info && info.glasses) setCharacterGlasses(info.glasses);
   $('lockSprite').replaceChildren(renderSprite(null, 72));
   if (info && info.appName) $('lockTitle').textContent = info.appName;
   if (info && info.themeMode) applyTheme(info.themeMode);

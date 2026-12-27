@@ -286,9 +286,15 @@ class GalleryBrowser {
     if (form.notice) return { ok: false, text: '공지글이 체크되어 있어 멈췄습니다. 크롬 화면을 확인해 주세요.' };
     if (form.title !== v.title || form.files.length !== v.photos.length) return { ok: false, text: '제목이나 사진이 제대로 들어가지 않았습니다. 다시 시도해 주세요.' };
     this.lastFill = { value: v, form };
+    const mode = this.opts.saveMode ? this.opts.saveMode() : 'ask';
+    const nextStep = mode === 'auto'
+      ? '이제 대화창에서 묻지 말고 바로 gallery_post로 등록하세요.'
+      : mode === 'deny'
+        ? "설정에서 '홈페이지 갤러리 등록'을 막아 두어 등록할 수 없습니다."
+        : '이제 gallery_post를 호출해 확인 창에서 사용자 승인을 받으세요.';
     return {
       ok: true,
-      text: `포토갤러리 글쓰기 화면을 채웠습니다(아직 등록 안 함).\n제목: ${v.title}\n본문: ${v.body.length}자\n사진: ${v.photos.length}장 (${form.files.join(', ')})\n이제 gallery_post로 등록 확인을 받으세요.`,
+      text: `포토갤러리 글쓰기 화면을 채웠습니다(아직 등록 안 함).\n제목: ${v.title}\n본문: ${v.body.length}자\n사진: ${v.photos.length}장 (${form.files.join(', ')})\n${nextStep}`,
     };
   }
 

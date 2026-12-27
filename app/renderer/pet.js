@@ -3,15 +3,25 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const view = { agent: undefined, busy: false, moving: false, dir: 1, bubble: '' };
+const view = { agent: undefined, glassesKey: '', busy: false, moving: false, dir: 1, bubble: '' };
 let ignoring = true;
 let bubbleTimer = null;
 
 function render(next) {
+  let spriteDirty = false;
+  if (next.glasses !== undefined) {
+    const key = JSON.stringify(next.glasses || {});
+    if (key !== view.glassesKey) {
+      view.glassesKey = key;
+      setCharacterGlasses(next.glasses || {});
+      spriteDirty = true;
+    }
+  }
   if (next.agent !== undefined && next.agent !== view.agent) {
     view.agent = next.agent;
-    $('spriteBox').replaceChildren(renderSprite(view.agent, 72));
+    spriteDirty = true;
   }
+  if (spriteDirty) $('spriteBox').replaceChildren(renderSprite(view.agent, 72));
   Object.assign(view, next);
   const pet = $('pet');
   pet.classList.toggle('busy', !!view.busy);

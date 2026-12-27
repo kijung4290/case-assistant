@@ -359,3 +359,18 @@ html:not(.web) .only-web { display: none; }
 .pet-talk-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
 .pet-talk-row .check { margin: 0; }
 .pet-talk-row select { width: auto; }
+
+/* 설정 → 캐릭터·이름: 전체 안경 바 · 안경 선택칸 */
+.glasses-bulk { background: var(--surface-card); border: none; box-shadow: var(--lift-sm); border-radius: 14px 15px 13px 15px; }
+.glasses-bulk select, .names-table select {
+  background: var(--surface-sub); border: none; box-shadow: var(--sunk); border-radius: 11px 12px 10px 12px; font-weight: 600; color: var(--ink-primary);
+}
+.glasses-bulk select:focus, .names-table select:focus { box-shadow: var(--sunk), 0 0 0 2.5px var(--clay-blue); }
+
+/* 설정 → 승인 방식: 현재 권한 상태 배너 */
+.approval-summary { border: none; box-shadow: var(--lift-sm); border-radius: 14px 15px 13px 15px; }
+.approval-summary.is-auto { background: var(--clay-green-soft); color: #138A55; }
+body.night-mode .approval-summary.is-auto { color: var(--clay-green); }
+.approval-summary.is-guarded { background: var(--clay-blue-soft); color: var(--clay-blue-text); }
+.approval-actions { margin: 0 0 10px; }
+#approvalRows select { min-width: 132px; }

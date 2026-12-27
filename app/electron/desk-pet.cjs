@@ -22,7 +22,7 @@ class DeskPet {
     this.dir = 1;
     this.drag = null;
     this.timer = null;
-    this.state = { agent: null, busy: false, moving: false, dir: 1, bubble: '' };
+    this.state = { agent: null, glasses: {}, busy: false, moving: false, dir: 1, bubble: '' };
     this.lastSent = '';
     this.lastBubbleAt = 0; // 마지막으로 말풍선을 띄운 때 (알림 말풍선을 잡담으로 덮지 않게)
     this.registerIpc();

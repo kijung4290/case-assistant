@@ -144,7 +144,7 @@
         <p class="nav-group">일반</p>
         <button type="button" class="tab active" data-tab="tabBasic" data-title="기본" data-desc="모델 · 화면 테마 · 대화 기록 · 바탕화면 캐릭터"><span class="tab-ico" aria-hidden="true">⚙️</span>기본</button>
         <button type="button" class="tab" data-tab="tabSecurity" data-title="보안·시작" data-desc="잠금 비밀번호 · 컴퓨터를 켤 때 자동 실행"><span class="tab-ico" aria-hidden="true">🔒</span>보안·시작</button>
-        <button type="button" class="tab" data-tab="tabNames" data-title="이름" data-desc="앱 이름과 비서마다 부를 이름"><span class="tab-ico" aria-hidden="true">🏷️</span>이름</button>
+        <button type="button" class="tab" data-tab="tabNames" data-title="캐릭터·이름" data-desc="앱 이름 · 비서 이름 · 캐릭터 안경"><span class="tab-ico" aria-hidden="true">👓</span>캐릭터·이름</button>
         <p class="nav-group">AI · 연결</p>
         <button type="button" class="tab" data-tab="tabAi" data-title="AI 연결" data-desc="구독 · API 키 · ChatGPT · Gemini 등 비서를 움직이는 AI"><span class="tab-ico" aria-hidden="true">🤖</span>AI 연결</button>
         <button type="button" class="tab" data-tab="tabVoice" data-title="음성" data-desc="말로 시키고 대답을 소리로 듣기 · ElevenLabs"><span class="tab-ico" aria-hidden="true">🎙️</span>음성</button>
@@ -165,15 +165,16 @@
         <div class="settings-panels">
 
     <section id="tabApprovals" class="tab-panel" hidden>
-      <p class="muted">에이전트가 하는 일의 종류마다 정합니다. <b>자동 허용</b>은 묻지 않고 진행하고 대화창에 🔓 줄만 남깁니다. <b>확인 후 허용</b>은 할 때마다 확인 창을 띄웁니다. <b>막기</b>는 하지 않습니다.</p>
+      <div id="approvalSummary" class="approval-summary" aria-live="polite"></div>
+      <div class="row-actions approval-actions">
+        <button type="button" id="approvalsAllAuto" class="btn btn-ghost btn-small">모두 자동 허용</button>
+        <button type="button" id="approvalsAllAsk" class="btn btn-ghost btn-small">모두 확인 후 허용</button>
+      </div>
+      <p class="muted">에이전트가 하는 일의 종류마다 정합니다. <b>모든 항목이 자동 허용</b>이면 비서가 따로 물어보거나 확인 창을 띄우지 않고 요청을 끝까지 바로 진행합니다(대화창에 🔓 줄만 남김). <b>확인 후 허용</b>으로 설정한 항목에서만 실행 전에 확인 창을 띄웁니다. <b>막기</b>는 하지 않습니다.</p>
       <table class="grid conn-table">
         <thead><tr><th>일의 종류</th><th>언제</th><th>방식</th></tr></thead>
         <tbody id="approvalRows"></tbody>
       </table>
-      <div class="row-actions">
-        <button type="button" id="approvalsAllAuto" class="btn btn-ghost btn-small">모두 자동 허용</button>
-        <button type="button" id="approvalsAllAsk" class="btn btn-ghost btn-small">모두 확인 후 허용</button>
-      </div>
       <p class="muted">외부 전송(인터넷·메일), 잠금·설정 파일 수정, 기관 확인 전 상담 메모 읽기, 등록하지 않은 시트, 양식 폴더 밖 저장은 여기서 '자동 허용'이어도 항상 막힙니다.</p>
     </section>
 
@@ -251,12 +252,18 @@
     </section>
 
     <section id="tabNames" class="tab-panel" hidden>
-      <p class="muted">화면에 보이는 이름만 바뀝니다(하는 일·규칙은 그대로). 비워 두면 기본 이름을 씁니다.</p>
+      <p class="muted">화면에 보이는 이름과 캐릭터 안경만 바뀝니다(하는 일·규칙은 그대로). 이름을 비워 두면 기본 이름을 씁니다.</p>
       <label class="field">앱 이름 (20자까지)
         <input id="setAppName" type="text" maxlength="20" placeholder="사례관리 비서실">
       </label>
+      <div class="glasses-bulk">
+        <span class="glasses-bulk-label">👓 전체 안경</span>
+        <select id="allGlassesStyle" aria-label="전체 캐릭터 안경 스타일"></select>
+        <button type="button" id="applyAllGlasses" class="btn btn-ghost btn-small">모두 씌우기</button>
+        <button type="button" id="clearAllGlasses" class="btn btn-ghost btn-small">모두 벗기기</button>
+      </div>
       <table class="grid names-table">
-        <thead><tr><th></th><th>하는 일</th><th>비서 이름 (12자까지)</th></tr></thead>
+        <thead><tr><th>캐릭터</th><th>하는 일</th><th>비서 이름 (12자까지)</th><th>안경</th></tr></thead>
         <tbody id="nameRows"></tbody>
       </table>
     </section>

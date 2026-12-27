@@ -65,6 +65,7 @@
     lockClear: () => onlyOnPc(),
     onLocked: () => () => {},
     onThemeChanged: on('theme:changed'),
+    onAppearanceChanged: on('appearance:changed'),
     listSkills: () => call('listSkills'),
     getSettings: async () => {
       settingsCache = await call('getSettings');

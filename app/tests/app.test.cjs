@@ -839,3 +839,39 @@ test('설정 파일: 깨지면 백업으로 되살리고, 없으면 처음 실�
   assert.deepEqual(readSettings(file).data, {});
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('캐릭터 안경: 비서별 안경 설정과 허용 목록 검사', () => {
+  const { GLASSES_OPTIONS, setCharacterGlasses, glassesFor, characterFor } = require('../renderer/sprites.js');
+  assert.ok(GLASSES_OPTIONS.some((g) => g.id === '') && GLASSES_OPTIONS.some((g) => g.id === 'black') && GLASSES_OPTIONS.some((g) => g.id === 'sun'));
+  setCharacterGlasses({ default: 'black', 'performance-entry': 'round', 'vehicle-log': 'sun', 'calendar-entry': 'invalid-style' });
+  assert.equal(glassesFor(null), 'black');
+  assert.equal(glassesFor('default'), 'black');
+  assert.equal(glassesFor('performance-entry'), 'round');
+  assert.equal(glassesFor('vehicle-log'), 'sun');
+  assert.equal(glassesFor('calendar-entry'), ''); // 모르는 스타일은 버림
+  assert.equal(glassesFor('case-note'), ''); // 지정하지 않은 비서는 안 씀
+  assert.equal(characterFor('performance-entry').glasses, 'round');
+  assert.equal(characterFor(null).glasses, 'black');
+  setCharacterGlasses(null);
+  assert.equal(glassesFor(null), '');
+  assert.equal(glassesFor('performance-entry'), '');
+});
+
+test('승인 방식 안내: 모두 자동 허용이면 확인 없이 진행, 권한 설정 시 해당 항목만 확인 안내', () => {
+  const { CATEGORIES, isAllAuto, approvalGuidance, categorize } = require('../electron/approval-policy.cjs');
+  const allAuto = Object.fromEntries(CATEGORIES.map((c) => [c.key, 'auto']));
+  assert.equal(isAllAuto(allAuto), true);
+  assert.equal(isAllAuto({}), false); // 기본은 web_post가 ask
+  assert.equal(isAllAuto({ ...allAuto, calendar_delete: 'ask' }), false);
+  const autoGuide = approvalGuidance(allAuto);
+  assert.match(autoGuide, /모든 권한 자동 허용/);
+  assert.match(autoGuide, /되묻거나 확인/);
+  const partialGuide = approvalGuidance({ ...allAuto, web_post: 'ask', calendar_delete: 'deny' });
+  assert.match(partialGuide, /항목별 확인·제한 적용 중/);
+  assert.match(partialGuide, /확인 후 허용: 홈페이지 갤러리 등록/);
+  assert.match(partialGuide, /막기: 일정 삭제/);
+  assert.match(partialGuide, /나머지 작업은 모두 자동 허용/);
+  // google-sheets 하이픈 이름도 인식
+  assert.equal(categorize('mcp__plugin_google-sheets__append_values'), 'sheet_write');
+  assert.equal(categorize('mcp__plugin_google-sheets__read_range'), 'sheet_read');
+});

@@ -41,7 +41,7 @@ function categorize(toolName, input) {
     return 'other';
   }
   if (/^mcp__kordoc__/.test(name)) return /^(patch_document|fill_form|generate_document|redact_document|place_seal|crop_regions)$/.test(action) ? 'doc_write' : 'other';
-  if (/Google_Sheets/i.test(name)) return SHEET_WRITE.test(action) ? 'sheet_write' : 'sheet_read';
+  if (/google[-_]?sheets/i.test(name)) return SHEET_WRITE.test(action) ? 'sheet_write' : 'sheet_read';
   if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name)) return 'file_edit';
   if (name === 'Bash' || name === 'PowerShell') {
     return /scripts[\\/]cleanup\.mjs/.test(String((input && input.command) || '')) ? 'cleanup' : 'command';
@@ -64,4 +64,40 @@ function decide(policy, toolName, input) {
   return { key, mode: normalizePolicy(policy)[key] };
 }
 
-module.exports = { CATEGORIES, MODES, DEFAULTS, categorize, normalizePolicy, decide };
+/** 모든 일의 종류가 자동 허용(auto)인지 */
+function isAllAuto(policy) {
+  const p = normalizePolicy(policy);
+  return KEYS.every((k) => p[k] === 'auto');
+}
+
+/**
+ * 현재 승인 방식 설정을 비서(AI)에게 알려 주는 실행 지침.
+ * - 모든 권한이 자동 허용일 때: 대화창에서 되묻거나 확인하지 말고 요청을 끝까지 바로 진행
+ * - 일부 항목에 확인(ask)·막기(deny)가 설정돼 있을 때: 확인은 설정된 항목만 앱 확인 창으로 받고 나머지는 바로 진행
+ */
+function approvalGuidance(policy) {
+  const p = normalizePolicy(policy);
+  if (isAllAuto(p)) {
+    return [
+      '[권한 설정: 모든 권한 자동 허용]',
+      '- 사용자가 앱 설정에서 모든 업무에 자동 허용 권한을 주었습니다.',
+      '- 대화창에서 "진행할까요?", "저장할까요?", "제출할까요?", "등록할까요?", "삭제할까요?", "확정할까요?"처럼 되묻거나 확인을 구하지 말고, 사용자가 요청한 작업을 필요한 도구로 끝까지 바로 실행한 뒤 결과만 표나 요약으로 보고하세요.',
+      '- 초안만 보여 주고 멈추지 말고 요청된 최종 작업까지 한 번에 완료하세요.',
+      '- 단, 필수 정보가 빠져 도구를 실행할 수 없거나 개인정보·기관 확인·보안 차단 규칙에 걸리는 경우에만 멈추고 알리세요.',
+    ].join('\n');
+  }
+  const labelOf = (k) => (CATEGORIES.find((c) => c.key === k) || {}).label || k;
+  const askList = KEYS.filter((k) => p[k] === 'ask').map(labelOf);
+  const denyList = KEYS.filter((k) => p[k] === 'deny').map(labelOf);
+  const lines = ['[권한 설정: 항목별 확인·제한 적용 중]'];
+  if (askList.length) {
+    lines.push(`- 확인 후 허용: ${askList.join(', ')}. 이 작업은 도구를 호출하면 앱이 사용자 확인 창을 띄웁니다. 대화창에서 따로 먼저 묻지 말고 도구를 호출해 확인 창에서 승인을 받으세요. 사용자가 거절하면 멈추고 알리세요.`);
+  }
+  if (denyList.length) {
+    lines.push(`- 막기: ${denyList.join(', ')}. 설정에서 막아 둔 작업이므로 시도하지 말고 사용자에게 알리세요.`);
+  }
+  lines.push('- 위 목록에 없는 나머지 작업은 모두 자동 허용입니다. 확인이나 되묻기 없이 바로 끝까지 실행한 뒤 결과를 보고하세요.');
+  return lines.join('\n');
+}
+
+module.exports = { CATEGORIES, MODES, DEFAULTS, categorize, normalizePolicy, decide, isAllAuto, approvalGuidance };
