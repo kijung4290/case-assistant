@@ -400,6 +400,36 @@ test('AI 연결: 저장값 정리·검사, 구독이면 API 키를 모두 뺀다
   assert.ok(ai.publicProviders().every((p) => !('key' in p)));
 });
 
+test('AI 연결: Upstage Solar는 Claude Code 엔진 그대로, 주소·키·모델·한도만 바뀐다', () => {
+  const ai = require('../electron/ai-provider.cjs');
+  const base = { ANTHROPIC_API_KEY: 'old', ANTHROPIC_BASE_URL: 'x', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '1', PATH: 'p' };
+  const conf = ai.normalizeAi({ provider: 'upstage', model: 'solar-pro4' });
+  assert.deepEqual(ai.checkAi(conf), []);
+  assert.match(ai.checkAi(ai.normalizeAi({ provider: 'upstage' })).join(), /solar-pro4/); // 모델을 비우면 예시로 안내
+  const env = ai.buildEnv(base, conf, 'up_1');
+  assert.equal(env.ANTHROPIC_BASE_URL, 'https://api.upstage.ai');
+  assert.equal(env.ANTHROPIC_AUTH_TOKEN, 'up_1');
+  assert.equal(env.ANTHROPIC_API_KEY, '');
+  for (const k of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL']) {
+    assert.equal(env[k], 'solar-pro4', k); // Claude 모델 이름이 Upstage로 가지 않게
+  }
+  assert.equal(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, '131072');
+  assert.equal(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, '262144');
+  assert.equal(env.ENABLE_TOOL_SEARCH, 'false'); // 앱 도구를 숨기지 않고 처음부터 보낸다
+  assert.throws(() => ai.buildEnv(base, conf, ''), /API 키가 없습니다/);
+  // 다른 연결에는 Solar용 한도가 섞이지 않는다
+  assert.equal(ai.buildEnv({}, ai.normalizeAi({ provider: 'zai', model: 'glm-4.6' }), 'k').CLAUDE_CODE_AUTO_COMPACT_WINDOW, undefined);
+  assert.equal(ai.buildEnv({}, ai.normalizeAi({}), '').CLAUDE_CODE_AUTO_COMPACT_WINDOW, undefined);
+
+  const t = ai.testRequest(conf, 'up_1');
+  assert.equal(t.url, 'https://api.upstage.ai/v1/messages');
+  assert.equal(t.init.headers.authorization, 'Bearer up_1');
+  const pub = ai.publicProviders();
+  assert.equal(pub.find((p) => p.id === 'upstage').needsKey, true);
+  assert.ok(!pub.find((p) => p.id === 'upstage').models.some((m) => /contributor/.test(m))); // 학습에 쓰이는 모델은 권하지 않음
+  assert.equal(pub[0].id, 'subscription'); // 화면 순서에서 빠진 항목은 맨 위로 올라가 버린다
+});
+
 test('claude 실행 인자: API 연결은 회사별 모델 이름을 넘긴다', () => {
   const withApi = buildArgs({ mcpConfigPath: 'm.json', model: 'openai/gpt-5', anyModel: true });
   assert.equal(withApi[withApi.indexOf('--model') + 1], 'openai/gpt-5');

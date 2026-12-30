@@ -22,6 +22,26 @@ const PROVIDERS = [
     hint: 'console.anthropic.com에서 만든 API 키. 쓴 만큼 요금이 나갑니다.',
   },
   {
+    id: 'upstage',
+    label: 'Upstage Solar API 키 (국내 회사 · 사용량 요금)',
+    kind: 'compatible',
+    baseUrl: 'https://api.upstage.ai',
+    models: ['solar-pro4', 'solar-mini-4'],
+    keyUrl: 'https://console.upstage.ai/api-keys',
+    modelsUrl: 'https://console.upstage.ai/docs/models',
+    hint: '국내 회사 업스테이지의 Solar 모델. 크레딧(결제 수단)을 등록해야 하고 쓴 만큼 요금이 나갑니다. 이름에 contributor가 붙은 모델은 요청 내용을 1년 보관하고 학습에 쓰므로 고르지 마세요. 구글 캘린더·시트 비서는 쓸 수 없습니다.',
+    // Upstage 공식 Claude Code 연결 스크립트(console.upstage.ai/claude-solar.sh)와 같은 값: 문맥 256K·출력 128K, 긴 응답 대기
+    env: {
+      API_TIMEOUT_MS: '600000',
+      CLAUDE_STREAM_IDLE_TIMEOUT_MS: '600000',
+      CLAUDE_CODE_AUTO_COMPACT_WINDOW: '262144',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '131072',
+      // 앱 도구(mcp__office__*)를 처음부터 모두 싣는다. 기본값(도구 검색)은 도구를 숨겨 두고 Claude 전용 방식으로 찾게 해
+      // 다른 회사 모델이 실적·차량일지 도구를 못 볼 수 있다
+      ENABLE_TOOL_SEARCH: 'false',
+    },
+  },
+  {
     id: 'openrouter',
     label: 'OpenRouter (GPT·Gemini·Claude 등 여러 모델)',
     kind: 'compatible',
@@ -177,6 +197,7 @@ function buildEnv(baseEnv, ai, key) {
     env.ANTHROPIC_AUTH_TOKEN = key;
     env.ANTHROPIC_API_KEY = ''; // 비워 두지 않으면 Anthropic 서버 인증으로 돌아가는 경우가 있다(OpenRouter 안내)
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1';
+    Object.assign(env, p.env); // 그 회사 모델에 맞는 한도·대기 시간 (없으면 Claude Code 기본값)
   }
   // 하위 작업·빠른 작업도 같은 회사 모델로 (Claude 이름이 다른 회사로 가지 않게)
   const fast = ai.fastModel || ai.model;
@@ -213,7 +234,7 @@ function testRequest(ai, key) {
 
 /** 화면에 보여 줄 목록 (키는 넣지 않는다) */
 // 화면 목록 순서: 구독(로그인) 먼저, 그다음 API 키
-const SCREEN_ORDER = ['subscription', 'chatgpt', 'gemini-login', 'anthropic', 'openai', 'gemini', 'openrouter', 'zai', 'deepseek', 'moonshot', 'custom'];
+const SCREEN_ORDER = ['subscription', 'chatgpt', 'gemini-login', 'anthropic', 'openai', 'gemini', 'upstage', 'openrouter', 'zai', 'deepseek', 'moonshot', 'custom'];
 
 function publicProviders() {
   return [...PROVIDERS].sort((x, y) => SCREEN_ORDER.indexOf(x.id) - SCREEN_ORDER.indexOf(y.id)).map(({ id, label, kind, auth, models, keyUrl, modelsUrl, hint, baseUrl }) => ({
