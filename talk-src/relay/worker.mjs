@@ -14,6 +14,22 @@ async function authorized(req,env){
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key))
   return Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')===env.PC_HASH
 }
+// TARGET(PC의 Tailscale 주소)을 정하면 PC와 직접 잇지 않고 그 주소로 넘기기만 한다.
+// 443 같은 표준 포트로만 나갈 수 있는 비서 앱이 10000번 주소를 쓰게 하는 통로다. 내용은 저장하지 않는다.
+async function pass(req,env){
+  if(!env.TARGET)return env.BRIDGE.getByName('desktop').fetch(req)
+  const url=new URL(req.url),body=req.method==='POST'?await req.text():undefined
+  if(body&&body.length>65536)return fail(413)
+  const wait=url.pathname==='/inbox'&&url.searchParams.get('wait')
+  const target=new URL(url.pathname+(wait?'?wait='+(Number(wait)||0):''),env.TARGET)
+  try{
+    const res=await fetch(target,{method:req.method,body,redirect:'manual',signal:AbortSignal.timeout(40000),
+      headers:{Authorization:req.headers.get('Authorization')||'','Content-Type':'application/json'}})
+    // PC가 꺼져 있으면 Tailscale이 502로 답한다. 비서가 아는 503으로 바꿔 나중에 다시 시도하게 한다.
+    if(res.status>=500)return fail(503)
+    return new Response(res.body,{status:res.status,headers:{...headers,'Content-Type':res.headers.get('Content-Type')||'application/json; charset=utf-8'}})
+  }catch(e){return fail(e?.name==='TimeoutError'?504:503)}
+}
 export default {
   async fetch(req,env){
     const pathname=new URL(req.url).pathname.replace(/(.)\/+$/,'$1')
@@ -25,10 +41,10 @@ export default {
       if(req.headers.has('Upgrade'))return fail(403)
       if(req.method!=='POST')return new Response(null,{status:405,headers:{...headers,Allow:'POST'}})
       if(Number(req.headers.get('content-length'))>65536)return fail(413)
-      try{return await env.BRIDGE.getByName('desktop').fetch(req)}catch{return fail(503)}
+      try{return await pass(req,env)}catch{return fail(503)}
     }
     if(pathname==='/pc'){
-      if(req.method!=='GET'||req.headers.has('origin')||req.headers.get('Upgrade')?.toLowerCase()!=='websocket'||!await authorized(req,env))return fail(403)
+      if(env.TARGET||req.method!=='GET'||req.headers.has('origin')||req.headers.get('Upgrade')?.toLowerCase()!=='websocket'||!await authorized(req,env))return fail(403)
     }else{
       if(!routes.has(method+' '+pathname)||req.headers.has('Upgrade'))return fail(404)
       if((pathname==='/inbox'||pathname==='/reply')&&!/^Bearer [\w-]{32}$/.test(req.headers.get('Authorization')||''))return fail(401)
@@ -36,7 +52,7 @@ export default {
         if(Number(req.headers.get('content-length'))>65536)return fail(413)
       }
     }
-    try{return await env.BRIDGE.getByName('desktop').fetch(req)}
+    try{return await pass(req,env)}
     catch{return fail(503)}
   }
 }

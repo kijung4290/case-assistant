@@ -53,6 +53,23 @@ try{
   assert.match((await call(key,'check_inbox')).text,/옮기기 전 질문/)
   console.log('통과 · 예전 키와 밀린 질문을 그대로 이어받고, Tailscale이 늦게 켜져도 연결')
 
+  // 표준 포트만 쓸 수 있는 비서는 Cloudflare 통로를 거쳐 같은 키로 들어온다
+  const {Miniflare,convertV4MiniflareOptions}=await import('miniflare')
+  const gate=new Miniflare(convertV4MiniflareOptions({modules:true,scriptPath:join(import.meta.dirname,'../relay/worker.mjs'),compatibilityDate:'2026-10-08',
+    durableObjects:{BRIDGE:{className:'TalkBridge',useSQLite:true}},bindings:{TARGET:local()}}))
+  try{
+    const via=(await gate.ready).origin,bearer={authorization:'Bearer '+key}
+    assert.match(await (await fetch(via+'/inbox?wait=1',{headers:bearer})).text(),/옮기기 전 질문/)
+    assert.equal((await fetch(via+'/inbox',{headers:{authorization:'Bearer '+'x'.repeat(32)}})).status,401)
+    assert.match(await (await fetch(via+'/guide')).text(),/비서톡 비서 연결/)
+    assert.equal((await fetch(via+'/wp-login.php')).status,404)
+    assert.equal((await fetch(via+'/pc',{headers:{upgrade:'websocket',connection:'Upgrade'}}).catch(()=>({status:403}))).status,403)
+    const id=JSON.parse(await (await fetch(via+'/inbox',{headers:bearer})).text()).items[0].id
+    assert.equal((await fetch(via+'/reply',{method:'POST',headers:{...bearer,'content-type':'application/json'},body:JSON.stringify({id,text:'통로로 답장'})})).status,200)
+    assert((await api('history',{id:room})).items.some(m=>JSON.stringify(m).includes('통로로 답장')))
+  }finally{await gate.dispose()}
+  console.log('통과 · 표준 포트 통로로 같은 키 사용, 허용한 주소만 전달')
+
   // Worker가 걸러 주던 요청을 PC에서도 막는다
   const probe=await fetch(local()+'/mcp',{headers:{accept:'text/event-stream'}});assert.equal(probe.status,405);assert.equal(probe.headers.get('allow'),'POST')
   const shape=await fetch(local()+'/mcp/{{KEY}}',{method:'POST',body:'{}'});assert.equal(shape.status,404);assert.match((await shape.json()).message,/대체 문자열/)
