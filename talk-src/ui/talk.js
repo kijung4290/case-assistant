@@ -13,6 +13,10 @@ const phone=!!window.talk.phone
 // 사례관리 비서실의 비서톡에서만 참이다(office/embed.mjs). 업데이트·휴대폰 연결·낮밤 화면은 비서실이 맡는다.
 const office=typeof __OFFICE__==='boolean'&&__OFFICE__
 const watching=()=>phone?document.visibilityState==='visible':document.hasFocus()
+// 붙일 수 있는 형식. 본체(files.mjs)가 한 번 더 확인한다.
+const picker=$('#picker')
+picker.accept='.txt,.md,.csv,.tsv,.json,.xml,.html,.htm,.log,.srt,.yaml,.yml,.hwp,.hwpx,.pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.webp,.gif'
+let files=[] // 지금 방에 붙여 두고 아직 보내지 않은 파일
 let state, current, rows=[], more=false, tab='chats', quote=null, serial=0, submitting=false, search='', showHidden=false
 // 고정 주소를 이어 주는 곳의 이름. 조사까지 맞춘다.
 const carrier=(josa='')=>'Tailscale'+(josa&&'을')
@@ -31,6 +35,8 @@ const tool=(key,label,ico)=>`<button type="button" data-guide="${key}" aria-labe
 const confirmBtn=(key,label,ico)=>button(key,label,ico,'btn btn-primary')
 const hint=(text)=>`<p class="hint">${text}</p>`
 const input=(id,name,value='',length=60)=>`<label class="label">${name}<input data-guide="${id}" class="clay-input" type="text" maxlength="${length}" value="${esc(value)}" autocomplete="off"></label>`
+const size=n=>n>=1048576?(n/1048576).toFixed(1)+'MB':Math.max(1,Math.round(n/1024))+'KB'
+const picture=name=>/\.(png|jpe?g|webp|gif)$/i.test(name)
 function notice(text) {
   if(dialog.open)$('#dialog-hint').textContent=text
   else window.showToast(text)
@@ -109,7 +115,7 @@ function renderHeader(){
   }
   $('#write').hidden=t.observer||!t.peers.some(i=>person(i).active)
   field.placeholder=guide(t)?'박주임에게 사용법을 물어보세요':group?'@이름 질문으로 한 명에게 보내기':p.name+'에게 메시지 보내기'
-  put($('#privacy'),guide(t)?icon('LockKeyhole',13)+'이 대화는 PC 안에서만 처리돼요':t.peers.some(id=>person(id).code!=='api')?icon('ShieldCheck',14)+'AI 서비스에 전송 · 개인정보 입력 금지':icon('Plug',14)+'연결된 프로그램의 받은 편지함으로 전달해요')
+  put($('#privacy'),guide(t)?icon('LockKeyhole',13)+'이 대화는 PC 안에서만 처리돼요':t.peers.some(id=>person(id).code!=='api')?icon('ShieldCheck',14)+'AI 서비스에 전송 · 개인정보와 이용자 파일 금지':icon('Plug',14)+'연결된 프로그램의 받은 편지함으로 전달해요')
   const replied=rows.some(m=>m.sender_id!==state.me)
   const slow=t.waiting.filter(w=>!person(w.id).listening)
   put($('#feedback'),(slow.length?`<div class="late"><span>${slow.map(w=>'<strong>'+esc(person(w.id).name)+'</strong>').join(', ')} · ${when(slow[0].since)}에 보낸 질문을 아직 확인하지 않았어요. 비서 앱은 불러야 보러 와요.</span>${button('call-assistants','부르기','ArrowRight','btn btn-weak btn-sm')}</div>`:'')+(t.team&&!t.busy&&replied&&!search?button('team-sum','팀 의견 정리하기','ArrowRight','minor'):'')+(t.busy?`<div class="waiting"><i></i>${esc(person(t.busy).name)} 답변 중…</div>`:'')+
@@ -144,7 +150,7 @@ function welcome(){
     list.length>1?'모두에게 보내면 표시된 순서대로 답해요.<br>한 명만 지정해도 대화 내용은 그룹에 공유돼요.':'이 PC에서 로그인한 계정으로 답해요.<br>질문과 최근 대화가 해당 AI 서비스로 전송돼요.'
   return `<div class="welcome"><div class="ensemble">${list.slice(0,4).map(p=>face(p,'big')).join('')}</div>
     <h2>${esc(title(t))}</h2><p>${desc}</p>${disabled?button('agents','에이전트 확인','Bot','btn btn-weak'):''}
-    ${online&&!disabled?'<div class="prompts">'+['아이디어 모으기','코드 검토하기','내용 요약하기'].map((s,i)=>promptBtn('idea'+i,s,['icon-idea','icon-approve','icon-document'][i])).join('')+'</div>':''}</div>`
+    ${online&&!disabled?'<div class="prompts">'+(list.every(p=>p.assistant)?promptBtn('job0','오늘 일정 보기','icon-approve')+promptBtn('job1','받은 메일 요약','icon-document'):promptBtn('idea0','아이디어 모으기','icon-idea')+promptBtn('idea2','내용 요약하기','icon-document'))+promptBtn('ask-file','파일 맡기기','icon-folder')+'</div>':''}</div>`
 }
 const promptBtn=(key,name,img)=>button(key,image(img)+name,'','btn btn-secondary prompt')
 // 답변에 든 HTML은 글자로 보여 주고, 링크는 누를 수 없는 대신 주소를 함께 적는다.
@@ -153,6 +159,46 @@ const marked=new Marked({breaks:true,renderer:{
   link(t){const s=this.parser.parseInline(t.tokens);return s===esc(t.href)?s:s+' ('+esc(t.href)+')'},
   image:t=>esc((t.text||'그림')+' ('+t.href+')')
 }})
+const docs=m=>!m.files?'':'<div class="docs">'+m.files.map(f=>`<div class="doc" data-file="${f.id}">${icon(picture(f.name)?'Image':'FileText',19)}<span class="detail"><strong title="${esc(f.name)}">${esc(f.name)}</strong><small>${size(f.size)}</small></span>
+  ${phone?button('file-get','받기','Download','minor'):(/\.(html?|xml)$/i.test(f.name)?'':button('file-open','열기','','minor'))+button('file-save','저장','Download','minor')}</div>`).join('')+'</div>'
+async function download(b){
+  b.disabled=true
+  try{
+    const {name,type,data}=await api('file-read',{file:b.closest('[data-file]').dataset.file})
+    const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],{type}))
+    const a=Object.assign(document.createElement('a'),{href:url,download:name})
+    document.body.append(a);a.click();a.remove()
+    setTimeout(()=>URL.revokeObjectURL(url),60000)
+  }finally{b.disabled=false}
+}
+// ── 첨부 ──
+const read=file=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]||'');r.onerror=()=>reject(Error('파일을 읽지 못했어요.'));r.readAsDataURL(file)})
+function renderFiles(){
+  $('#files').hidden=!files.length
+  put($('#files'),files.map(f=>`<div class="chip ${f.busy?'busy':f.state}" title="${esc(f.why||f.name)}">${icon(f.state==='block'?'TriangleAlert':picture(f.name)?'Image':'FileText',16)}<span><strong>${esc(f.name)}</strong><small>${f.busy?'확인하는 중…':f.state==='block'?esc(f.why):f.state==='ask'?'보내기 전에 확인해요':size(f.size)}</small></span>
+    <button type="button" data-guide="drop-file" data-key="${f.key}" aria-label="${esc(f.name)} 빼기" title="빼기">${icon('X',15)}</button></div>`).join(''))
+}
+async function attach(list){
+  const t=room(),mine=files
+  if(t.observer||!t.peers.some(i=>person(i).active))return
+  if(guide(t))return notice('박주임 도우미는 파일을 읽지 못해요. 다른 AI와의 대화방에서 붙여 주세요.')
+  const picked=[...list]
+  if(picked.length+mine.length>5)notice('파일은 한 번에 5개까지 보낼 수 있어요.')
+  await Promise.all(picked.slice(0,Math.max(0,5-mine.length)).map(async file=>{
+    if(file.size>20*1048576)return notice(file.name+': 파일 하나는 20MB까지 보낼 수 있어요.')
+    const f={key:crypto.randomUUID?.()||String(Math.random()),name:file.name||'붙여넣은 그림.png',size:file.size,busy:true}
+    mine.push(f);renderFiles()
+    try{
+      Object.assign(f,await api('file-add',{id:t.id,name:f.name,data:await read(file)}),{busy:false})
+      if(!mine.includes(f))await api('file-drop',{file:f.id}) // 확인하는 사이에 뺐다
+    }catch(e){
+      const i=mine.indexOf(f)
+      if(i>=0)mine.splice(i,1)
+      notice(f.name+': '+e.message)
+    }
+    renderFiles()
+  }))
+}
 function body(m){
   if(m.sender_id===state.me || person(m.sender_id).code==='api'||person(m.sender_id).assistant)return '<div class="text">'+esc(m.content)+'</div>'
   const html=marked.parse(m.content)
@@ -175,7 +221,7 @@ function renderStream(scroll=false) {
     out+=`<article class="${mine?'mine':''}" data-mid="${m.id}">
       ${mine?'':face(p,'small')}
       <div class="item">${mine?to?'<strong>@'+esc(to.name)+'</strong>':'':'<strong>'+esc(p.name)+'</strong>'}
-        <div class="balloon">${ref&&(mine||room().kind==='group')?'<div class="ref">'+esc(ref.content.slice(0,100))+'</div>':''}${body(m)}</div>
+        <div class="balloon">${ref&&(mine||room().kind==='group')?'<div class="ref">'+esc(ref.content.slice(0,100))+'</div>':''}${body(m)}${docs(m)}</div>
         <div class="time">${mine?'<span title="'+(m.pending?'수신 확인 대기':'수신 확인')+'">'+icon(m.pending?'Check':'CheckCheck',15)+'</span>':''}${clock(m.created_at)}
           ${tool('copy','복사','Copy')}${room().observer?'':tool('reply','답장','Reply')}</div>
       </div></article>`
@@ -211,7 +257,7 @@ async function refresh(scroll=false) {
   toBottom=false
 }
 async function openRoom(id) {
-  if(current)drafts.set(current,{text:field.value,to:recipient.value,quote})
+  if(current)drafts.set(current,{text:field.value,to:recipient.value,quote,files})
   current=id
   rows=[]
   localStorage.room=id
@@ -222,6 +268,8 @@ async function openRoom(id) {
   recipient.value=''
   restoreTo=draft?.to||''
   setQuote(draft?.quote)
+  files=draft?.files||[]
+  renderFiles()
   fit()
   await refresh(true)
   if(current!==id)return
@@ -247,7 +295,11 @@ async function send() {
   const t=room()
   if(t.busy)return api('stop',{id:t.id})
   let text=field.value.trim()
-  if(!text){field.focus();return}
+  const attached=files
+  if(!text&&!attached.length){field.focus();return}
+  if(attached.some(f=>f.busy))return notice('파일을 확인하는 중이에요. 잠시 뒤 보내 주세요.')
+  const blocked=attached.find(f=>f.state==='block')
+  if(blocked)return notice(blocked.name+': '+blocked.why)
   if(new TextEncoder().encode(text).length>16384)return notice('메시지가 16KB를 넘어요. 나눠서 보내 주세요.')
   let target=recipient.hidden?'':recipient.value
   if(t.kind==='group'&&text.startsWith('@')){
@@ -257,26 +309,31 @@ async function send() {
     if(target&&target!==match.id)return notice('받는 대상과 @이름이 달라요. 한 명을 선택해 주세요.')
     target=match.id
     text=text.slice(match.name.length+1).trim()
-    if(!text||text.startsWith('@'))return notice('한 명을 지정하거나 모두에게 보내 주세요.')
+    if(!text&&!attached.length||text.startsWith('@'))return notice('한 명을 지정하거나 모두에게 보내 주세요.')
   }
   const selected=(target?[target]:t.peers).map(person).filter(p=>p.active)
   const ai=selected.filter(p=>!['park','api'].includes(p.code))
   const missing=ai.filter(p=>!p.ready)
   if(missing.some(p=>p.assistant))return assistantPanel()
   if(missing.length)return notice('도구 설치 후 에이전트 탭에서 다시 찾아 주세요.')
+  const unsure=attached.filter(f=>f.state==='ask'&&!f.ok)
+  if(unsure.length)return modal('이 파일을 보내도 될까요?',`<ul class="checks">${unsure.map(f=>'<li><strong>'+esc(f.name)+'</strong><span>'+esc(f.why)+'</span></li>').join('')}</ul>
+    <p>파일은 ${esc([...new Set(selected.map(p=>p.name))].join(', '))} 서비스로 전달돼요. 이용자 이름·연락처·얼굴·상담 내용이 들어 있으면 보내지 마세요.</p>`,
+    confirmBtn('files-ok','확인했어요, 보내기','SendHorizontal'),()=>{unsure.forEach(f=>{f.ok=true});closeModal();return send()})
   const sharing=!!t.team?.share&&ai.some(p=>p.assistant)&&!sharedTeams.has(t.id)
   if(sharing||ai.some(p=>!approved.has(p.id))){
     return modal('AI에게 보낼까요?',`<div class="ensemble">${ai.map(p=>face(p)).join('')}</div>
-      ${ai.some(p=>p.assistant)?'<p>'+ai.filter(p=>p.assistant).map(p=>esc(p.name)).join(', ')+' 비서에게는 '+carrier('를')+' 통해 이번 질문을 보내요. '+(t.team?.share?'이 팀에서는 앞선 팀 대화(최대 8개)도 함께 전달해요.':'이전 기록은 전달하지 않아요.')+' 비서가 수신함을 확인해야 답변이 와요.</p>':''}
-      ${ai.some(p=>!p.assistant)?'<p>'+ai.filter(p=>!p.assistant).map(p=>esc(p.name)).join(', ')+' 서비스에 질문과 최근 대화 최대 12개를 보내요. 사용량이나 요금이 발생할 수 있어요.</p>':''}
+      ${ai.some(p=>p.assistant)?'<p>'+ai.filter(p=>p.assistant).map(p=>esc(p.name)).join(', ')+' 비서에게는 '+carrier('를')+' 통해 이번 질문을 보내요. '+(t.team?.share?'이 팀에서는 앞선 팀 대화(최대 8개)도 함께 전달해요.':'이전 기록은 전달하지 않아요.')+' 비서가 수신함을 확인해야 답변이 와요.'+(attached.length?' 붙인 파일 '+attached.length+'개도 함께 전달해요.':'')+'</p><p>비서는 그 앱에 연결해 둔 일정·메일 같은 커넥터로 일할 수 있어요. 메일 보내기나 지우기는 먼저 물어보게 해요.</p>':''}
+      ${ai.some(p=>!p.assistant)?'<p>'+ai.filter(p=>!p.assistant).map(p=>esc(p.name)).join(', ')+' 서비스에 질문과 최근 대화 최대 12개'+(attached.length||rows.some(m=>m.files)?', 최근 파일 최대 5개':'')+'를 보내요. 사용량이나 요금이 발생할 수 있어요.</p>':''}
       <p>이용자의 이름, 연락처, 상담 내용은 보내지 마세요. 앱을 닫을 때까지 선택한 AI에 다시 묻지 않아요.</p>`,
       confirmBtn('approve','확인하고 전송','SendHorizontal'),()=>{ai.forEach(p=>approved.add(p.id));sharedTeams.add(t.id);closeModal();return send()})
   }
   submitting=true
   const typed=field.value
   try {
-    await api('send',{id:t.id,text,target,replyTo:quote?.id,approved:[...approved]})
+    await api('send',{id:t.id,text,target,replyTo:quote?.id,approved:[...approved],files:attached.map(f=>f.id),filesChecked:attached.every(f=>f.state==='clean'||f.ok)})
     drafts.delete(t.id)
+    if(files===attached){files=[];renderFiles()}
     if(t.id===current) {
       if(field.value===typed)field.value='' // 보내는 동안 이어서 적은 글은 남긴다
       setQuote(null);fit()
@@ -695,6 +752,19 @@ async function act(b) {
   if(key==='team-sum')summarize()
   if(key==='start')create()
   if(key==='save'){field.value='대화 기록은 어디에 저장되나요?';await send()}
+  if(key.startsWith('job')){
+    field.value=['오늘과 내일 일정을 알려 줘.','오늘 받은 메일 중 답장이 필요한 것만 골라 요약해 줘.'][Number(key.slice(-1))]
+    field.focus();fit()
+  }
+  if(key==='attach'||key==='ask-file')picker.click()
+  if(key==='drop-file'){
+    const f=files.find(f=>f.key===b.dataset.key)
+    files=files.filter(x=>x!==f);renderFiles();field.focus()
+    if(f?.id)await api('file-drop',{file:f.id})
+  }
+  if(key==='file-open')await api('file-open',{file:b.closest('[data-file]').dataset.file})
+  if(key==='file-save'&&await api('file-save',{file:b.closest('[data-file]').dataset.file}))notice('파일을 저장했어요.')
+  if(key==='file-get')await download(b)
   if(key.startsWith('idea')){
     field.value=['다음 주제에 대한 아이디어를 3개 제안해 주세요.\n','다음 코드의 오류와 개선할 점을 알려 주세요.\n','다음 내용을 세 문장으로 요약해 주세요.\n'][Number(key.slice(-1))]
     field.focus();fit()
@@ -793,6 +863,13 @@ async function init(){
     }
   }
   g('filter').oninput=renderList
+  // 파일: 고르기, 끌어다 놓기, 붙여넣기
+  picker.onchange=()=>{const list=[...picker.files];picker.value='';void attach(list)}
+  field.addEventListener('paste',e=>{const list=e.clipboardData?.files;if(list?.length){e.preventDefault();void attach(list)}})
+  const carries=e=>[...e.dataTransfer?.types||[]].includes('Files')
+  document.addEventListener('dragover',e=>{if(carries(e)){e.preventDefault();$('#write').classList.add('dropping')}})
+  document.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('#write').classList.remove('dropping')})
+  document.addEventListener('drop',e=>{if(!carries(e))return;e.preventDefault();$('#write').classList.remove('dropping');if(!dialog.open)void attach(e.dataTransfer.files)})
   // 목록에서 오른쪽 클릭하면 그 방의 이름 바꾸기·지우기를 연다.
   $('#list').addEventListener('contextmenu',e=>{
     const b=e.target.closest('[data-room]')

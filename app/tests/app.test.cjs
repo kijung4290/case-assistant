@@ -970,6 +970,7 @@ test('비서 답변 마크다운 해석: 표·목록·코드·굵게·안전한 
 
 test('비서톡: 개인정보 모양이 있으면 외부 AI로 보내지 않는다', async () => {
   const { screenWith } = require('../electron/talk-tab.cjs');
+  assert.deepEqual(screenWith((s) => (s.includes('1') ? [{ type: '휴대전화' }, { type: '휴대전화' }] : [])).types('1'), ['휴대전화']); // 파일은 종류를 보고 막거나 묻는다
   const { findPii } = await import('../../scripts/pii-check.mjs');
   const screen = screenWith(findPii);
   assert.equal(screen('다음 주 회의 순서를 제안해 줘'), '');

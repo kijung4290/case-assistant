@@ -49,7 +49,10 @@
       <div id="feedback" role="status"></div>
       <section id="write">
         <div id="quote" hidden></div>
+        <div id="files" aria-label="첨부한 파일" hidden></div>
         <div id="composer" class="clay-sunken">
+          <button data-guide="attach" aria-label="파일 첨부" title="파일 첨부 (끌어다 놓기 · 붙여넣기)"><i data-i="Paperclip"></i></button>
+          <input type="file" id="picker" multiple hidden>
           <select data-guide="recipient" aria-label="답할 에이전트" hidden></select>
           <textarea data-guide="message" data-guide-private rows="1" placeholder="메시지를 입력하세요" aria-label="메시지" maxlength="16384"></textarea>
           <button data-guide="send" class="btn btn-primary" aria-label="보내기" title="보내기"><i data-i="SendHorizontal"></i></button>

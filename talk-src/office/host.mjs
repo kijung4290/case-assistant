@@ -1,6 +1,7 @@
-import { clipboard, dialog, shell } from 'electron'
-import { join } from 'node:path'
-import { writeFile } from 'node:fs/promises'
+import { app, clipboard, dialog, shell } from 'electron'
+import { extname, join } from 'node:path'
+import { copyFile, writeFile } from 'node:fs/promises'
+import { openable } from '../files.mjs'
 import { openTalk } from '../service.mjs'
 import { allowed } from '../allowed.mjs'
 import { funnel,registerFunnel } from '../funnel-client.mjs'
@@ -39,6 +40,19 @@ export async function openHost({profile,version,parent,emit,screen,fixed=null,de
     }
     if(action==='folder'){
       if(await shell.openPath(folder))throw Error('저장 폴더를 열지 못했어요.')
+      return true
+    }
+    if(action==='file-open'){
+      const file=talk.file(params.file)
+      if(!openable(file.name))throw Error('이 형식은 안전을 위해 바로 열지 않아요. 저장한 뒤 여세요.')
+      if(await shell.openPath(file.path))throw Error('파일을 열 프로그램을 찾지 못했어요. 저장한 뒤 여세요.')
+      return true
+    }
+    if(action==='file-save'){
+      const file=talk.file(params.file),type=extname(file.name).slice(1)
+      const result=await dialog.showSaveDialog(parent(),{title:'파일 저장',defaultPath:join(app.getPath('downloads'),file.name),filters:[{name:type.toUpperCase()+' 파일',extensions:[type]}]})
+      if(result.canceled)return false
+      await copyFile(file.path,result.filePath)
       return true
     }
     if(action==='export'){

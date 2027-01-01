@@ -388,12 +388,12 @@
             title2 = typeof title2 === "string" ? { text: title2 } : title2 || {};
             title2.text = title2.text || null;
             title2.id = title2.text ? title2.id || "qrcode-title" : null;
-            var size = _this.getModuleCount() * cellSize + margin * 2;
+            var size2 = _this.getModuleCount() * cellSize + margin * 2;
             var c, mc, r, mr, qrSvg = "", rect;
             rect = "l" + cellSize + ",0 0," + cellSize + " -" + cellSize + ",0 0,-" + cellSize + "z ";
             qrSvg += '<svg version="1.1" xmlns="http://www.w3.org/2000/svg"';
-            qrSvg += !opts.scalable ? ' width="' + size + 'px" height="' + size + 'px"' : "";
-            qrSvg += ' viewBox="0 0 ' + size + " " + size + '" ';
+            qrSvg += !opts.scalable ? ' width="' + size2 + 'px" height="' + size2 + 'px"' : "";
+            qrSvg += ' viewBox="0 0 ' + size2 + " " + size2 + '" ';
             qrSvg += ' preserveAspectRatio="xMinYMin meet"';
             qrSvg += title2.text || alt.text ? ' role="img" aria-labelledby="' + escapeXml([title2.id, alt.id].join(" ").trim()) + '"' : "";
             qrSvg += ">";
@@ -417,10 +417,10 @@
           _this.createDataURL = function(cellSize, margin) {
             cellSize = cellSize || 2;
             margin = typeof margin == "undefined" ? cellSize * 4 : margin;
-            var size = _this.getModuleCount() * cellSize + margin * 2;
+            var size2 = _this.getModuleCount() * cellSize + margin * 2;
             var min = margin;
-            var max = size - margin;
-            return createDataURL(size, size, function(x2, y2) {
+            var max = size2 - margin;
+            return createDataURL(size2, size2, function(x2, y2) {
               if (min <= x2 && x2 < max && min <= y2 && y2 < max) {
                 var c = Math.floor((x2 - min) / cellSize);
                 var r = Math.floor((y2 - min) / cellSize);
@@ -433,17 +433,17 @@
           _this.createImgTag = function(cellSize, margin, alt) {
             cellSize = cellSize || 2;
             margin = typeof margin == "undefined" ? cellSize * 4 : margin;
-            var size = _this.getModuleCount() * cellSize + margin * 2;
+            var size2 = _this.getModuleCount() * cellSize + margin * 2;
             var img = "";
             img += "<img";
             img += ' src="';
             img += _this.createDataURL(cellSize, margin);
             img += '"';
             img += ' width="';
-            img += size;
+            img += size2;
             img += '"';
             img += ' height="';
-            img += size;
+            img += size2;
             img += '"';
             if (alt) {
               img += ' alt="';
@@ -480,9 +480,9 @@
           var _createHalfASCII = function(margin) {
             var cellSize = 1;
             margin = typeof margin == "undefined" ? cellSize * 2 : margin;
-            var size = _this.getModuleCount() * cellSize + margin * 2;
+            var size2 = _this.getModuleCount() * cellSize + margin * 2;
             var min = margin;
-            var max = size - margin;
+            var max = size2 - margin;
             var y2, x2, r1, r2, p;
             var blocks = {
               "██": "█",
@@ -497,10 +497,10 @@
               "  ": " "
             };
             var ascii = "";
-            for (y2 = 0; y2 < size; y2 += 2) {
+            for (y2 = 0; y2 < size2; y2 += 2) {
               r1 = Math.floor((y2 - min) / cellSize);
               r2 = Math.floor((y2 + 1 - min) / cellSize);
-              for (x2 = 0; x2 < size; x2 += 1) {
+              for (x2 = 0; x2 < size2; x2 += 1) {
                 p = "█";
                 if (min <= x2 && x2 < max && min <= y2 && y2 < max && _this.isDark(r1, Math.floor((x2 - min) / cellSize))) {
                   p = " ";
@@ -514,8 +514,8 @@
               }
               ascii += "\n";
             }
-            if (size % 2 && margin > 0) {
-              return ascii.substring(0, ascii.length - size - 1) + Array(size + 1).join("▀");
+            if (size2 % 2 && margin > 0) {
+              return ascii.substring(0, ascii.length - size2 - 1) + Array(size2 + 1).join("▀");
             }
             return ascii.substring(0, ascii.length - 1);
           };
@@ -526,18 +526,18 @@
             }
             cellSize -= 1;
             margin = typeof margin == "undefined" ? cellSize * 2 : margin;
-            var size = _this.getModuleCount() * cellSize + margin * 2;
+            var size2 = _this.getModuleCount() * cellSize + margin * 2;
             var min = margin;
-            var max = size - margin;
+            var max = size2 - margin;
             var y2, x2, r, p;
             var white = Array(cellSize + 1).join("██");
             var black = Array(cellSize + 1).join("  ");
             var ascii = "";
             var line = "";
-            for (y2 = 0; y2 < size; y2 += 1) {
+            for (y2 = 0; y2 < size2; y2 += 1) {
               r = Math.floor((y2 - min) / cellSize);
               line = "";
-              for (x2 = 0; x2 < size; x2 += 1) {
+              for (x2 = 0; x2 < size2; x2 += 1) {
                 p = 1;
                 if (min <= x2 && x2 < max && min <= y2 && y2 < max && _this.isDark(r, Math.floor((x2 - min) / cellSize))) {
                   p = 0;
@@ -576,7 +576,7 @@
         qrcode3.createStringToBytes = function(unicodeData, numChars) {
           var unicodeMap = (function() {
             var bin = base64DecodeInputStream(unicodeData);
-            var read = function() {
+            var read2 = function() {
               var b = bin.read();
               if (b == -1) throw "eof";
               return b;
@@ -586,9 +586,9 @@
             while (true) {
               var b0 = bin.read();
               if (b0 == -1) break;
-              var b1 = read();
-              var b2 = read();
-              var b3 = read();
+              var b1 = read2();
+              var b2 = read2();
+              var b3 = read2();
               var k2 = String.fromCharCode(b0 << 8 | b1);
               var v = b2 << 8 | b3;
               unicodeMap2[k2] = v;
@@ -2055,6 +2055,23 @@
     ]
   ];
 
+  // node_modules/lucide/dist/esm/icons/image.js
+  /**
+   * @license lucide v0.468.0 - ISC
+   *
+   * This source code is licensed under the ISC license.
+   * See the LICENSE file in the root directory of this source tree.
+   */
+  var Image = [
+    "svg",
+    defaultAttributes,
+    [
+      ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", ry: "2" }],
+      ["circle", { cx: "9", cy: "9", r: "2" }],
+      ["path", { d: "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" }]
+    ]
+  ];
+
   // node_modules/lucide/dist/esm/icons/laptop.js
   /**
    * @license lucide v0.468.0 - ISC
@@ -2164,6 +2181,27 @@
     [
       ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
       ["path", { d: "M15 3v18" }]
+    ]
+  ];
+
+  // node_modules/lucide/dist/esm/icons/paperclip.js
+  /**
+   * @license lucide v0.468.0 - ISC
+   *
+   * This source code is licensed under the ISC license.
+   * See the LICENSE file in the root directory of this source tree.
+   */
+  var Paperclip = [
+    "svg",
+    defaultAttributes,
+    [
+      ["path", { d: "M13.234 20.252 21 12.3" }],
+      [
+        "path",
+        {
+          d: "m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486"
+        }
+      ]
     ]
   ];
 
@@ -2574,11 +2612,13 @@
     BookOpen,
     Laptop,
     Smartphone,
-    Trash2
+    Trash2,
+    Paperclip,
+    Image
   };
-  function icon(name, size = 19) {
+  function icon(name, size2 = 19) {
     const children = icons[name][2].map(([tag, attrs]) => "<" + tag + " " + Object.entries(attrs).map(([k2, v]) => k2 + '="' + v + '"').join(" ") + "/>").join("");
-    return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${children}</svg>`;
+    return `<svg aria-hidden="true" width="${size2}" height="${size2}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${children}</svg>`;
   }
   var image = (name, cls = "") => `<img class="${cls}" src="../ui/kit/${name}.png" alt="">`;
   var escape = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -2598,9 +2638,9 @@
     const [light, mid, dark] = palette[code] || palette.api;
     return `<span class="bot ${code}" style="--light:${light};--middle:${mid};--dark:${dark}" aria-hidden="true"><span class="antenna"></span><span class="ears"></span><span class="head"><span class="visor"><i></i><i></i><b></b></span></span></span>`;
   }
-  function face(person2, size = "") {
+  function face(person2, size2 = "") {
     if (!person2) return "";
-    return `<span class="face ${size} avatar-${person2.code}">${person2.code === "park" ? image("park-2") : person2.code === "me" ? icon("UserRound", 20) : bot(person2.code)}</span>`;
+    return `<span class="face ${size2} avatar-${person2.code}">${person2.code === "park" ? image("park-2") : person2.code === "me" ? icon("UserRound", 20) : bot(person2.code)}</span>`;
   }
   function twins(a, b) {
     return `<span class="twins">${face(a)}${face(b)}</span>`;
@@ -6267,6 +6307,18 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         { target: "@message", event: "input", text: "메시지를 입력하세요. 예를 들어 ‘그룹은 어떻게 만드나요?’라고 적어 보세요." },
         { target: "@send", text: "보내기 버튼을 누르면 질문과 답변이 실제로 저장돼요.", until: "@sent" }
       ] },
+      { title: "파일 보내고 일 맡기기", keywords: ["파일", "첨부", "엑셀", "한글", "문서", "사진", "업로드"], steps: [
+        { target: "@agents", text: "에이전트 탭을 누르세요." },
+        { target: "@agent", text: "파일을 맡길 AI를 누르세요. 그 AI와의 대화방이 열려요." },
+        { target: "@message", event: "input", text: "할 일을 적으세요. 예를 들어 ‘합계를 더해서 엑셀로 만들어 줘’라고 적어 보세요." },
+        { target: "@attach", text: "클립을 누르면 파일 고르는 창이 열려요. 끌어다 놓거나 붙여 넣어도 돼요. 고른 뒤 보내면 답장에 결과 파일이 붙어요. 지금은 창에서 취소를 눌러도 괜찮아요." }
+      ] },
+      { title: "피클·뮤즈에 일정·메일 일 시키기", keywords: ["커넥터", "일정", "메일", "캘린더", "드라이브", "피클", "뮤즈"], steps: [
+        { target: "@agents", text: "에이전트 탭을 누르세요." },
+        { target: "@offline", text: "박주임 도우미를 누르세요." },
+        { target: "@message", event: "input", text: "‘비서에게 일정 맡기는 방법’이라고 적어 보세요. 피클이나 뮤즈에 연결해 둔 앱을 비서톡에서도 쓸 수 있어요." },
+        { target: "@send", text: "보내기를 누르면 방법을 알려 드려요. 메일 보내기나 지우기는 비서가 먼저 물어봐요.", until: "@sent" }
+      ] },
       { title: "대화 내용 검색하기", keywords: ["검색", "찾기"], steps: [
         { target: "@chats", text: "대화 탭을 누르세요." },
         { target: "@room", text: "검색할 대화방을 고르세요." },
@@ -6356,6 +6408,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   var phone = !!window.talk.phone;
   var office = true;
   var watching = () => phone ? document.visibilityState === "visible" : document.hasFocus();
+  var picker = $2("#picker");
+  picker.accept = ".txt,.md,.csv,.tsv,.json,.xml,.html,.htm,.log,.srt,.yaml,.yml,.hwp,.hwpx,.pdf,.docx,.xlsx,.pptx,.png,.jpg,.jpeg,.webp,.gif";
+  var files = [];
   var state;
   var current;
   var rows = [];
@@ -6382,6 +6437,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   var confirmBtn = (key, label, ico) => button(key, label, ico, "btn btn-primary");
   var hint = (text2) => `<p class="hint">${text2}</p>`;
   var input = (id, name, value = "", length = 60) => `<label class="label">${name}<input data-guide="${id}" class="clay-input" type="text" maxlength="${length}" value="${escape(value)}" autocomplete="off"></label>`;
+  var size = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + "MB" : Math.max(1, Math.round(n / 1024)) + "KB";
+  var picture = (name) => /\.(png|jpe?g|webp|gif)$/i.test(name);
   function notice(text2) {
     if (dialog.open) $2("#dialog-hint").textContent = text2;
     else window.showToast(text2);
@@ -6461,7 +6518,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     }
     $2("#write").hidden = t.observer || !t.peers.some((i) => person(i).active);
     field.placeholder = guide(t) ? "박주임에게 사용법을 물어보세요" : group ? "@이름 질문으로 한 명에게 보내기" : p.name + "에게 메시지 보내기";
-    put($2("#privacy"), guide(t) ? icon("LockKeyhole", 13) + "이 대화는 PC 안에서만 처리돼요" : t.peers.some((id) => person(id).code !== "api") ? icon("ShieldCheck", 14) + "AI 서비스에 전송 · 개인정보 입력 금지" : icon("Plug", 14) + "연결된 프로그램의 받은 편지함으로 전달해요");
+    put($2("#privacy"), guide(t) ? icon("LockKeyhole", 13) + "이 대화는 PC 안에서만 처리돼요" : t.peers.some((id) => person(id).code !== "api") ? icon("ShieldCheck", 14) + "AI 서비스에 전송 · 개인정보와 이용자 파일 금지" : icon("Plug", 14) + "연결된 프로그램의 받은 편지함으로 전달해요");
     const replied = rows.some((m) => m.sender_id !== state.me);
     const slow = t.waiting.filter((w) => !person(w.id).listening);
     put($2("#feedback"), (slow.length ? `<div class="late"><span>${slow.map((w) => "<strong>" + escape(person(w.id).name) + "</strong>").join(", ")} · ${when(slow[0].since)}에 보낸 질문을 아직 확인하지 않았어요. 비서 앱은 불러야 보러 와요.</span>${button("call-assistants", "부르기", "ArrowRight", "btn btn-weak btn-sm")}</div>` : "") + (t.team && !t.busy && replied && !search ? button("team-sum", "팀 의견 정리하기", "ArrowRight", "minor") : "") + (t.busy ? `<div class="waiting"><i></i>${escape(person(t.busy).name)} 답변 중…</div>` : "") + t.errors.map((e) => `<div>${icon("TriangleAlert", 15)}${escape(person(e.agent).name)} · ${escape(e.message)}</div>`).join(""));
@@ -6493,7 +6550,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     const desc = disabled ? disabled + " 연결을 확인해 주세요." : !online ? "연결된 프로그램이 받은 편지함에서 메시지를 확인할 수 있어요." : list.length > 1 ? "모두에게 보내면 표시된 순서대로 답해요.<br>한 명만 지정해도 대화 내용은 그룹에 공유돼요." : "이 PC에서 로그인한 계정으로 답해요.<br>질문과 최근 대화가 해당 AI 서비스로 전송돼요.";
     return `<div class="welcome"><div class="ensemble">${list.slice(0, 4).map((p) => face(p, "big")).join("")}</div>
     <h2>${escape(title(t))}</h2><p>${desc}</p>${disabled ? button("agents", "에이전트 확인", "Bot", "btn btn-weak") : ""}
-    ${online && !disabled ? '<div class="prompts">' + ["아이디어 모으기", "코드 검토하기", "내용 요약하기"].map((s, i) => promptBtn("idea" + i, s, ["icon-idea", "icon-approve", "icon-document"][i])).join("") + "</div>" : ""}</div>`;
+    ${online && !disabled ? '<div class="prompts">' + (list.every((p) => p.assistant) ? promptBtn("job0", "오늘 일정 보기", "icon-approve") + promptBtn("job1", "받은 메일 요약", "icon-document") : promptBtn("idea0", "아이디어 모으기", "icon-idea") + promptBtn("idea2", "내용 요약하기", "icon-document")) + promptBtn("ask-file", "파일 맡기기", "icon-folder") + "</div>" : ""}</div>`;
   }
   var promptBtn = (key, name, img) => button(key, image(img) + name, "", "btn btn-secondary prompt");
   var marked = new F({ breaks: true, renderer: {
@@ -6504,6 +6561,55 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     },
     image: (t) => escape((t.text || "그림") + " (" + t.href + ")")
   } });
+  var docs = (m) => !m.files ? "" : '<div class="docs">' + m.files.map((f) => `<div class="doc" data-file="${f.id}">${icon(picture(f.name) ? "Image" : "FileText", 19)}<span class="detail"><strong title="${escape(f.name)}">${escape(f.name)}</strong><small>${size(f.size)}</small></span>
+  ${phone ? button("file-get", "받기", "Download", "minor") : (/\.(html?|xml)$/i.test(f.name) ? "" : button("file-open", "열기", "", "minor")) + button("file-save", "저장", "Download", "minor")}</div>`).join("") + "</div>";
+  async function download(b) {
+    b.disabled = true;
+    try {
+      const { name, type, data } = await api("file-read", { file: b.closest("[data-file]").dataset.file });
+      const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type }));
+      const a = Object.assign(document.createElement("a"), { href: url, download: name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 6e4);
+    } finally {
+      b.disabled = false;
+    }
+  }
+  var read = (file) => new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(",")[1] || "");
+    r.onerror = () => reject(Error("파일을 읽지 못했어요."));
+    r.readAsDataURL(file);
+  });
+  function renderFiles() {
+    $2("#files").hidden = !files.length;
+    put($2("#files"), files.map((f) => `<div class="chip ${f.busy ? "busy" : f.state}" title="${escape(f.why || f.name)}">${icon(f.state === "block" ? "TriangleAlert" : picture(f.name) ? "Image" : "FileText", 16)}<span><strong>${escape(f.name)}</strong><small>${f.busy ? "확인하는 중…" : f.state === "block" ? escape(f.why) : f.state === "ask" ? "보내기 전에 확인해요" : size(f.size)}</small></span>
+    <button type="button" data-guide="drop-file" data-key="${f.key}" aria-label="${escape(f.name)} 빼기" title="빼기">${icon("X", 15)}</button></div>`).join(""));
+  }
+  async function attach(list) {
+    const t = room(), mine = files;
+    if (t.observer || !t.peers.some((i) => person(i).active)) return;
+    if (guide(t)) return notice("박주임 도우미는 파일을 읽지 못해요. 다른 AI와의 대화방에서 붙여 주세요.");
+    const picked = [...list];
+    if (picked.length + mine.length > 5) notice("파일은 한 번에 5개까지 보낼 수 있어요.");
+    await Promise.all(picked.slice(0, Math.max(0, 5 - mine.length)).map(async (file) => {
+      if (file.size > 20 * 1048576) return notice(file.name + ": 파일 하나는 20MB까지 보낼 수 있어요.");
+      const f = { key: crypto.randomUUID?.() || String(Math.random()), name: file.name || "붙여넣은 그림.png", size: file.size, busy: true };
+      mine.push(f);
+      renderFiles();
+      try {
+        Object.assign(f, await api("file-add", { id: t.id, name: f.name, data: await read(file) }), { busy: false });
+        if (!mine.includes(f)) await api("file-drop", { file: f.id });
+      } catch (e) {
+        const i = mine.indexOf(f);
+        if (i >= 0) mine.splice(i, 1);
+        notice(f.name + ": " + e.message);
+      }
+      renderFiles();
+    }));
+  }
   function body(m) {
     if (m.sender_id === state.me || person(m.sender_id).code === "api" || person(m.sender_id).assistant) return '<div class="text">' + escape(m.content) + "</div>";
     const html2 = marked.parse(m.content);
@@ -6529,7 +6635,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       out += `<article class="${mine ? "mine" : ""}" data-mid="${m.id}">
       ${mine ? "" : face(p, "small")}
       <div class="item">${mine ? to ? "<strong>@" + escape(to.name) + "</strong>" : "" : "<strong>" + escape(p.name) + "</strong>"}
-        <div class="balloon">${ref && (mine || room().kind === "group") ? '<div class="ref">' + escape(ref.content.slice(0, 100)) + "</div>" : ""}${body(m)}</div>
+        <div class="balloon">${ref && (mine || room().kind === "group") ? '<div class="ref">' + escape(ref.content.slice(0, 100)) + "</div>" : ""}${body(m)}${docs(m)}</div>
         <div class="time">${mine ? '<span title="' + (m.pending ? "수신 확인 대기" : "수신 확인") + '">' + icon(m.pending ? "Check" : "CheckCheck", 15) + "</span>" : ""}${clock(m.created_at)}
           ${tool("copy", "복사", "Copy")}${room().observer ? "" : tool("reply", "답장", "Reply")}</div>
       </div></article>`;
@@ -6566,7 +6672,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     toBottom = false;
   }
   async function openRoom(id) {
-    if (current) drafts.set(current, { text: field.value, to: recipient.value, quote });
+    if (current) drafts.set(current, { text: field.value, to: recipient.value, quote, files });
     current = id;
     rows = [];
     localStorage.room = id;
@@ -6579,6 +6685,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     recipient.value = "";
     restoreTo = draft?.to || "";
     setQuote(draft?.quote);
+    files = draft?.files || [];
+    renderFiles();
     fit();
     await refresh(true);
     if (current !== id) return;
@@ -6603,10 +6711,14 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     const t = room();
     if (t.busy) return api("stop", { id: t.id });
     let text2 = field.value.trim();
-    if (!text2) {
+    const attached = files;
+    if (!text2 && !attached.length) {
       field.focus();
       return;
     }
+    if (attached.some((f) => f.busy)) return notice("파일을 확인하는 중이에요. 잠시 뒤 보내 주세요.");
+    const blocked = attached.find((f) => f.state === "block");
+    if (blocked) return notice(blocked.name + ": " + blocked.why);
     if (new TextEncoder().encode(text2).length > 16384) return notice("메시지가 16KB를 넘어요. 나눠서 보내 주세요.");
     let target = recipient.hidden ? "" : recipient.value;
     if (t.kind === "group" && text2.startsWith("@")) {
@@ -6616,20 +6728,34 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       if (target && target !== match.id) return notice("받는 대상과 @이름이 달라요. 한 명을 선택해 주세요.");
       target = match.id;
       text2 = text2.slice(match.name.length + 1).trim();
-      if (!text2 || text2.startsWith("@")) return notice("한 명을 지정하거나 모두에게 보내 주세요.");
+      if (!text2 && !attached.length || text2.startsWith("@")) return notice("한 명을 지정하거나 모두에게 보내 주세요.");
     }
     const selected = (target ? [target] : t.peers).map(person).filter((p) => p.active);
     const ai = selected.filter((p) => !["park", "api"].includes(p.code));
     const missing = ai.filter((p) => !p.ready);
     if (missing.some((p) => p.assistant)) return assistantPanel();
     if (missing.length) return notice("도구 설치 후 에이전트 탭에서 다시 찾아 주세요.");
+    const unsure = attached.filter((f) => f.state === "ask" && !f.ok);
+    if (unsure.length) return modal(
+      "이 파일을 보내도 될까요?",
+      `<ul class="checks">${unsure.map((f) => "<li><strong>" + escape(f.name) + "</strong><span>" + escape(f.why) + "</span></li>").join("")}</ul>
+    <p>파일은 ${escape([...new Set(selected.map((p) => p.name))].join(", "))} 서비스로 전달돼요. 이용자 이름·연락처·얼굴·상담 내용이 들어 있으면 보내지 마세요.</p>`,
+      confirmBtn("files-ok", "확인했어요, 보내기", "SendHorizontal"),
+      () => {
+        unsure.forEach((f) => {
+          f.ok = true;
+        });
+        closeModal();
+        return send();
+      }
+    );
     const sharing = !!t.team?.share && ai.some((p) => p.assistant) && !sharedTeams.has(t.id);
     if (sharing || ai.some((p) => !approved.has(p.id))) {
       return modal(
         "AI에게 보낼까요?",
         `<div class="ensemble">${ai.map((p) => face(p)).join("")}</div>
-      ${ai.some((p) => p.assistant) ? "<p>" + ai.filter((p) => p.assistant).map((p) => escape(p.name)).join(", ") + " 비서에게는 " + carrier("를") + " 통해 이번 질문을 보내요. " + (t.team?.share ? "이 팀에서는 앞선 팀 대화(최대 8개)도 함께 전달해요." : "이전 기록은 전달하지 않아요.") + " 비서가 수신함을 확인해야 답변이 와요.</p>" : ""}
-      ${ai.some((p) => !p.assistant) ? "<p>" + ai.filter((p) => !p.assistant).map((p) => escape(p.name)).join(", ") + " 서비스에 질문과 최근 대화 최대 12개를 보내요. 사용량이나 요금이 발생할 수 있어요.</p>" : ""}
+      ${ai.some((p) => p.assistant) ? "<p>" + ai.filter((p) => p.assistant).map((p) => escape(p.name)).join(", ") + " 비서에게는 " + carrier("를") + " 통해 이번 질문을 보내요. " + (t.team?.share ? "이 팀에서는 앞선 팀 대화(최대 8개)도 함께 전달해요." : "이전 기록은 전달하지 않아요.") + " 비서가 수신함을 확인해야 답변이 와요." + (attached.length ? " 붙인 파일 " + attached.length + "개도 함께 전달해요." : "") + "</p><p>비서는 그 앱에 연결해 둔 일정·메일 같은 커넥터로 일할 수 있어요. 메일 보내기나 지우기는 먼저 물어보게 해요.</p>" : ""}
+      ${ai.some((p) => !p.assistant) ? "<p>" + ai.filter((p) => !p.assistant).map((p) => escape(p.name)).join(", ") + " 서비스에 질문과 최근 대화 최대 12개" + (attached.length || rows.some((m) => m.files) ? ", 최근 파일 최대 5개" : "") + "를 보내요. 사용량이나 요금이 발생할 수 있어요.</p>" : ""}
       <p>이용자의 이름, 연락처, 상담 내용은 보내지 마세요. 앱을 닫을 때까지 선택한 AI에 다시 묻지 않아요.</p>`,
         confirmBtn("approve", "확인하고 전송", "SendHorizontal"),
         () => {
@@ -6643,8 +6769,12 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     submitting = true;
     const typed = field.value;
     try {
-      await api("send", { id: t.id, text: text2, target, replyTo: quote?.id, approved: [...approved] });
+      await api("send", { id: t.id, text: text2, target, replyTo: quote?.id, approved: [...approved], files: attached.map((f) => f.id), filesChecked: attached.every((f) => f.state === "clean" || f.ok) });
       drafts.delete(t.id);
+      if (files === attached) {
+        files = [];
+        renderFiles();
+      }
       if (t.id === current) {
         if (field.value === typed) field.value = "";
         setQuote(null);
@@ -7143,6 +7273,22 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       field.value = "대화 기록은 어디에 저장되나요?";
       await send();
     }
+    if (key.startsWith("job")) {
+      field.value = ["오늘과 내일 일정을 알려 줘.", "오늘 받은 메일 중 답장이 필요한 것만 골라 요약해 줘."][Number(key.slice(-1))];
+      field.focus();
+      fit();
+    }
+    if (key === "attach" || key === "ask-file") picker.click();
+    if (key === "drop-file") {
+      const f = files.find((f2) => f2.key === b.dataset.key);
+      files = files.filter((x2) => x2 !== f);
+      renderFiles();
+      field.focus();
+      if (f?.id) await api("file-drop", { file: f.id });
+    }
+    if (key === "file-open") await api("file-open", { file: b.closest("[data-file]").dataset.file });
+    if (key === "file-save" && await api("file-save", { file: b.closest("[data-file]").dataset.file })) notice("파일을 저장했어요.");
+    if (key === "file-get") await download(b);
     if (key.startsWith("idea")) {
       field.value = ["다음 주제에 대한 아이디어를 3개 제안해 주세요.\n", "다음 코드의 오류와 개선할 점을 알려 주세요.\n", "다음 내용을 세 문장으로 요약해 주세요.\n"][Number(key.slice(-1))];
       field.focus();
@@ -7282,6 +7428,34 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       }
     };
     g("filter").oninput = renderList;
+    picker.onchange = () => {
+      const list = [...picker.files];
+      picker.value = "";
+      void attach(list);
+    };
+    field.addEventListener("paste", (e) => {
+      const list = e.clipboardData?.files;
+      if (list?.length) {
+        e.preventDefault();
+        void attach(list);
+      }
+    });
+    const carries = (e) => [...e.dataTransfer?.types || []].includes("Files");
+    document.addEventListener("dragover", (e) => {
+      if (carries(e)) {
+        e.preventDefault();
+        $2("#write").classList.add("dropping");
+      }
+    });
+    document.addEventListener("dragleave", (e) => {
+      if (!e.relatedTarget) $2("#write").classList.remove("dropping");
+    });
+    document.addEventListener("drop", (e) => {
+      if (!carries(e)) return;
+      e.preventDefault();
+      $2("#write").classList.remove("dropping");
+      if (!dialog.open) void attach(e.dataTransfer.files);
+    });
     $2("#list").addEventListener("contextmenu", (e) => {
       const b = e.target.closest("[data-room]");
       if (!b) return;

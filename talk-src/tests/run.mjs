@@ -1,4 +1,4 @@
-// npm test: 본체 검사. npm run test:ui: 화면 검사까지(창이 뜨므로 하나씩 돌린다).
+// npm test: 본체 검사. 이름을 주면 그 검사만(예: npm test files). npm run test:ui: 화면 검사까지(창이 뜨므로 하나씩 돌린다).
 // 비서실 앱의 Electron을 쓰므로 먼저 ../app에서 npm install을 해 둔다.
 import {build} from 'esbuild'
 import {spawn} from 'node:child_process'
@@ -18,8 +18,9 @@ const run=(name,args,env={},limit=90000)=>new Promise(done=>{
 })
 const node={ELECTRON_RUN_AS_NODE:'1'},core=[['대화와 저장','chat.mjs'],['대화방 이름·지우기','rooms.mjs'],['끊김 복구','reconnect.mjs'],['Tailscale 고정 주소','funnel.mjs'],['Tailscale 첫 연결','assistants.mjs'],['비서 고정 연결','assistants.mjs','--fixed'],['커넥터와 팀','team.mjs']]
 const results=[]
-core.push(['Tailscale 전용 기기','standard-funnel.mjs'])
+core.push(['Tailscale 전용 기기','standard-funnel.mjs'],['파일 첨부와 결과 파일','files.mjs'])
 // 메모리가 적은 PC에서도 시간 초과가 나지 않게 셋씩 돌린다
-for(let i=0;i<core.length;i+=3)results.push(...await Promise.all(core.slice(i,i+3).map(([name,file,...a])=>run(name,[electron,join('tests',file),...a],node))))
-if(process.argv.includes('--ui'))for(const [name,file] of [['팀과 커넥터 화면','team-ui.mjs'],['비서실 안의 비서톡','office/pc.mjs'],['휴대폰의 비서톡','office/phone.mjs']])results.push(await run(name,[process.execPath,join('tests',file)]))
+const only=process.argv.slice(2).filter(a=>!a.startsWith('--')),chosen=core.filter(([,file])=>!only.length||only.some(n=>file.includes(n)))
+for(let i=0;i<chosen.length;i+=3)results.push(...await Promise.all(chosen.slice(i,i+3).map(([name,file,...a])=>run(name,[electron,join('tests',file),...a],node))))
+if(process.argv.includes('--ui'))for(const [name,file] of [['팀과 커넥터 화면','team-ui.mjs'],['비서실 안의 비서톡','office/pc.mjs'],['휴대폰의 비서톡','office/phone.mjs'],['화면에서 파일 주고받기','office/files.mjs']].filter(([,file])=>!only.length||only.some(n=>file.includes(n))))results.push(await run(name,[process.execPath,join('tests',file)]))
 console.log(results.every(Boolean)?'모두 통과':'실패한 검사가 있습니다');process.exit(results.every(Boolean)?0:1)

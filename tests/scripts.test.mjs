@@ -287,6 +287,8 @@ test('개인정보 모양: 띄어쓰기·긴 줄표·+82·UTF-16', async () => {
   const { findPii, decodeText } = await import('../scripts/pii-check.mjs');
   for (const s of ['010 - 1234 - 5678', '033) 123-4567', '(033) 123-4567', '+82 10-1234-5678', '+82-33-123-4567', '010–1234–5678']) assert.ok(findPii(s).length, s);
   for (const s of ['2026-12-08 10:00~11:30', '12/8 14:00 팀 회의 30명', '예산 1,234,567원', 'C-012 3회기', '주행거리 12345km']) assert.equal(findPii(s).length, 0, s);
+  const types = (s) => findPii(s).map((f) => f.type).join();
+  assert.deepEqual([types('033-123-4567'), types('010-1234-5678'), types('123-45-67890'), types('110-123-456789')], ['전화번호', '휴대전화', '사업자등록번호', '계좌번호']);
   assert.ok(findPii(decodeText(Buffer.from('\ufeff연락처 010-1234-5678', 'utf16le'))).length);
   assert.throws(() => decodeText(Buffer.from([1, 0, 2, 0])), /글 파일/);
 });

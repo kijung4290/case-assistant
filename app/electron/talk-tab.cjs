@@ -23,10 +23,13 @@ function talkWebFile(name) {
 
 /** 외부 AI로 보내기 전 개인정보 모양 검사. 찾으면 거절 이유를 돌려준다 */
 function screenWith(findPii) {
-  return (text) => {
-    const types = [...new Set(findPii(text).map((f) => f.type))];
+  const typesOf = (text) => [...new Set(findPii(text).map((f) => f.type))];
+  const screen = (text) => {
+    const types = typesOf(text);
     return types.length ? `개인정보로 보이는 내용(${types.join(', ')})이 있어 외부 AI로 보내지 않았어요. 지우고 다시 보내 주세요.` : '';
   };
+  screen.types = typesOf; // 파일은 종류에 따라 막거나 사람에게 묻는다
+  return screen;
 }
 
 // 이미 등록한 Tailscale 주소만 자동 연결한다. 첫 등록은 PC의 연결 버튼으로 한다.

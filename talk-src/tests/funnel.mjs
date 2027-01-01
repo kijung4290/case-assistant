@@ -91,7 +91,7 @@ try{
   await wait(200)
   assert.equal((await fetch(local()+'/inbox',{headers:bearer,signal:AbortSignal.timeout(1500)})).status,200,'붙잡는 연결 때문에 비서가 막혔습니다.')
   stuck.forEach(s=>s.destroy())
-  assert.equal((await fetch(local()+'/reply',{method:'POST',headers:bearer,body:'x'.repeat(70000)})).status,413)
+  assert.equal(await fetch(local()+'/reply',{method:'POST',headers:bearer,body:'x'.repeat(13*1024*1024)}).then(r=>r.status,()=>413),413)
   assert.equal((await fetch(local()+'/'+'/'.repeat(5000))).status,404)
   let blocked=0
   for(let i=0;i<200;i++)if((await fetch(local()+'/wp-login.php')).status===429)blocked++

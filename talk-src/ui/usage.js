@@ -6,6 +6,18 @@ export async function mountGuides(phone=false,office=false){
       {target:'@message',event:'input',text:'메시지를 입력하세요. 예를 들어 ‘그룹은 어떻게 만드나요?’라고 적어 보세요.'},
       {target:'@send',text:'보내기 버튼을 누르면 질문과 답변이 실제로 저장돼요.',until:'@sent'}
     ]},
+    {title:'파일 보내고 일 맡기기',keywords:['파일','첨부','엑셀','한글','문서','사진','업로드'],steps:[
+      {target:'@agents',text:'에이전트 탭을 누르세요.'},
+      {target:'@agent',text:'파일을 맡길 AI를 누르세요. 그 AI와의 대화방이 열려요.'},
+      {target:'@message',event:'input',text:'할 일을 적으세요. 예를 들어 ‘합계를 더해서 엑셀로 만들어 줘’라고 적어 보세요.'},
+      {target:'@attach',text:'클립을 누르면 파일 고르는 창이 열려요. 끌어다 놓거나 붙여 넣어도 돼요. 고른 뒤 보내면 답장에 결과 파일이 붙어요. 지금은 창에서 취소를 눌러도 괜찮아요.'}
+    ]},
+    {title:'피클·뮤즈에 일정·메일 일 시키기',keywords:['커넥터','일정','메일','캘린더','드라이브','피클','뮤즈'],steps:[
+      {target:'@agents',text:'에이전트 탭을 누르세요.'},
+      {target:'@offline',text:'박주임 도우미를 누르세요.'},
+      {target:'@message',event:'input',text:'‘비서에게 일정 맡기는 방법’이라고 적어 보세요. 피클이나 뮤즈에 연결해 둔 앱을 비서톡에서도 쓸 수 있어요.'},
+      {target:'@send',text:'보내기를 누르면 방법을 알려 드려요. 메일 보내기나 지우기는 비서가 먼저 물어봐요.',until:'@sent'}
+    ]},
     {title:'대화 내용 검색하기',keywords:['검색','찾기'],steps:[
       {target:'@chats',text:'대화 탭을 누르세요.'},
       {target:'@room',text:'검색할 대화방을 고르세요.'},

@@ -1,12 +1,12 @@
 import { Search, MessagesSquare, Bot, CircleHelp, Moon, Sun, Settings, SquarePen, ChevronLeft, PanelRight,
   X, SendHorizontal, Pin, PinOff, Check, CheckCheck, Plus, Users, LockKeyhole, ArrowRight, RefreshCw, Copy,
   Reply, Download, StopCircle, MessageCircle, Monitor, FolderOpen, Database, Plug, EyeOff, Eye, TriangleAlert, Pencil,
-  ChevronRight, UserRound, FileText, ArrowUp, ArrowDown, ShieldCheck, CircleCheck, BookOpen, Laptop, Smartphone, Trash2 } from 'lucide'
+  ChevronRight, UserRound, FileText, ArrowUp, ArrowDown, ShieldCheck, CircleCheck, BookOpen, Laptop, Smartphone, Trash2, Paperclip, Image } from 'lucide'
 
 const icons={Search,MessagesSquare,Bot,CircleHelp,Moon,Sun,Settings,SquarePen,ChevronLeft,PanelRight,
   X,SendHorizontal,Pin,PinOff,Check,CheckCheck,Plus,Users,LockKeyhole,ArrowRight,RefreshCw,Copy,Reply,Download,
   StopCircle,MessageCircle,Monitor,FolderOpen,Database,Plug,EyeOff,Eye,TriangleAlert,Pencil,ChevronRight,UserRound,
-  FileText,ArrowUp,ArrowDown,ShieldCheck,CircleCheck,BookOpen,Laptop,Smartphone,Trash2}
+  FileText,ArrowUp,ArrowDown,ShieldCheck,CircleCheck,BookOpen,Laptop,Smartphone,Trash2,Paperclip,Image}
 export function icon(name,size=19) {
   const children=icons[name][2].map(([tag,attrs])=>'<'+tag+' '+Object.entries(attrs).map(([k,v])=>k+'="'+v+'"').join(' ')+'/>').join('')
   return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${children}</svg>`
