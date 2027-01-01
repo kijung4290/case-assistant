@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {deflateRawSync} from 'node:zlib'
 import {openTalk} from '../.build/service.mjs'
+import {deck,outline} from '../slides.mjs'
 import {build,cleanName,decode,extract,judge,openable,split,workbook} from '../files.mjs'
 const tmp=join(tmpdir(),'office-talk-tests');mkdirSync(tmp,{recursive:true})
 const folder=mkdtempSync(join(tmp,'files-')),b64=s=>Buffer.from(s).toString('base64')
@@ -39,12 +40,19 @@ assert.deepEqual(split('정리했어요.\n\n<<<FILE: 결과.csv\n가,나\n1,2\nF
 for(const s of ['<<<표.csv\n1\n>>>','<<<파일: 표.csv\n1\n파일>>> ','  <<< FILE:표.csv\r\n1\r\nFILE>>>'])assert.deepEqual(split(s).made,[{name:'표.csv',text:'1'}],s)
 assert.equal(split('a <<< b\n>>> c').made.length,0);assert.deepEqual(split('<<<FILE: 파일 목록.csv\n1\nFILE>>>\n<<<FILE: b.md\n2\nFILE>>>').made.map(f=>f.name),['파일 목록.csv','b.md'])
 assert.equal((await build('표.csv','```csv\n가,나\n```')).data.toString(),'\ufeff가,나');assert.equal((await build('실행.exe','MZ')).name,'실행.md');assert(!openable('a.html')&&openable('a.hwpx'))
+// 발표자료: 표지, 장 나누기, 표, 번호, 넘치면 다음 장
+const plan=outline('# 사업 안내\n2027. 1.\n\n## 첫 장\n- **가** 나\n  - 다\n1. 하나\n\n## 표\n| a | b |\n|---|---|\n| 1 | <2> |\n---\n### 셋째\n글')
+assert.deepEqual(plan.map(s=>[s.title,s.cover,s.items.length]),[['사업 안내',true,1],['첫 장',false,3],['표',false,1],['셋째',false,1]]);assert.equal(plan[0].items[0].text,'2027. 1.');assert.equal(plan[1].items[2].no,1);assert.deepEqual(plan[2].items[0].table,[['a','b'],['1','<2>']])
+const ppt=await build('안내.pptx','# 제목\n## 길다\n'+'- 아주 긴 글머리 내용이 한 줄을 넘어가도록 길게 적은 문장입니다. 그래서 여러 장으로 나뉘어야 합니다.\n'.repeat(20)+'## 표\n|가|나|\n|--|--|\n'+'|1|&2|\n'.repeat(25));assert.equal(ppt.name,'안내.pptx')
+const shown=(await extract('a.pptx',ppt.data)).text;assert(shown.includes('길다 (이어서)')&&shown.includes('표 (이어서)')&&shown.includes('&2'));assert.equal((shown.match(/아주 긴 글머리/g)||[]).length,20);assert.equal((shown.match(/&2/g)||[]).length,25)
+assert.equal(deck('').filter(([n])=>/slide\d+\.xml$/.test(n)).length,1)
 console.log('통과 · 글 꺼내기(엑셀·워드·옛 한글 글자), 머리말 속 번호 찾기, 이름 정리, 결과 파일 만들기')
 
 // ── 대화 ──
 let origin,answer='확인했어요.',seen=[]
 const fixed={endpoint:'https://pc.test.ts.net:10000',connect({origin:o,onReady}){origin=o;const t=setTimeout(onReady,1);return {close:async()=>clearTimeout(t)}}}
 const open=()=>openTalk({folder,port:0,screen,gatewayOptions:{fixed},runner:async(_p,key,cwd,prompt,_s,more)=>{seen.push({key,prompt,cwd,files:more.images.length?readdirSync(cwd):[],...more});return typeof answer==='function'?answer(key):answer}})
+const stored=()=>readdirSync(join(folder,'파일'))
 let talk=await open()
 const api=(a,p)=>talk.request(a,p),idle=async()=>{for(let i=0;i<300&&talk.busy();i++)await wait(20);assert(!talk.busy())}
 const add=(id,name,data)=>api('file-add',{id,name,data:Buffer.isBuffer(data)?data.toString('base64'):b64(data)})
@@ -100,7 +108,7 @@ try{
   const rpc=async(key,method,params)=>(await (await fetch(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})})).json()).result
   const tool=async(key,name,args={})=>{const r=await rpc(key,'tools/call',{name,arguments:args});let v=r.content[0];if(v.type==='text')try{v=JSON.parse(v.text)}catch{v=v.text};return {value:v,error:r.isError}}
   const muse=await join1('muse','뮤즈'),pickle=await join1('pickle','피클')
-  assert.deepEqual((await rpc(muse.key,'tools/list')).tools.map(t=>t.name),['check_inbox','get_file','send_reply'])
+  assert.deepEqual((await rpc(muse.key,'tools/list')).tools.map(t=>t.name),['check_inbox','get_file','get_upload_link','send_reply'])
   const both=await api('start',{members:[muse.id,pickle.id],title:'비서 둘'}),all={approved:[muse.id,pickle.id]}
   const long='가'.repeat(50000),big=await add(both,'긴 글.txt',long),photo=await add(both,'사진.png',png)
   await api('send',{id:both,text:'내일 일정 확인하고 이 파일도 정리해 줘',files:[big.id,photo.id],filesChecked:true,target:muse.id,...all})
@@ -120,19 +128,38 @@ try{
   for(const files of ['x',[{}],[{name:'a.txt'}],Array(6).fill({name:'a.txt',text:'x'})])assert.equal((await tool(muse.key,'send_reply',{id:q.id,text:'x',files})).error,true)
   assert.equal((await tool(muse.key,'send_reply',{id:q.id,text:'',files:[{name:'../../일정.xlsx',text:'시간,일정\n10:00,회의'},{name:'메모.txt',base64:b64('글')}]})).error,false)
   const got=(await history(both)).at(-1);assert.equal(got.content,'파일을 보냈어요.');assert.deepEqual(got.files.map(f=>f.name),['일정.xlsx','메모.txt'])
+  // 커넥터만 쓰는 비서는 일회용 주소로 실제 파일을 올린다. 답장하면 저절로 붙는다
+  assert.match(inbox.note,/비서톡에서는 할 수 없다거나/);assert.match(inbox.note,/깃허브/);assert.match(inbox.note,/get_upload_link/);assert(!inbox.note.includes('POST BASE'))
+  await api('send',{id:both,text:'PPT로 만들어 줘',target:muse.id,...all});const [want]=(await tool(muse.key,'check_inbox')).value.items
+  for(const args of [{id:q.id,name:'a.pptx'},{id:want.id,name:'이름만'},{id:want.id}])assert.equal((await tool(muse.key,'get_upload_link',args)).error,true)
+  const up=(await tool(muse.key,'get_upload_link',{id:want.id,name:'발표.pptx'})).value;assert.match(up.url,/^https:\/\/pc\.test\.ts\.net:10000\/up\/[\w-]{32}$/)
+  const put=(url,body,headers={})=>fetch(url.replace(fixed.endpoint,origin),{method:'POST',body,headers});assert.equal((await put(up.url,ppt.data)).status,200);assert.equal((await put(up.url,ppt.data)).status,404,'일회용 주소를 두 번 썼습니다.')
+  assert.equal((await history(both)).filter(m=>m.files?.some(f=>f.name==='발표.pptx')).length,0);assert.equal((await tool(muse.key,'send_reply',{id:want.id,text:''})).error,false)
+  const shownBack=(await history(both)).at(-1);assert.equal(shownBack.content,'파일을 보냈어요.');assert.equal(shownBack.files[0].name,'발표.pptx');assert.deepEqual(Buffer.from((await api('file-read',{file:shownBack.files[0].id})).data,'base64'),ppt.data)
+  // 파일을 만들 수 없는 비서가 글로 적어 줘도 앱이 PPT로 만든다
+  await api('send',{id:both,text:'다시',target:muse.id,...all});await tool(muse.key,'send_reply',{id:(await tool(muse.key,'check_inbox')).value.items[0].id,text:'여기요',files:[{name:'안내.pptx',text:'# 안내\n## 하나\n- 둘'}]});assert.match((await extract('a.pptx',Buffer.from((await api('file-read',{file:(await history(both)).at(-1).files[0].id})).data,'base64'))).text,/하나/)
   // HTTP로 답하는 비서
   await api('send',{id:both,text:'피클 차례',target:pickle.id,...all});const item=(await (await get('/inbox',pickle.key)).json())
-  assert.match(item.note,/커넥터와 도구/);assert.match(await (await get('/guide')).text(),/files\/<파일 id>/)
+  assert.match(item.note,/커넥터와 도구/);assert.match(item.note,/POST BASE\/files\?for=/);assert(!item.note.includes('get_upload_link'))
+  // 만든 파일을 그대로 올리기: 자기 질문에만, 형식이 맞을 때만, 양식으로 감싸 보내도 받는다
+  const mineOnly=(id,name,body,key=pickle.key,headers={})=>fetch(origin+'/files?for='+id+'&name='+encodeURIComponent(name),{method:'POST',body,headers:{...(key?{authorization:'Bearer '+key}:{}),...headers}}),ask=item.items[0].id
+  assert.equal((await mineOnly(ask,'a.pptx',ppt.data,'')).status,401);assert.equal((await mineOnly(ask,'a.pptx',ppt.data,muse.key)).status,404);assert.equal((await mineOnly(want.id,'a.pptx',ppt.data)).status,404)
+  const refused=await mineOnly(ask,'설치.exe','MZ');assert.equal(refused.status,400);assert.match((await refused.json()).message,/이 형식은/);assert.equal((await mineOnly(ask,'가짜.pptx','hello')).status,400)
+  assert.equal((await mineOnly(ask,'피클 발표.pptx',ppt.data,pickle.key,{'content-type':'application/octet-stream'})).status,200)
+  const form=new FormData();form.append('file',new Blob([ppt.data]),'form.pptx');assert.equal((await fetch(origin+'/files?for='+ask,{method:'POST',body:form,headers:{authorization:'Bearer '+pickle.key}})).status,200)
+  await assert.rejects(api('send',{id:both,text:'x',files:[stored().find(d=>/^file_[a-f0-9]{32}$/.test(d)&&existsSync(join(folder,'파일',d,'피클 발표.pptx')))],...all}),/찾지 못/)
+assert.match(await (await get('/guide')).text(),/files\/<파일 id>/)
   const sent=await fetch(origin+'/reply',{method:'POST',headers:{authorization:'Bearer '+pickle.key},body:JSON.stringify({id:item.items[0].id,text:'여기 있어요',files:[{name:'결과.md',text:'# 결과'}]})});assert.equal(sent.status,200)
-  assert.equal((await history(both)).at(-1).files[0].name,'결과.md')
+  assert.deepEqual((await history(both)).at(-1).files.map(f=>f.name).sort(),['form.pptx','결과.md','피클 발표.pptx'])
+  assert.equal((await mineOnly(ask,'늦은.pptx',ppt.data)).status,404) // 이미 답한 질문
   console.log('통과 · 비서가 자기 질문의 파일만 읽음, 긴 글 나눠 받기, 결과 파일 돌려주기, 커넥터로 일하는 안내')
 
   // 지우기와 다시 켜기
-  const stored=()=>readdirSync(join(folder,'파일')),mine=(await history(room)).flatMap(m=>m.files||[]).map(f=>f.id);assert(mine.every(id=>stored().includes(id)))
+  const mine=(await history(room)).flatMap(m=>m.files||[]).map(f=>f.id);assert(mine.every(id=>stored().includes(id)))
   await api('delete-room',{id:room});assert(!stored().some(d=>mine.some(id=>d.startsWith(id))),'대화방을 지웠는데 파일이 남았습니다.')
   const draft=await add(both,'보내지 않은 글.txt','x');mkdirSync(join(folder,'작업/남은것'),{recursive:true});writeFileSync(join(folder,'작업/남은것/image-1.png'),'x')
-  talk.close();talk=await open();assert(!stored().some(d=>d.startsWith(draft.id)));assert(!existsSync(join(folder,'작업')));assert.equal((await history(both)).at(-1).files[0].name,'결과.md')
-  const kept=talk.file((await history(both)).at(-1).files[0].id);assert.equal(readFileSync(kept.path,'utf8'),'# 결과')
+  talk.close();talk=await open();assert(!stored().some(d=>d.startsWith(draft.id)));assert(!existsSync(join(folder,'작업')));const last=(await history(both)).at(-1).files;assert.equal(last.length,3)
+  const kept=talk.file(last.find(f=>f.name==='결과.md').id);assert.equal(readFileSync(kept.path,'utf8'),'# 결과')
   console.log('통과 · 대화방을 지우면 파일도 지움, 보내지 않은 파일은 다시 켤 때 정리, 보낸 파일은 유지')
 }finally{talk.close()}
 process.exit(0)

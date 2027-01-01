@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmdirSyn
 import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib'
+import { deck } from './slides.mjs'
 
 const MB=1024*1024
 export const limits={one:20*MB,count:5,total:40*MB,text:400000,prompt:100000}
@@ -211,6 +212,7 @@ export async function build(name,text,originals=[]){
   const e=ext(name),note=[]
   text=String(text).replace(/^```[^\n]*\n([\s\S]*?)\n```\s*$/,'$1')
   if(e==='xlsx')return {name,data:workbook(text),note}
+  if(e==='pptx')return {name,data:zip(deck(text)),note}
   if(e==='hwpx'||e==='hwp'){
     const source=originals.filter(o=>/^hwpx?$/.test(ext(o.name))&&name.startsWith(stem(o.name))).sort((a,b)=>b.name.length-a.name.length)[0]
     const made=await inTemp(async dir=>{
@@ -245,7 +247,7 @@ export const howto=`사용자가 파일로 달라고 하거나 첨부한 파일�
 (파일 내용 전체)
 FILE>>>
 첫 줄에는 FILE: 뒤에 실제 이름과 확장자를 적고, 마지막 줄은 FILE>>> 그대로 적으세요.
-쓸 수 있는 형식: 글(.txt .md .html), 표(.csv), 엑셀(.xlsx, 내용은 쉼표로 나눈 표), 한글(.hwpx, 내용은 마크다운). 첨부한 한글 문서를 고칠 때는 받은 글 전체에서 바꿀 곳만 바꾸고, 이름은 '원래이름_수정.hwpx'로 적으면 원래 서식을 살립니다. 답변에는 무엇을 했는지 짧게 적으세요.`
+쓸 수 있는 형식: 글(.txt .md .html), 표(.csv), 엑셀(.xlsx, 내용은 쉼표로 나눈 표), 파워포인트(.pptx, 내용은 마크다운: '# 제목'은 표지, '## 제목'마다 한 장, 장마다 짧은 글머리 3~6개나 표 하나), 한글(.hwpx, 내용은 마크다운). 첨부한 한글 문서를 고칠 때는 받은 글 전체에서 바꿀 곳만 바꾸고, 이름은 '원래이름_수정.hwpx'로 적으면 원래 서식을 살립니다. 답변에는 무엇을 했는지 짧게 적으세요.`
 
 // ── 보관 ───────────────────────────────────────────────────
 export function fileStore({folder,sql,find}){
@@ -254,6 +256,8 @@ export function fileStore({folder,sql,find}){
   sql.exec(`CREATE TABLE IF NOT EXISTS talk_files(id TEXT PRIMARY KEY, thread TEXT NOT NULL, message TEXT, sender TEXT NOT NULL, name TEXT NOT NULL,
     size INTEGER NOT NULL, state TEXT NOT NULL, why TEXT NOT NULL DEFAULT '', cleared INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, place INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS talk_files_message ON talk_files(message);`)
+  // question: 비서가 답장보다 먼저 올린 파일이 어느 질문의 것인지
+  if(!sql.prepare('PRAGMA table_info(talk_files)').all().some(c=>c.name==='question'))sql.exec('ALTER TABLE talk_files ADD COLUMN question TEXT')
   const row=id=>typeof id==='string'&&/^file_[a-f0-9]{32}$/.test(id)?sql.prepare('SELECT * FROM talk_files WHERE id=?').get(id):undefined
   const path=f=>join(root,f.id,f.name),note=f=>join(root,f.id+'.txt')
   const show=f=>({id:f.id,name:f.name,size:f.size,kind:kindOf(f.name),state:f.state,why:f.why})
@@ -261,14 +265,14 @@ export function fileStore({folder,sql,find}){
   // 보내지 않고 남은 파일과, 기록에 없는 폴더는 켤 때 지운다.
   erase(sql.prepare('SELECT * FROM talk_files WHERE message IS NULL').all())
   for(const d of readdirSync(root)){const id=d.replace(/\.txt$/,'');if(/^file_[a-f0-9]{32}$/.test(id)&&!row(id)){if(d===id)wipe(join(root,d));else try{unlinkSync(join(root,d))}catch{}}}
-  async function keep({thread,message=null,sender,name,data}){
+  async function keep({thread,message=null,sender,name,data,question=null}){
     name=sound(name,data)
     const body=await extract(name,data),{state,why}=judge(name,{...body,all:body.all+'\n'+stem(name)},find)
     const f={id:'file_'+randomBytes(16).toString('hex'),thread,message,sender,name,size:data.length,state,why}
     mkdirSync(join(root,f.id))
     writeFileSync(path(f),data)
     if(body.text!==null)writeFileSync(note(f),body.text.slice(0,limits.text))
-    sql.prepare('INSERT INTO talk_files(id,thread,message,sender,name,size,state,why,cleared,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(f.id,thread,message,sender,name,f.size,state,why,state==='clean'?1:0,new Date().toISOString())
+    sql.prepare('INSERT INTO talk_files(id,thread,message,sender,name,size,state,why,cleared,created_at,question) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(f.id,thread,message,sender,name,f.size,state,why,state==='clean'?1:0,new Date().toISOString(),question)
     return show(f)
   }
   return {
@@ -278,13 +282,16 @@ export function fileStore({folder,sql,find}){
     ready(ids,thread,confirmed){
       check(Array.isArray(ids)&&ids.length<=limits.count&&new Set(ids).size===ids.length,'파일은 한 번에 '+limits.count+'개까지 보낼 수 있어요.')
       const list=ids.map(row)
-      check(list.every(f=>f&&!f.message&&f.thread===thread),'첨부한 파일을 찾지 못했어요. 다시 첨부해 주세요.')
+      check(list.every(f=>f&&!f.message&&!f.question&&f.thread===thread),'첨부한 파일을 찾지 못했어요. 다시 첨부해 주세요.')
       check(list.reduce((n,f)=>n+f.size,0)<=limits.total,'한 번에 모두 합해 40MB까지 보낼 수 있어요.')
-      for(const f of list)check(f.state!=='block',f.name+': '+f.why)
+      for(const f of list)check(f.state!=='block',f.why+' ('+f.name+')')
       check(confirmed===true||list.every(f=>f.state==='clean'),'첨부한 파일의 개인정보를 먼저 확인해 주세요.')
       return list
     },
     attach(list,message){list.forEach((f,i)=>sql.prepare('UPDATE talk_files SET message=?,cleared=1,place=? WHERE id=?').run(message,i,f.id))},
+    /** 비서가 이 질문에 먼저 올려 둔 파일. 답장하면 그 답장에 붙는다. */
+    waiting:(sender,question)=>sql.prepare('SELECT * FROM talk_files WHERE sender=? AND question=? AND message IS NULL ORDER BY rowid').all(sender,question),
+    settle(list,message){list.forEach((f,i)=>sql.prepare('UPDATE talk_files SET message=?,place=? WHERE id=?').run(message,i,f.id))},
     of:message=>sql.prepare('SELECT * FROM talk_files WHERE message=? ORDER BY place,rowid').all(message),
     text(f){try{return readFileSync(note(f),'utf8')}catch{return null}},
     data:f=>readFileSync(path(f)),

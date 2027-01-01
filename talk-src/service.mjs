@@ -171,6 +171,16 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
         WHERE m.id=? AND m.sender_id=? AND d.recipient_id=? AND m.seq>a.since`).get(f.message,me,who)
       return mine?{name:f.name,type:typeOf(f.name),kind:kindOf(f.name),text:store.text(f),data:()=>store.data(f)}:null
     },
+    kind:who=>guests.get(who),
+    held:(who,id)=>store.waiting(who,id).length,
+    /** 비서가 만든 파일을 답장보다 먼저 올린다. 아직 답하지 않은 자기 질문에만. */
+    upload:async(who,id,name,data)=>{
+      const m=sql.prepare(`SELECT m.thread_id FROM messages m JOIN deliveries d ON d.message_seq=m.seq JOIN talk_assistants a ON a.principal=d.recipient_id
+        WHERE m.id=? AND m.sender_id=? AND d.recipient_id=? AND m.seq>a.since AND d.acked_at IS NULL`).get(id,me,who)
+      if(!m||!active(who))return null
+      check(store.waiting(who,id).length<5,'파일은 답장 하나에 5개까지예요.')
+      return store.keep({thread:m.thread_id,sender:who,name,data,question:id})
+    },
     deliver:async (who,id,text,files=[])=>{
       const m=sql.prepare(`SELECT m.thread_id,d.acked_at FROM messages m JOIN deliveries d ON d.message_seq=m.seq
         JOIN talk_assistants a ON a.principal=d.recipient_id WHERE m.id=? AND m.sender_id=? AND d.recipient_id=? AND m.seq>a.since`).get(id,me,who)
@@ -184,7 +194,9 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
           const made=f.data?{name:f.name,data:f.data,note:[]}:await build(f.name,f.text,originals)
           ready.push({name:sound(made.name,made.data),data:made.data});notes.push(...made.note)
         }
+        const waiting=store.waiting(who,id)
         const {message}=await call(who,'/messages',{thread_id:m.thread_id,type:'text',content:text||'파일을 보냈어요.',reply_to:id})
+        store.settle(waiting,message.id)
         for(const f of ready)await store.keep({thread:m.thread_id,message:message.id,sender:who,...f})
       }
       if(!m.acked_at)await call(who,'/messages/'+id+'/ack',{})

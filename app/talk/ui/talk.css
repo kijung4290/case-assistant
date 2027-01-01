@@ -328,6 +328,8 @@ body.pj #write.dropping #composer{box-shadow:inset 3px 4px 7px var(--inner-shade
 .checks li{display:grid;gap:2px;padding:10px 13px;border-radius:13px;background:var(--surface-sub)}
 .checks span{font-size:14px;color:var(--ink-secondary)}
 @media(max-width:720px){#composer button[data-guide=attach]{margin-left:-6px;padding:9px}.docs{width:300px}.doc .minor svg{display:none}}
+.link{display:inline;padding:0;border-radius:4px;font:inherit;text-align:left;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:3px;color:var(--clay-blue-text)}
+.address{padding:11px 14px;border-radius:13px;background:var(--surface-sub);overflow-wrap:anywhere}
 
 /* 비서실 휴대폰 화면의 탭 */
 .office-tabs{position:fixed;z-index:9;inset:0 0 auto 0;height:calc(48px + env(safe-area-inset-top));padding:calc(6px + env(safe-area-inset-top)) 12px 4px;display:flex;gap:6px;background:var(--bg-canvas)}

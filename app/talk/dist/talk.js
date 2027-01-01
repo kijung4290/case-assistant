@@ -6550,7 +6550,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     const desc = disabled ? disabled + " 연결을 확인해 주세요." : !online ? "연결된 프로그램이 받은 편지함에서 메시지를 확인할 수 있어요." : list.length > 1 ? "모두에게 보내면 표시된 순서대로 답해요.<br>한 명만 지정해도 대화 내용은 그룹에 공유돼요." : "이 PC에서 로그인한 계정으로 답해요.<br>질문과 최근 대화가 해당 AI 서비스로 전송돼요.";
     return `<div class="welcome"><div class="ensemble">${list.slice(0, 4).map((p) => face(p, "big")).join("")}</div>
     <h2>${escape(title(t))}</h2><p>${desc}</p>${disabled ? button("agents", "에이전트 확인", "Bot", "btn btn-weak") : ""}
-    ${online && !disabled ? '<div class="prompts">' + (list.every((p) => p.assistant) ? promptBtn("job0", "오늘 일정 보기", "icon-approve") + promptBtn("job1", "받은 메일 요약", "icon-document") : promptBtn("idea0", "아이디어 모으기", "icon-idea") + promptBtn("idea2", "내용 요약하기", "icon-document")) + promptBtn("ask-file", "파일 맡기기", "icon-folder") + "</div>" : ""}</div>`;
+    ${online && !disabled ? '<div class="prompts">' + (list.every((p) => p.assistant) ? promptBtn("job0", "오늘 일정 보기", "icon-approve") + promptBtn("job1", "받은 메일 요약", "icon-document") : promptBtn("idea0", "아이디어 모으기", "icon-idea") + promptBtn("idea2", "내용 요약하기", "icon-document")) + promptBtn("job2", "PPT 만들기", "icon-people") + promptBtn("ask-file", "파일 맡기기", "icon-folder") + "</div>" : ""}</div>`;
   }
   var promptBtn = (key, name, img) => button(key, image(img) + name, "", "btn btn-secondary prompt");
   var marked = new F({ breaks: true, renderer: {
@@ -6610,10 +6610,21 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       renderFiles();
     }));
   }
+  var linked = (html2) => html2.replace(/https:\/\/[^\s<>"'()\[\]가-힣]+/g, (found) => {
+    const url = found.replace(/(?:[.,;:!?]|&(?:gt|lt|quot|#39);.*)+$/, "");
+    return `<button type="button" class="link" data-guide="open-link" data-url="${url}">${url}</button>` + found.slice(url.length);
+  });
+  function openLink(url) {
+    modal("이 주소를 열까요?", '<p class="address">' + escape(url) + "</p>" + hint("인터넷 브라우저에서 열려요. 아는 주소인지 확인하세요."), confirmBtn("link-ok", "열기", "ArrowRight"), async () => {
+      if (phone) window.open(url, "_blank", "noopener");
+      else await api("open-link", { url });
+      closeModal();
+    });
+  }
   function body(m) {
-    if (m.sender_id === state.me || person(m.sender_id).code === "api" || person(m.sender_id).assistant) return '<div class="text">' + escape(m.content) + "</div>";
+    if (m.sender_id === state.me || person(m.sender_id).code === "api" || person(m.sender_id).assistant) return '<div class="text">' + (m.sender_id === state.me ? escape(m.content) : linked(escape(m.content))) + "</div>";
     const html2 = marked.parse(m.content);
-    return purify_default.sanitize(html2, { ALLOWED_TAGS: ["p", "br", "strong", "em", "pre", "code", "ul", "ol", "li", "blockquote", "h1", "h2", "h3", "h4", "hr", "table", "tbody", "thead", "th", "td", "tr", "del"], ALLOWED_ATTR: [], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false });
+    return linked(purify_default.sanitize(html2, { ALLOWED_TAGS: ["p", "br", "strong", "em", "pre", "code", "ul", "ol", "li", "blockquote", "h1", "h2", "h3", "h4", "hr", "table", "tbody", "thead", "th", "td", "tr", "del"], ALLOWED_ATTR: [], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false }));
   }
   function renderStream(scroll = false) {
     const top = stream.scrollTop;
@@ -7274,7 +7285,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       await send();
     }
     if (key.startsWith("job")) {
-      field.value = ["오늘과 내일 일정을 알려 줘.", "오늘 받은 메일 중 답장이 필요한 것만 골라 요약해 줘."][Number(key.slice(-1))];
+      field.value = ["오늘과 내일 일정을 알려 줘.", "오늘 받은 메일 중 답장이 필요한 것만 골라 요약해 줘.", "다음 내용으로 발표자료(PPT)를 만들어 줘.\n"][Number(key.slice(-1))];
       field.focus();
       fit();
     }
@@ -7289,6 +7300,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     if (key === "file-open") await api("file-open", { file: b.closest("[data-file]").dataset.file });
     if (key === "file-save" && await api("file-save", { file: b.closest("[data-file]").dataset.file })) notice("파일을 저장했어요.");
     if (key === "file-get") await download(b);
+    if (key === "open-link") openLink(b.dataset.url);
     if (key.startsWith("idea")) {
       field.value = ["다음 주제에 대한 아이디어를 3개 제안해 주세요.\n", "다음 코드의 오류와 개선할 점을 알려 주세요.\n", "다음 내용을 세 문장으로 요약해 주세요.\n"][Number(key.slice(-1))];
       field.focus();

@@ -39,7 +39,7 @@ try{
   const [hello]=await Promise.all([rpc(mcp,'initialize',{protocolVersion:'2025-06-18'}),rpc(mcp,'tools/list')])
   assert.equal(hello.status,200);assert.equal(hello.body.result.protocolVersion,'2025-06-18');assert.match(hello.body.result.instructions,/check_inbox[\s\S]*비서톡 화면만/)
   assert.equal((await post(mcp,{jsonrpc:'2.0',method:'notifications/initialized'})).status,202)
-  assert.deepEqual((await rpc(mcp,'tools/list')).body.result.tools.map(t=>t.name),['check_inbox','get_file','send_reply'])
+  assert.deepEqual((await rpc(mcp,'tools/list')).body.result.tools.map(t=>t.name),['check_inbox','get_file','get_upload_link','send_reply'])
   assert.equal((await fetch(local(mcp))).status,405)
   assert.equal((await rpc(url+'/mcp','ping',{})).status,401)
   assert.deepEqual((await post(url+'/mcp',{jsonrpc:'2.0',id:3,method:'ping'},{authorization:'Bearer '+secret})).body.result,{})

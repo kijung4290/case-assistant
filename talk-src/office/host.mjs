@@ -42,6 +42,12 @@ export async function openHost({profile,version,parent,emit,screen,fixed=null,de
       if(await shell.openPath(folder))throw Error('저장 폴더를 열지 못했어요.')
       return true
     }
+    if(action==='open-link'){
+      const url=URL.parse(String(params.url||''))
+      if(url?.protocol!=='https:'||url.username||url.password)throw Error('열 수 있는 주소는 https뿐이에요.')
+      await shell.openExternal(url.href)
+      return true
+    }
     if(action==='file-open'){
       const file=talk.file(params.file)
       if(!openable(file.name))throw Error('이 형식은 안전을 위해 바로 열지 않아요. 저장한 뒤 여세요.')
