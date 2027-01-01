@@ -186,7 +186,7 @@ test('MCP 서버: 도구 목록, 승인 전달, 앱 연결이 끊기면 거절(f
       while ((i = buf.indexOf('\n')) >= 0) {
         out.push(JSON.parse(buf.slice(0, i)));
         buf = buf.slice(i + 1);
-        if (out.length === messages.filter((m) => m.id !== undefined).length) { child.kill(); resolve(out); }
+        if (out.length === messages.filter((m) => m.id !== undefined).length) { child.kill(); resolve(out.sort((a, b) => a.id - b.id)); } // 답은 끝난 순서대로 오므로 번호로 맞춘다
       }
     });
     for (const m of messages) child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
