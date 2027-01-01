@@ -46,7 +46,7 @@ try{
   await shot('team-new');await click('team-create');await page.locator('#room h2',{hasText:'기획팀'}).waitFor()
   assert.match(await page.locator('#room small').innerText(),/팀 · .*검토하기/)
   await el('message').fill('행사 이름을 정하자');await click('send')
-  assert.match(await page.locator('dialog').innerText(),/앞선 팀 대화/);await click('approve');await page.locator('article.mine').first().waitFor()
+  assert.match(await page.locator('dialog').innerText(),/최근 대화\(최대 12개\)와 파일도/);await click('approve');await page.locator('article.mine').first().waitFor()
   await page.locator('.late',{hasText:'클로드 듀엣'}).waitFor();await shot('late');await click('call-assistants');await el('copy-call-talk').waitFor();await shot('call');await click('close')
   assert.equal(await page.evaluate(()=>navigator.permissions.query({name:'clipboard-write'}).then(s=>s.state)),'granted')
   const {items:[q]}=JSON.parse((await mcp(duet,'tools/call',{name:'check_inbox',arguments:{}})).result.content[0].text);assert.equal(q.team.role,'검토하기')

@@ -335,7 +335,7 @@ async function send() {
   const sharing=!!t.team?.share&&ai.some(p=>p.assistant)&&!sharedTeams.has(t.id)
   if(sharing||ai.some(p=>!approved.has(p.id))){
     return modal('AI에게 보낼까요?',`<div class="ensemble">${ai.map(p=>face(p)).join('')}</div>
-      ${ai.some(p=>p.assistant)?'<p>'+ai.filter(p=>p.assistant).map(p=>esc(p.name)).join(', ')+' 비서에게는 '+carrier('를')+' 통해 이번 질문을 보내요. '+(t.team?.share?'이 팀에서는 앞선 팀 대화(최대 8개)도 함께 전달해요.':'이전 기록은 전달하지 않아요.')+' 비서가 수신함을 확인해야 답변이 와요.'+(attached.length?' 붙인 파일 '+attached.length+'개도 함께 전달해요.':'')+'</p><p>비서는 그 앱에 연결해 둔 일정·메일 같은 커넥터로 일할 수 있어요. 메일 보내기나 지우기는 먼저 물어보게 해요.</p>':''}
+      ${ai.some(p=>p.assistant)?'<p>'+ai.filter(p=>p.assistant).map(p=>esc(p.name)).join(', ')+' 비서에게는 '+carrier('를')+' 통해 이번 질문을 보내요. '+(t.team&&!t.team.share?'이 방에서 내가 한 말과 그 비서의 답도 함께 전달해요.':'이어서 답할 수 있게 이 방의 최근 대화(최대 12개)와 파일도 함께 전달해요.')+' 비서가 수신함을 확인해야 답변이 와요.'+(attached.length?' 붙인 파일 '+attached.length+'개도 함께 전달해요.':'')+'</p><p>비서는 그 앱에 연결해 둔 일정·메일 같은 커넥터로 일할 수 있어요. 메일 보내기나 지우기는 먼저 물어보게 해요.</p>':''}
       ${ai.some(p=>!p.assistant)?'<p>'+ai.filter(p=>!p.assistant).map(p=>esc(p.name)).join(', ')+' 서비스에 질문과 최근 대화 최대 12개'+(attached.length||rows.some(m=>m.files)?', 최근 파일 최대 5개':'')+'를 보내요. 사용량이나 요금이 발생할 수 있어요.</p>':''}
       <p>이용자의 이름, 연락처, 상담 내용은 보내지 마세요. 앱을 닫을 때까지 선택한 AI에 다시 묻지 않아요.</p>`,
       confirmBtn('approve','확인하고 전송','SendHorizontal'),()=>{ai.forEach(p=>approved.add(p.id));sharedTeams.add(t.id);closeModal();return send()})

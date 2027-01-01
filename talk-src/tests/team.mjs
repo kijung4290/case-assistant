@@ -60,10 +60,10 @@ try{
   assert.match(prompts.at(-1),/팀 이름: 기획팀[\s\S]*역할: 아이디어 내기/)
   const [q]=(await tool(mcp,'check_inbox')).items
   assert.equal(q.text,'행사 이름을 정하자');assert.equal(q.team.name,'기획팀');assert.equal(q.team.role,'검토하기')
-  assert.deepEqual(q.team.recent.map(r=>r.text),['codex 의견']);assert(q.team.members.includes('피클'))
+  assert.equal(q.recent,undefined);assert.deepEqual(q.later.map(r=>[r.name,r.text]),[['Codex','codex 의견']]);assert(q.team.members.includes('피클'))
   assert.equal((await tool(mcp,'send_reply',{id:q.id,text:'듀엣 검토'})).error,false)
   assert.equal((await tool(mcp,'send_reply',{id:'msg_x',text:'x'})).error,true)
-  const [p]=await inbox();assert.deepEqual(p.team.recent.map(r=>r.text),['codex 의견','듀엣 검토']);assert.equal(p.team.role,'자유롭게 의견 내기')
+  const [p]=await inbox();assert.deepEqual(p.later.map(r=>r.text),['codex 의견','듀엣 검토']);assert.equal(p.team.role,'자유롭게 의견 내기')
   // 한 명에게만 보낸 말과 개인정보로 보이는 답은 다른 팀원에게 가지 않는다
   await api('send',{id:team,text:'피클에게만 하는 말',target:pickle,approved});await idle()
   await api('send',{id:team,text:'다음 안건',approved});await idle()
@@ -94,7 +94,10 @@ try{
   console.log('통과 · 대화 모드로 새 질문 바로 받기, 기다리는 비서 표시')
   await api('team-update',{id:team,members:members.map(m=>({...m,role:'정리하기'})),share:false})
   await api('send',{id:team,text:'나누지 않는 질문',approved});await idle()
-  const last=(await tool(mcp,'check_inbox')).items.at(-1);assert.equal(last.team.recent,undefined);assert.equal(last.team.role,'정리하기');assert.match(prompts.at(-1),/대화 기록\n\[\]/)
+  const last=(await tool(mcp,'check_inbox')).items.at(-1);assert.equal(last.team.role,'정리하기')
+  // 함께 보기를 끄면 내 말과 자기 답만 이어 주고, 다른 팀원의 답은 보여 주지 않는다
+  assert(last.recent.some(r=>r.text==='다음 안건'));assert(last.recent.every(r=>r.name==='사용자'||r.name.endsWith('(나)')),JSON.stringify(last.recent));assert.equal(last.later,undefined)
+  assert(prompts.at(-1).includes('codex 의견')&&!prompts.at(-1).includes('듀엣 검토'))
   await assert.rejects(api('team-update',{id:team,members:members.slice(1),share:true}))
   console.log('통과 · 팀 역할, 앞선 답 공유, 한 명에게 한 말 숨김, 공유 끄기')
 

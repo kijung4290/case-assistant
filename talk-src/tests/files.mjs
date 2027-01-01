@@ -154,6 +154,28 @@ assert.match(await (await get('/guide')).text(),/files\/<파일 id>/)
   assert.equal((await mineOnly(ask,'늦은.pptx',ppt.data)).status,404) // 이미 답한 질문
   console.log('통과 · 비서가 자기 질문의 파일만 읽음, 긴 글 나눠 받기, 결과 파일 돌려주기, 커넥터로 일하는 안내')
 
+  // 앞 대화 잇기: 둘에게 함께 물어도 "해줘"가 무엇인지 알 수 있다 (2027-01-02 실제로 겪은 일)
+  const trio=await api('start',{members:[pickle.id,muse.id],title:'함께 묻기'}),doc=await add(trio,'안내문.txt','설 연휴 휴관 안내')
+  const pull=async key=>(await tool(key,'check_inbox')).value.items.filter(m=>m.chat===trio),say=(key,id,text,files)=>tool(key,'send_reply',{id,text,...(files&&{files})})
+  await api('send',{id:trio,text:'이거 요약해줘',files:[doc.id],...all});const [p1]=await pull(pickle.key);assert.equal(p1.recent,undefined);await say(pickle.key,p1.id,'휴관 안내예요.')
+  await api('send',{id:trio,text:'해당 내용을 PPT로 만들어줘',...all});const [p2]=await pull(pickle.key)
+  assert.deepEqual(p2.recent.map(r=>[r.name,r.text]),[['사용자','이거 요약해줘'],['피클(나)','휴관 안내예요.']]);assert.deepEqual(p2.recent[0].files,[{id:doc.id,name:'안내문.txt'}])
+  await say(pickle.key,p2.id,'만들었어요.',[{name:'휴관 안내.pptx',text:'# 휴관\n## 기간\n- 설 연휴'}])
+  // 늦게 온 뮤즈는 밀린 질문 둘을 겹치지 않는 앞 대화와 함께 받고, 피클이 만든 파일도 볼 수 있다
+  const late=await pull(muse.key);assert.deepEqual(late.map(m=>m.text),['이거 요약해줘','해당 내용을 PPT로 만들어줘']);assert.equal(late[0].recent,undefined);assert.equal(late[0].later,undefined)
+  assert.deepEqual(late[1].recent.map(r=>r.name),['피클']);assert.deepEqual(late[1].later.map(r=>r.files[0].name),['휴관 안내.pptx'])
+  assert.match((await tool(muse.key,'get_file',{id:late[1].later[0].files[0].id})).value.text,/설 연휴/);assert.match((await tool(pickle.key,'get_file',{id:doc.id})).value.text,/휴관/)
+  await say(muse.key,late[0].id,'요약했어요.');await say(muse.key,late[1].id,'용도가 무엇인가요? 만들어도 될까요?')
+  await api('send',{id:trio,text:'해줘',...all});const [go]=await pull(muse.key);assert.deepEqual(go.recent.slice(-2).map(r=>[r.name,r.text]),[['뮤즈(나)','요약했어요.'],['뮤즈(나)','용도가 무엇인가요? 만들어도 될까요?']]);assert(go.recent.some(r=>r.text.includes('PPT로')))
+  assert.match((await tool(muse.key,'check_inbox')).value.note,/"해줘", "그거"[\s\S]*허락한 것이니 다시 묻지 말고/);await say(muse.key,go.id,'네');await say(pickle.key,(await pull(pickle.key))[0].id,'네')
+  // 한 명에게만 한 말과 그 파일, 개인정보가 든 답은 다른 비서에게 넘기지 않는다
+  const only=await add(trio,'뮤즈만.txt','비공개 초안');await api('send',{id:trio,text:'뮤즈만 봐',files:[only.id],target:muse.id,...all});await say(muse.key,(await pull(muse.key))[0].id,'담당자는 010-5555-6666이에요')
+  await api('send',{id:trio,text:'정리해줘',...all});const hidden=JSON.stringify(await pull(pickle.key));assert(!/뮤즈만|010-5555/.test(hidden));assert.equal((await tool(pickle.key,'get_file',{id:only.id})).error,true)
+  // 방금 만든 파일을 이어서 고칠 때도 원본을 찾는다. 아주 긴 대화는 최근 것만
+  for(let i=0;i<15;i++){await api('send',{id:trio,text:'긴 말 '+i+'나'.repeat(3000),target:pickle.id,...all});await say(pickle.key,(await pull(pickle.key)).at(-1).id,'응 '+i)}
+  await api('send',{id:trio,text:'마지막',target:pickle.id,...all});const tail=(await pull(pickle.key)).at(-1).recent;assert(tail.length<=12&&tail.reduce((n,r)=>n+r.text.length,0)<=16100);assert.equal(tail.at(-1).text,'응 14')
+  console.log('통과 · 함께 물어도 앞 대화가 이어짐, 늦게 온 비서도 순서대로, 한 명에게 한 말과 개인정보는 넘기지 않음')
+
   // 지우기와 다시 켜기
   const mine=(await history(room)).flatMap(m=>m.files||[]).map(f=>f.id);assert(mine.every(id=>stored().includes(id)))
   await api('delete-room',{id:room});assert(!stored().some(d=>mine.some(id=>d.startsWith(id))),'대화방을 지웠는데 파일이 남았습니다.')
