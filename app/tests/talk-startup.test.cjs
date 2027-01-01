@@ -13,15 +13,15 @@ function setup(t) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'talk-boot-'));
   fs.mkdirSync(path.join(profile, '기록'));
   fs.writeFileSync(path.join(profile, '기록', 'talk.sqlite'), '');
-  fs.writeFileSync(path.join(profile, 'relay.json'), JSON.stringify({ endpoint: 'https://office-talk-bridge.example.workers.dev' }));
-  const key = 'x'.repeat(43);
+  const endpoint = 'https://pc.example.ts.net:10000';
+  fs.writeFileSync(path.join(profile, 'relay.json'), JSON.stringify({ endpoint }));
   let reads = 0, resumed = 0, opened = 0;
   const tab = new TalkTab({
     profile, isLocked: () => true, findPii: async () => () => [],
-    relayKey: async () => ++reads < 3 ? null : key,
     load: async () => ({
       openHost: async ({ fixed }) => {
-        assert.equal(fixed.key, key);
+        assert.equal(fixed.endpoint, endpoint);
+        if (++reads < 3) throw new Error('기록 폴더 준비 중');
         opened++;
         return { resume() { resumed++; }, close() {} };
       },
@@ -41,7 +41,7 @@ function setup(t) {
   return { tab, tick, counts: () => [reads, opened, resumed] };
 }
 
-test('비서톡 자동 시작: 고정 중계 미등록 PC에서는 키 조회도 하지 않음', async t => {
+test('비서톡 자동 시작: 주소 미등록 PC에서는 연결하지 않음', async t => {
   const { tab, tick, counts } = setup(t);
   fs.unlinkSync(path.join(tab.opts.profile, 'relay.json'));
   tab.scheduleAutoStart();
@@ -50,7 +50,7 @@ test('비서톡 자동 시작: 고정 중계 미등록 PC에서는 키 조회도
   assert.deepEqual(counts(), [0, 0, 0]);
 });
 
-test('비서톡 자동 시작: 로그인 직후 키를 늦게 읽어도 잠긴 채 한 번만 복구', async t => {
+test('비서톡 자동 시작: 로그인 직후 기록 폴더가 늦게 준비돼도 잠긴 채 한 번만 복구', async t => {
   const { tab, tick, counts } = setup(t);
   tab.scheduleAutoStart();
   tab.scheduleAutoStart();

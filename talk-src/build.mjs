@@ -34,7 +34,7 @@ await cp('ui/kit',join(target,'ui/kit'),{recursive:true,filter:f=>!/\.(html|svg)
 await writeFile(join(target,'ui/talk.css'),await readFile('ui/talk.css','utf8')+await readFile('office/office.css','utf8'))
 await cp('engine/migrations',join(target,'migrations'),{recursive:true})
 await cp('office/preload.cjs',join(target,'preload.cjs'))
-const licenses=[['AgentPeerChat','engine/LICENSE'],['marked','node_modules/marked/LICENSE'],['lucide','node_modules/lucide/LICENSE'],['dompurify','node_modules/dompurify/LICENSE'],['ws','node_modules/ws/LICENSE'],['Pretendard','ui/kit/LICENSE.txt']]
+const licenses=[['AgentPeerChat','engine/LICENSE'],['marked','node_modules/marked/LICENSE'],['lucide','node_modules/lucide/LICENSE'],['dompurify','node_modules/dompurify/LICENSE'],['Pretendard','ui/kit/LICENSE.txt']]
 await writeFile(join(target,'LICENSES.txt'),(await Promise.all(licenses.map(async([name,file])=>'== '+name+' ==\n\n'+await readFile(file,'utf8')))).join('\n\n'))
 await writeFile(join(target,'GENERATED.txt'),'talk-src에서 npm run build로 만든 비서톡 묶음입니다. 여기서 직접 고치지 마세요.\n')
 console.log('비서톡 묶음',target)

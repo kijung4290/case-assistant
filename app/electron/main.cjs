@@ -43,8 +43,7 @@ let web = null; // 휴대폰 웹 화면 (Tailscale 전용)
 let talkTab = null; // 비서톡 탭 (원본은 ../talk-src)
 // 홈페이지 관리자 계정은 Windows 자격 증명 관리자에 이 이름으로 둔다 (사용자 결정 2026-12-09)
 const GALLERY_CREDENTIAL = '사례관리비서실-홈페이지';
-// 비서톡 고정 중계의 장치 키 (등록은 talk-src/office/setup-relay.cjs)
-const TALK_RELAY_CREDENTIAL = '사례관리비서실-비서톡중계';
+
 let run = null;
 let sessionId = null;
 const pending = new Map();
@@ -2053,7 +2052,6 @@ app.whenReady().then(async () => {
     isLocked: () => locked,
     isNight: () => themeMode() === 'night',
     findPii: loadPiiRules,
-    relayKey: async () => ((await credentials.readCredential(TALK_RELAY_CREDENTIAL)) || {}).password,
     onState: (state) => { if (win && !win.isDestroyed()) win.webContents.send('tab:state', state); },
     onChanged: () => { if (web) web.broadcast('talk:changed', null); },
     onView: watchTabKeys,

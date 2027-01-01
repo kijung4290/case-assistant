@@ -15,7 +15,7 @@ const office=typeof __OFFICE__==='boolean'&&__OFFICE__
 const watching=()=>phone?document.visibilityState==='visible':document.hasFocus()
 let state, current, rows=[], more=false, tab='chats', quote=null, serial=0, submitting=false, search='', showHidden=false
 // 고정 주소를 이어 주는 곳의 이름. 조사까지 맞춘다.
-const carrier=(josa='')=>state.assistants.via==='tailscale'?'Tailscale'+(josa&&'을'):'Cloudflare'+josa
+const carrier=(josa='')=>'Tailscale'+(josa&&'을')
 const person=id=>state.people.find(p=>p.id===id)
 const room=()=>state.rooms.find(t=>t.id===current)
 const peer=t=>person(t.peers[0])
@@ -517,15 +517,15 @@ function showAssistants(){
     (fixed?`<div class="ways" role="group" aria-label="연결 방식">${[['text','문구로 연결','대화창에 붙여 넣기'],['connector','커넥터 주소로 연결','앱 설정에 붙여 넣기']].map(([id,a,b])=>`<button type="button" data-guide="way-${id}" aria-pressed="${method===id}"><strong>${a}</strong><small>${b}</small></button>`).join('')}</div>`:byConnector(kind)?hint(assistants[kind]+'은 커넥터 주소로 연결하는 앱이에요. 커넥터 주소는 고정 연결을 등록한 PC에서 만들 수 있어요.'):'')+
     (starting?`<div class="status"><div class="waiting"><i></i>비서 연결 준비 중…</div>${stop}</div>`:
       online?confirmBtn('assistant-invite',(method==='connector'&&fixed?'커넥터 주소 ':'연결 문구 ')+(phone?'만들기':'복사'),'Copy'):
-        confirmBtn('assistant-start',phase==='failed'?'다시 시도':fixed?'고정 연결 켜기':'임시 연결 켜기','Plug'))+
+        confirmBtn('assistant-start',phase==='failed'?'다시 시도':'Tailscale 연결 켜기','Plug'))+
     (trouble?hint('연결이 되지 않아 계속 다시 시도하고 있어요. 인터넷 연결을 확인해 주세요.'):'')+
     (phase==='failed'?hint('주소를 열지 못했어요. 인터넷과 '+carrier()+' 접속을 확인하세요.'):'')+
     (online?hint(method==='connector'&&fixed?'비서 앱의 사용자 지정 커넥터(MCP) 설정에 주소를 한 번 넣으면 계속 이어져요. 자동 답장에는 비서 앱의 예약 확인 기능이 필요해요.':'문구를 비서 앱에 보내고 확인 숫자를 입력하세요. '+(fixed?'<strong>문구로 안 되면 ‘커넥터 주소로 연결’(MCP)을 쓰세요.</strong> ':'')+'자동 답장에는 비서 앱의 예약 확인 기능이 필요해요.'):
-      hint(fixed?'이 PC 전용 '+carrier()+' 주소로 비서에게 지정한 질문만 전달해요. 한 번 승인한 비서는 앱이나 PC를 다시 켜도 저절로 이어져요.':'Cloudflare 임시 주소로 선택한 비서에게 새 질문만 전달해요. 앱을 종료하면 연결이 끊겨요. 다시 열면 기존 비서에 새 문구로 연결하세요.'+(office?' 처음 한 번은 연결 프로그램(약 50MB)을 받아서 시간이 걸려요.':'')))+
+      hint('Tailscale Funnel을 켜면 비서톡 연결 주소가 인터넷에 공개돼요. 승인된 비서만 자신에게 온 질문을 읽을 수 있어요. 처음에는 PC에서 Tailscale에 로그인하고 연결을 켜세요.'))+
     guests.map((p,i)=>`<div class="paired">${face(p,'small')}<div><strong>${esc(p.name)}</strong><small>${status(p)}</small></div>
       ${p.ready?btn('visit-'+i,'대화')+(fixed?btn('reset-'+i,'재발급'):''):online?btn('rejoin-'+i,'다시 연결'):''}
       <button data-guide="unpair-${i}" class="remove" aria-label="${esc(p.name)} 등록 해제" title="등록 해제">${icon('X',16)}</button></div>`).join('')+
-    (online?`<div class="status"><span><i class="lamp on"></i>${fixed?'고정':'임시'} 주소 사용 중</span>${stop}</div>`:'')
+    (online?`<div class="status"><span><i class="lamp on"></i>Tailscale 고정 주소 사용 중</span>${stop}</div>`:'')
   const name=g('assistant-name')
   name.oninput=()=>{nickname=name.value}
   for(const id of Object.keys(assistants))g('pick-'+id).onclick=()=>{
@@ -541,7 +541,7 @@ function showAssistants(){
   bind('assistant-start',()=>api('assistant-start'))
   bind('assistant-stop',async()=>{
     if(!guests.some(p=>p.ready))return api('assistant-stop')
-    modal('모든 비서 연결을 끌까요?',hint(fixed?'모든 비서와의 연결을 일시 중지해요. 앱을 다시 열어도 꺼진 채로 있고, 고정 연결을 켜면 다시 이어져요. 영구 해제하려면 이름 옆 ×를 누르세요.':'대화는 남지만 아직 받지 못한 답장은 더 이상 도착하지 않아요. 다시 켜면 각 비서에게 새 문구를 보내야 해요.'),
+    modal('모든 비서 연결을 끌까요?',hint('모든 비서와의 연결을 일시 중지해요. 앱을 다시 열어도 꺼진 채로 있고, 고정 연결을 켜면 다시 이어져요. 영구 해제하려면 이름 옆 ×를 누르세요.'),
       confirmBtn('stop-all','연결 끄기','Plug'),async()=>{await api('assistant-stop');await refresh();assistantPanel()})
   })
   bind('assistant-invite',()=>{

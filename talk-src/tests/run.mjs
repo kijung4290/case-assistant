@@ -16,8 +16,9 @@ const run=(name,args,env={},limit=90000)=>new Promise(done=>{
   const timer=setTimeout(()=>{text+='\n시간 초과';child.kill()},limit)
   child.on('close',code=>{clearTimeout(timer);const ok=code===0;console.log((ok?'통과 ':'실패 ')+name+' · '+((Date.now()-t)/1000).toFixed(0)+'초');if(!ok)console.log(text.split('\n').filter(l=>!/Warning/.test(l)).slice(-25).join('\n'));done(ok)})
 })
-const node={ELECTRON_RUN_AS_NODE:'1'},core=[['대화와 저장','chat.mjs'],['대화방 이름·지우기','rooms.mjs'],['끊김 복구','reconnect.mjs'],['Tailscale 고정 주소','funnel.mjs'],['비서 연결','assistants.mjs'],['비서 고정 연결','assistants.mjs','--fixed'],['커넥터와 팀','team.mjs']]
+const node={ELECTRON_RUN_AS_NODE:'1'},core=[['대화와 저장','chat.mjs'],['대화방 이름·지우기','rooms.mjs'],['끊김 복구','reconnect.mjs'],['Tailscale 고정 주소','funnel.mjs'],['Tailscale 첫 연결','assistants.mjs'],['비서 고정 연결','assistants.mjs','--fixed'],['커넥터와 팀','team.mjs']]
 const results=[]
+core.push(['Tailscale 전용 기기','standard-funnel.mjs'])
 // 메모리가 적은 PC에서도 시간 초과가 나지 않게 셋씩 돌린다
 for(let i=0;i<core.length;i+=3)results.push(...await Promise.all(core.slice(i,i+3).map(([name,file,...a])=>run(name,[electron,join('tests',file),...a],node))))
 if(process.argv.includes('--ui'))for(const [name,file] of [['팀과 커넥터 화면','team-ui.mjs'],['비서실 안의 비서톡','office/pc.mjs'],['휴대폰의 비서톡','office/phone.mjs']])results.push(await run(name,[process.execPath,join('tests',file)]))

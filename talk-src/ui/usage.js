@@ -54,7 +54,7 @@ export async function mountGuides(phone=false,office=false){
       {target:'@agents',text:'에이전트 탭으로 이동하세요.'},
       {target:'@assist-list',text:'비서 앱 연결을 누르세요. 피클이나 뮤즈 외에 HTTP 요청이 가능한 다른 비서도 연결할 수 있어요.'},
       {target:'@pick-muse',text:'예시로 뮤즈를 골라 보세요. 이 단계에서는 아직 외부에 연결하지 않아요.'},
-      {target:'@close',text:'실제로 연결할 때는 연결을 켜고 문구를 복사해 비서에게 보내세요. 받은 숫자 6자리로 승인하면 돼요. 문구로 안 되면 ‘커넥터 주소로 연결’(MCP)을 고르세요. 지금은 닫기를 눌러요.'}
+      {target:'@close',text:'실제로 연결할 때는 PC에서 Tailscale에 로그인하고 ‘Tailscale 연결 켜기’를 누르세요. 비서톡 연결 주소가 인터넷에 공개돼요. 연결 문구는 해당 비서의 개인 대화에만 보내세요. 받은 숫자 6자리로 승인하면 돼요. 문구로 안 되면 ‘커넥터 주소로 연결’(MCP)을 고르세요. 지금은 닫기를 눌러요.'}
     ]},
     {title:'휴대폰에서 쓰기 준비하기',pc:true,own:true,keywords:['휴대폰','핸드폰','아이폰','모바일','QR'],steps:[
       {target:'@settings',text:'톱니바퀴를 눌러 설정을 여세요.'},

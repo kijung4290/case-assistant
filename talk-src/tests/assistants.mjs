@@ -6,31 +6,17 @@ import {openTalk} from '../.build/service.mjs'
 const tmp=join(tmpdir(),'office-talk-tests')
 mkdirSync(tmp,{recursive:true})
 const folder=mkdtempSync(join(tmp,'assistants-'))
-// --network는 실제 임시 주소를 연다. TALK_CLOUDFLARED에 cloudflared.exe 경로를 지정한다.
-const remote=process.argv.includes('--network')
+// 실제 터널 없이 첫 등록과 등록된 PC 두 경우를 모두 확인한다.
 const fixed=process.argv.includes('--fixed')
-let worker
 const wait=ms=>new Promise(r=>setTimeout(r,ms))
-let url,now=Date.now()
-const options={binary:process.env.TALK_CLOUDFLARED,clock:()=>now}
-if(fixed){
-  const {relay}=await import('../relay-client.mjs')
-    const {Miniflare,convertV4MiniflareOptions}=await import('miniflare')
-    const {randomBytes,createHash}=await import('node:crypto')
-    const key=randomBytes(32).toString('base64url')
-    worker=new Miniflare(convertV4MiniflareOptions({modules:true,scriptPath:join(import.meta.dirname,'../relay/worker.mjs'),compatibilityDate:'2026-10-08',
-      durableObjects:{BRIDGE:{className:'TalkBridge',useSQLite:true}},bindings:{PC_HASH:createHash('sha256').update(key).digest('hex')}}))
-    url=(await worker.ready).origin
-    options.fixed=relay(url,key)
-}else if(!remote){
-  options.tunnel=({origin,onReady})=>{
-    url=origin
-    const signal=new AbortController()
-    void onReady('https://agent-talk-test.trycloudflare.com',signal.signal)
-    return {close:async()=>signal.abort()}
-  }
-  options.pingEndpoint=async()=>new Response('{"service":"agent-talk"}')
-}
+let url,now=Date.now(),registrations=0
+const local={endpoint:'https://pc.test.ts.net:10000',connect({origin,onReady}){
+  url=origin
+  const timer=setTimeout(onReady,1)
+  return {close:async()=>clearTimeout(timer)}
+}}
+const options={clock:()=>now,configure:async()=>{registrations++;return local}}
+if(fixed)options.fixed=local
 let talk=await openTalk({folder,gatewayOptions:options,runner:async()=>{assert.fail('비서 앱이 CLI를 실행했습니다.')}})
 const api=(name,p)=>talk.request(name,p)
 async function start(){
@@ -52,7 +38,6 @@ const request=async (route,token,payload,status=200)=>{
 }
 async function pair(kind,name,id){
   const prompt=await api('assistant-invite',{kind,name,id})
-  if(remote)url=prompt.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/)[0]
   const code=prompt.match(/코드 ([\w-]{32}) /)[1]
   const {token,verify}=await request('join',null,{code})
   await request('join',null,{code},401)
@@ -64,6 +49,8 @@ async function pair(kind,name,id){
 }
 try{
   await start()
+  assert.equal(registrations,fixed?0:1)
+  assert.equal((await api('assistant-status')).fixed,true)
   const a=await pair('pickle','피클')
   const b=await pair('muse','뮤즈')
   assert.match(await request('guide'),/비서톡/)
@@ -102,13 +89,13 @@ try{
   console.log('통과 · 일회용 초대, 승인, 수신 분리, 대화방 답장, 중복 방지, 폐기')
   await api('assistant-stop')
   await assert.rejects(send(a.thread,'끊은 뒤'))
-  if(!remote){
+  {
     talk.close()
     talk=await openTalk({folder,gatewayOptions:options})
     talk.resume()
     assert.equal((await api('assistant-status')).phase,'off','끈 연결이 저절로 켜졌습니다.')
     await start()
-    if(fixed){
+    {
       talk.close()
       talk=await openTalk({folder,gatewayOptions:options})
       talk.resume()
@@ -136,5 +123,5 @@ try{
   }
  }finally{
   talk.close()
-  await worker?.dispose()
+
 }

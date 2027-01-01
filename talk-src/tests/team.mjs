@@ -1,23 +1,24 @@
-// 커넥터(MCP) 연결과 팀 대화를 모의 Cloudflare 환경에서 검사한다. 실제 AI는 부르지 않는다.
+// 커넥터(MCP) 연결과 팀 대화를 로컬 서버에서 검사한다. 실제 AI는 부르지 않는다.
 import {strict as assert} from 'node:assert'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {mkdirSync,mkdtempSync,readFileSync} from 'node:fs'
-import {randomBytes,createHash} from 'node:crypto'
-import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
 import {openTalk} from '../.build/service.mjs'
-import {relay} from '../relay-client.mjs'
 const tmp=join(tmpdir(),'office-talk-tests');mkdirSync(tmp,{recursive:true})
-const folder=mkdtempSync(join(tmp,'team-')),key=randomBytes(32).toString('base64url'),prompts=[]
-let now=Date.now()
-const worker=new Miniflare(convertV4MiniflareOptions({modules:true,scriptPath:join(import.meta.dirname,'../relay/worker.mjs'),compatibilityDate:'2026-10-08',
-  durableObjects:{BRIDGE:{className:'TalkBridge',useSQLite:true}},bindings:{PC_HASH:createHash('sha256').update(key).digest('hex')}}))
-const url=(await worker.ready).origin,wait=ms=>new Promise(r=>setTimeout(r,ms))
-const open=()=>openTalk({folder,port:0,screen:t=>/비밀번호/.test(t)?'보내지 않음':'',gatewayOptions:{fixed:relay(url,key),clock:()=>now},runner:async(_p,code,_c,prompt)=>{prompts.push(prompt);return code+' 의견'}})
+const folder=mkdtempSync(join(tmp,'team-')),prompts=[]
+let now=Date.now(),url,disconnect
+const wait=ms=>new Promise(r=>setTimeout(r,ms))
+const fixed={endpoint:'https://pc.test.ts.net:10000',connect({origin,onReady,onClose}){
+  url=origin;disconnect=onClose
+  const timer=setTimeout(onReady,5)
+  return {close:async()=>clearTimeout(timer)}
+}}
+const local=path=>path.replace(fixed.endpoint,url)
+const open=()=>openTalk({folder,port:0,screen:t=>/비밀번호/.test(t)?'보내지 않음':'',gatewayOptions:{fixed,delay:()=>20,clock:()=>now},runner:async(_p,code,_c,prompt)=>{prompts.push(prompt);return code+' 의견'}})
 let talk=await open()
 const api=(a,p)=>talk.request(a,p)
 const online=async()=>{for(let i=0;i<80&&(await api('assistant-status')).phase!=='online';i++)await wait(100);assert.equal((await api('assistant-status')).phase,'online')}
-const post=async(path,body,headers={})=>{const r=await fetch(path,{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream',...headers},body:JSON.stringify(body)});const t=await r.text();return {status:r.status,body:t?JSON.parse(t):null}}
+const post=async(path,body,headers={})=>{const r=await fetch(local(path),{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream',...headers},body:JSON.stringify(body)});const t=await r.text();return {status:r.status,body:t?JSON.parse(t):null}}
 const rpc=(path,method,params,id=1)=>post(path,{jsonrpc:'2.0',id,method,params})
 const tool=async(path,name,args={})=>{const r=await rpc(path,'tools/call',{name,arguments:args});const text=r.body.result.content[0].text;return {error:r.body.result.isError,text,items:text.startsWith('{')?JSON.parse(text).items:[]}}
 const idle=async()=>{for(let i=0;i<100&&talk.busy();i++)await wait(30)}
@@ -31,7 +32,7 @@ try{
   assert.match((await rpc(url+'/mcp/{{KEY}}','initialize',{})).body.message,/대체 문자열/)
   const waitingInvite=(await api('assistant-status')).invite;assert.equal(waitingInvite.connector,true);assert.equal(waitingInvite.knock,true)
   // 중계가 잠깐 끊겼다 이어져도 기다리던 키는 살아 있다
-  const other=relay(url,key).connect({origin:'http://127.0.0.1:9',onReady(){},onClose(){}});await wait(600);await other.close()
+  disconnect()
   for(let i=0;i<80&&(await api('assistant-status')).phase!=='online';i++)await wait(100)
   assert.equal((await api('assistant-status')).invite?.connector,true,'다시 이어지면서 초대가 사라졌습니다.')
   // 앱이 동시에 두 번 들어와도 한 번만 등록된다
@@ -39,7 +40,7 @@ try{
   assert.equal(hello.status,200);assert.equal(hello.body.result.protocolVersion,'2025-06-18');assert.match(hello.body.result.instructions,/check_inbox[\s\S]*비서톡 화면만/)
   assert.equal((await post(mcp,{jsonrpc:'2.0',method:'notifications/initialized'})).status,202)
   assert.deepEqual((await rpc(mcp,'tools/list')).body.result.tools.map(t=>t.name),['check_inbox','send_reply'])
-  assert.equal((await fetch(mcp)).status,405)
+  assert.equal((await fetch(local(mcp))).status,405)
   assert.equal((await rpc(url+'/mcp','ping',{})).status,401)
   assert.deepEqual((await post(url+'/mcp',{jsonrpc:'2.0',id:3,method:'ping'},{authorization:'Bearer '+secret})).body.result,{})
   assert.equal((await rpc(mcp,'resources/list')).body.error.code,-32601)
@@ -124,5 +125,5 @@ try{
   assert.equal((await rpc(late,'initialize',{})).status,404)
   for(const f of ['talk.sqlite','talk.sqlite-wal'])try{assert(!readFileSync(join(folder,f)).includes(secret),'열쇠 원문이 저장됐습니다.')}catch(e){if(e.code!=='ENOENT')throw e}
   console.log('통과 · 다시 켜도 커넥터와 팀 유지, 해제하면 즉시 차단, 30분 뒤 만료, 열쇠 원문 미저장')
-}finally{talk.close();await worker.dispose()}
+}finally{talk.close()}
 process.exit(0)

@@ -1,15 +1,10 @@
 import { createServer } from 'node:http'
 import { randomBytes,randomInt,createHash } from 'node:crypto'
-import { join } from 'node:path'
-import { spawn } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
-import { startQuickTunnel } from './engine/scripts/cloudflare-tunnel.mjs'
 import { mcp,remind } from './assistant-mcp.mjs'
 
 const token=()=>randomBytes(24).toString('base64url')
 const digest=s=>createHash('sha256').update(s).digest('hex')
 const ttl=10*60*1000
-const tunnelHash='6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264'
 // 대화 모드: 비서가 수신함 앞에서 기다리면 새 질문을 오자마자 건넨다.
 const longest=25
 const kinds=['pickle','muse','duet','dots','other']
@@ -39,10 +34,10 @@ const connectorReason='커넥터 키가 맞지 않습니다. MCP 경로는 정�
 const keyShape='커넥터 키의 모양이 맞지 않습니다. 키는 32자리입니다. 키 대신 대체 문자열이 들어갔을 수 있으니, 주소는 /mcp 로 두고 키를 Authorization: Bearer 머리글로 보내세요.'
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Max-Age':'600'}
 
-export function assistantGateway({folder,changed,provision,deliver,inbox,checked,tunnel=startQuickTunnel,binary,clock=Date.now,pingEndpoint=fetch,delay=n=>Math.min(60000,1000*2**n),fixed,saved,remember,forget}){
+export function assistantGateway({changed,provision,deliver,inbox,checked,clock=Date.now,delay=n=>Math.min(60000,1000*2**n),fixed,saved,remember,forget}){
   let attempts=0
   let joining=null
-  let handle,server,tunnelProcess,base='',phase='off',pending=null,generation=0,timeout,retry
+  let handle,server,base='',phase='off',pending=null,generation=0,retry
   const live=new Map(),locks=new Set(),waiters=new Set()
   const wake=()=>{for(const done of [...waiters])done()}
   async function collect(who,agent,seconds,res){
@@ -76,25 +71,26 @@ export function assistantGateway({folder,changed,provision,deliver,inbox,checked
   function status(){
     expire()
     const invite=pending?{id:pending.id,kind:pending.kind,name:pending.name,expires:pending.expires,claimed:!!pending.proof,connector:!!pending.connector,knock:!!pending.knock}:null
-    return {phase,invite,fixed:!!fixed,via:fixed?.via||'cloudflare',trouble:phase==='starting'&&attempts>=3,connected:[...live].map(([id,p])=>({id,seen:p.seen,replied:p.replied}))}
+    return {phase,invite,fixed:!!fixed,via:'tailscale',trouble:phase==='starting'&&attempts>=3,connected:[...live].map(([id,p])=>({id,seen:p.seen,replied:p.replied}))}
   }
   function invite({kind,name,id,method}){
     expire()
     if(phase!=='online'||!base)throw Error('연결 주소를 만드는 중이에요.')
     if(!kinds.includes(kind)||typeof name!=='string'||!name.trim()||name.length>28||/[\x00-\x1f<>@]/.test(name))throw Error('사용할 비서 이름을 다시 입력하세요.')
     if(pending)throw Error('기존 연결 요청을 취소한 뒤 시도해 주세요.')
+    const address=fixed.inviteAddress?.(kind)||base
     if(method==='connector'){
       if(!fixed)throw Error('커넥터 주소는 고정 연결에서만 만들 수 있어요. 지금은 연결 문구를 이용하세요.')
       // 주소에 든 값이 열쇠다. 비서 앱이 이 주소로 처음 들어오면 연결된다.
       const key=token()
       pending={id,kind,name:name.trim(),expires:clock()+30*60*1000,auth:digest(key),connector:true,attempts:0}
       emit()
-      return base+'/mcp/'+key
+      return address+'/mcp/'+key
     }
     const code=token()
     pending={id,kind,name:name.trim(),expires:clock()+ttl,hash:digest(code),attempts:0}
     emit()
-    return `비서톡에 ${labels[kind]}로 연결해 줘. ${base}/guide 를 읽고 같은 주소의 /join에 일회용 코드 ${code} 를 JSON으로 POST해 줘. 인증 키는 공개하지 말고 확인 숫자 6자리만 나에게 알려 줘. 내가 PC에서 승인하면 받은 편지함을 확인해 줘. 예약 확인은 나에게 먼저 물어봐. 모든 요청에 User-Agent: Mozilla/5.0 머리글을 넣어 줘. 오류가 나면 응답 내용을 그대로 알려 줘. ${fixed?'HTTP 요청이 불가능하거나 계속 막히면 연결되지 않았다고 하고, 비서톡에서 커넥터로 바꾸기를 눌러 MCP 커넥터 주소로 연결해야 한다고 알려 줘.':'HTTP 요청이 불가능하면 연결되지 않았다고 알려 줘.'}`
+    return `비서톡에 ${labels[kind]}로 연결해 줘. ${address}/guide 를 읽고 같은 주소의 /join에 일회용 코드 ${code} 를 JSON으로 POST해 줘. 인증 키는 공개하지 말고 확인 숫자 6자리만 나에게 알려 줘. 내가 PC에서 승인하면 받은 편지함을 확인해 줘. 예약 확인은 나에게 먼저 물어봐. 모든 요청에 User-Agent: Mozilla/5.0 머리글을 넣어 줘. 오류가 나면 응답 내용을 그대로 알려 줘. ${fixed?'HTTP 요청이 불가능하거나 계속 막히면 연결되지 않았다고 하고, 비서톡에서 커넥터로 바꾸기를 눌러 MCP 커넥터 주소로 연결해야 한다고 알려 줘.':'HTTP 요청이 불가능하면 연결되지 않았다고 알려 줘.'}`
   }
   async function approve(code){
     expire()
@@ -214,7 +210,6 @@ export function assistantGateway({folder,changed,provision,deliver,inbox,checked
   }
   function stop(closing=false){
     generation++
-    clearTimeout(timeout)
     clearTimeout(retry)
     pending=null
     live.clear()
@@ -222,20 +217,20 @@ export function assistantGateway({folder,changed,provision,deliver,inbox,checked
     server?.close()
     server?.closeAllConnections()
     server=null
-    if(tunnelProcess?.exitCode===null&&!tunnelProcess.killed)tunnelProcess.kill()
-    tunnelProcess=null
     const old=handle
     handle=null
     void old?.close(closing).catch(()=>{})
     update(closing?'closed':'off')
   }
-  // 등록된 중계는 최초 실행과 재연결에서 같은 간격으로 복구한다. 사용자가 끄면 stop이 타이머를 해제한다.
+  // Tailscale은 최초 실행과 재연결에서 같은 간격으로 복구한다. 사용자가 끄면 stop이 타이머를 해제한다.
   function retryFixed(next){
     attempts=Math.min(attempts+1,6)
     retry=setTimeout(next,delay(attempts))
     update('starting')
   }
-  async function start(){
+  async function start(config=fixed){
+    if(!config)throw Error('먼저 이 PC에서 Tailscale 연결을 설정하세요.')
+    fixed=config
     if(phase==='online'||phase==='starting')return status()
     attempts=0
     return listen()
@@ -252,76 +247,36 @@ export function assistantGateway({folder,changed,provision,deliver,inbox,checked
       await new Promise((resolve,reject)=>{s.once('error',reject);s.listen(fixed?.port||0,'127.0.0.1',resolve)})
       if(own!==generation){s.close();return status()}
       const origin='http://127.0.0.1:'+s.address().port
-      const fail=()=>{if(own===generation){stop();update('failed')}}
-      if(fixed){
-        const connect=()=>{
+      const connect=()=>{
+        if(own!==generation)return
+        const onClose=()=>{
           if(own!==generation)return
-          const onClose=()=>{
-            if(own!==generation)return
-            // 주소가 그대로이므로 등록을 기다리는 초대는 남겨 둔다.
-            live.clear()
-            wake()
-            retryFixed(connect)
-          }
-          const onReady=()=>{
-            if(own!==generation)return
-            let devices
-            try{devices=saved()}catch{
-              void handle?.close(true).catch(()=>{})
-              onClose()
-              return
-            }
-            attempts=0
-            for(const {id,hash,seen=null,replied=null} of devices)live.set(id,{hash,seen,replied})
-            update('online',fixed.endpoint)
-          }
-          try{handle=fixed.connect({origin,onReady,onClose})}
-          catch{onClose()}
+          // 주소가 그대로이므로 등록을 기다리는 초대는 남겨 둔다.
+          live.clear()
+          wake()
+          retryFixed(connect)
         }
-        connect()
-        return status()
-      }
-      timeout=setTimeout(fail,75000)
-      handle=tunnel({root:join(folder,'연결'),origin,startupMs:60000,
-        spawnImpl:(cmd,args,opts)=>{
-          const child=spawn(cmd,args,{...opts,windowsHide:true})
-          tunnelProcess=child
-          if(process.env.TALK_TEST_DIR)child.stderr.on('data',chunk=>{
-            const tags=String(chunk).match(/Registered tunnel connection|ERR |failed to request|429 Too Many Requests|connection refused|timeout|DNS|Requesting new quick Tunnel|quick Tunnel has been created|x509/ig)
-            if(tags)console.log('임시 연결 진단',tags.join(','))
-          })
-          return child
-        },
-        resolveBinary:async()=>{
-          const exe=binary||join(process.resourcesPath,'cloudflared','cloudflared.exe')
-          if(createHash('sha256').update(await readFile(exe)).digest('hex')!==tunnelHash)throw Error('실행 파일 검증 실패')
-          return exe
-        },
-        onReady:async (endpoint,signal)=>{
+        const onReady=()=>{
           if(own!==generation)return
-          if(!/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(endpoint))throw Error('주소 확인 필요')
-          for(let i=0;i<15;i++){
-            if(signal.aborted||own!==generation)return
-            try{
-              const ping=await pingEndpoint(endpoint+'/health',{redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(5000)])})
-              if(!ping.ok||(await ping.json()).service!=='agent-talk')throw Error()
-              if(!signal.aborted&&own===generation){clearTimeout(timeout);update('online',endpoint)}
-              return
-            }catch(e){
-              if(process.env.TALK_TEST_DIR)console.log('주소 확인',e?.cause?.code||e?.name)
-              await new Promise(resolve=>setTimeout(resolve,1500))
-            }
+          let devices
+          try{devices=saved()}catch{
+            void handle?.close(true).catch(()=>{})
+            onClose()
+            return
           }
-          throw Error('연결 확인 실패')
-        },
-        onUnavailable:async()=>{if(own===generation&&phase==='online')fail()}
-      })
+          attempts=0
+          for(const {id,hash,seen=null,replied=null} of devices)live.set(id,{hash,seen,replied})
+          update('online',fixed.endpoint)
+        }
+        try{handle=fixed.connect({origin,onReady,onClose})}
+        catch{onClose()}
+      }
+      connect()
       return status()
     }catch{
       if(own!==generation)return status()
       stop()
-      if(fixed)retryFixed(listen)
-      else update('failed')
+      retryFixed(listen)
       return status()
     }
   }

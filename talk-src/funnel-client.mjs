@@ -1,5 +1,7 @@
 import {execFile} from 'node:child_process'
 import {existsSync} from 'node:fs'
+import {mkdir,readFile,writeFile,rename} from 'node:fs/promises'
+import {join} from 'node:path'
 
 // 고정 주소를 Tailscale Funnel로 연다. 인터넷 → Tailscale → 이 PC의 비서톡(127.0.0.1)으로 바로 들어온다.
 // 443과 8443은 다른 프로그램이 쓰는 일이 많아 10000번만 쓰고, 이 번호의 설정만 바꾼다.
@@ -12,7 +14,31 @@ const command=args=>new Promise((resolve,reject)=>{
   child.stdin?.end()
 })
 
-export function funnel(endpoint,{previous,run=command,every=60000}={}){
+// 첫 연결 버튼과 수동 등록 명령은 같은 검사를 거친다. 여기서는 주소만 저장한다.
+export async function registerFunnel(profile,run=command){
+  const file=join(profile,'relay.json')
+  const old=await readFile(file,'utf8').then(JSON.parse).catch(err=>{
+    if(err.code==='ENOENT')return {}
+    throw Error('비서톡 연결 설정을 읽지 못했습니다.')
+  })
+  const status=await run(['status','--json']).catch(()=>{throw Error('Tailscale을 설치하고 로그인한 뒤 다시 시도하세요.')})
+  const me=JSON.parse(status)
+  if(me.BackendState!=='Running'||!me.Self?.Online)throw Error('Tailscale을 먼저 켜 주세요.')
+  const enabled=Object.keys(me.Self.CapMap||{}).some(k=>/funnel-ports\?ports=([\d,-]+)/.exec(k)?.[1].split(',').includes('10000'))
+  if(!enabled)throw Error('Tailscale 관리 화면에서 Funnel 10000번을 허용해 주세요.')
+  const host=me.Self.DNSName.replace(/\.$/,'')+':10000',endpoint='https://'+host
+  if(!funnelAddress.test(endpoint))throw Error('Tailscale 기기 이름을 확인하세요.')
+  const now=JSON.parse(await run(['funnel','status','--json'])||'{}')
+  if(now.TCP?.['10000']&&now.Web?.[host]?.Handlers?.['/']?.Proxy!=='http://127.0.0.1:'+port)throw Error('10000번을 이미 다른 프로그램이 사용 중입니다.')
+  if(old.endpoint===endpoint)return old
+  const data={endpoint,...(typeof old.endpoint==='string'&&{previous:old.endpoint})}
+  await mkdir(profile,{recursive:true})
+  await writeFile(file+'.tmp',JSON.stringify(data))
+  await rename(file+'.tmp',file)
+  return data
+}
+
+export function funnel(endpoint,{previous,pickleDevice,run=command,every=60000}={}){
   if(!funnelAddress.test(endpoint))throw Error('Tailscale 주소를 확인하세요.')
   const host=new URL(endpoint).host
   // 켜기와 끄기가 겹치면 늦게 끝난 쪽이 이기므로 차례대로 한다.
@@ -22,11 +48,21 @@ export function funnel(endpoint,{previous,run=command,every=60000}={}){
     const all=JSON.parse(await run(['funnel','status','--json'])||'{}')
     return {used:!!all.TCP?.['10000'],target:all.Web?.[host]?.Handlers?.['/']?.Proxy,open:all.AllowFunnel?.[host]===true}
   }
+  let pickleAddress
+  function inviteAddress(kind){
+    if(kind!=='pickle'||!pickleDevice)return endpoint
+    if(!pickleAddress)throw Error('피클 전용 Tailscale 기기의 연결을 확인한 뒤 잠시 후 다시 시도하세요.')
+    return pickleAddress
+  }
   const running=async()=>{
     const s=JSON.parse(await run(['status','--json']))
+    // 다음 초대를 다른 기기로 보내지 않도록 등록한 기기 ID와 같은 네트워크의 이름을 함께 확인한다.
+    const expected='office-talk.'+s.CurrentTailnet?.MagicDNSSuffix
+    const peer=pickleDevice&&Object.values(s.Peer||{}).find(p=>p.ID===pickleDevice&&p.Online===true)
+    pickleAddress=peer&&peer.DNSName===expected+'.'&&host.endsWith('.'+s.CurrentTailnet.MagicDNSSuffix+':10000')?'https://'+expected:null
     return s.BackendState==='Running'&&s.Self?.Online!==false&&s.Self?.DNSName?.replace(/\.$/,'')===host.split(':')[0]
   }
-  return {endpoint,previous,port,via:'tailscale',connect({origin,onReady,onClose}){
+  return {endpoint,previous,port,via:'tailscale',inviteAddress,connect({origin,onReady,onClose}){
     let closed=false,mine=false,timer
     const end=()=>{if(closed)return;closed=true;clearTimeout(timer);onClose()}
     const good=async()=>{

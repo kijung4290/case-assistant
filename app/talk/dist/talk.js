@@ -6315,7 +6315,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         { target: "@agents", text: "에이전트 탭으로 이동하세요." },
         { target: "@assist-list", text: "비서 앱 연결을 누르세요. 피클이나 뮤즈 외에 HTTP 요청이 가능한 다른 비서도 연결할 수 있어요." },
         { target: "@pick-muse", text: "예시로 뮤즈를 골라 보세요. 이 단계에서는 아직 외부에 연결하지 않아요." },
-        { target: "@close", text: "실제로 연결할 때는 연결을 켜고 문구를 복사해 비서에게 보내세요. 받은 숫자 6자리로 승인하면 돼요. 문구로 안 되면 ‘커넥터 주소로 연결’(MCP)을 고르세요. 지금은 닫기를 눌러요." }
+        { target: "@close", text: "실제로 연결할 때는 PC에서 Tailscale에 로그인하고 ‘Tailscale 연결 켜기’를 누르세요. 비서톡 연결 주소가 인터넷에 공개돼요. 연결 문구는 해당 비서의 개인 대화에만 보내세요. 받은 숫자 6자리로 승인하면 돼요. 문구로 안 되면 ‘커넥터 주소로 연결’(MCP)을 고르세요. 지금은 닫기를 눌러요." }
       ] },
       { title: "휴대폰에서 쓰기 준비하기", pc: true, own: true, keywords: ["휴대폰", "핸드폰", "아이폰", "모바일", "QR"], steps: [
         { target: "@settings", text: "톱니바퀴를 눌러 설정을 여세요." },
@@ -6366,7 +6366,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   var submitting = false;
   var search = "";
   var showHidden = false;
-  var carrier = (josa = "") => state.assistants.via === "tailscale" ? "Tailscale" + (josa && "을") : "Cloudflare" + josa;
+  var carrier = (josa = "") => "Tailscale" + (josa && "을");
   var person = (id) => state.people.find((p) => p.id === id);
   var room = () => state.rooms.find((t) => t.id === current);
   var peer = (t) => person(t.peers[0]);
@@ -6915,9 +6915,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       return;
     }
     const pick = Object.entries(assistants).map(([id, name2]) => `<button class="pair-choice" data-guide="pick-${id}" aria-pressed="${kind === id}">${face({ code: id })}${name2}</button>`).join("");
-    panel.innerHTML = `<div class="pair-choices">${pick}</div>` + input("assistant-name", "비서 이름", nickname, 28) + (fixed ? `<div class="ways" role="group" aria-label="연결 방식">${[["text", "문구로 연결", "대화창에 붙여 넣기"], ["connector", "커넥터 주소로 연결", "앱 설정에 붙여 넣기"]].map(([id, a, b]) => `<button type="button" data-guide="way-${id}" aria-pressed="${method === id}"><strong>${a}</strong><small>${b}</small></button>`).join("")}</div>` : byConnector(kind) ? hint(assistants[kind] + "은 커넥터 주소로 연결하는 앱이에요. 커넥터 주소는 고정 연결을 등록한 PC에서 만들 수 있어요.") : "") + (starting ? `<div class="status"><div class="waiting"><i></i>비서 연결 준비 중…</div>${stop}</div>` : online ? confirmBtn("assistant-invite", (method === "connector" && fixed ? "커넥터 주소 " : "연결 문구 ") + (phone ? "만들기" : "복사"), "Copy") : confirmBtn("assistant-start", phase === "failed" ? "다시 시도" : fixed ? "고정 연결 켜기" : "임시 연결 켜기", "Plug")) + (trouble ? hint("연결이 되지 않아 계속 다시 시도하고 있어요. 인터넷 연결을 확인해 주세요.") : "") + (phase === "failed" ? hint("주소를 열지 못했어요. 인터넷과 " + carrier() + " 접속을 확인하세요.") : "") + (online ? hint(method === "connector" && fixed ? "비서 앱의 사용자 지정 커넥터(MCP) 설정에 주소를 한 번 넣으면 계속 이어져요. 자동 답장에는 비서 앱의 예약 확인 기능이 필요해요." : "문구를 비서 앱에 보내고 확인 숫자를 입력하세요. " + (fixed ? "<strong>문구로 안 되면 ‘커넥터 주소로 연결’(MCP)을 쓰세요.</strong> " : "") + "자동 답장에는 비서 앱의 예약 확인 기능이 필요해요.") : hint(fixed ? "이 PC 전용 " + carrier() + " 주소로 비서에게 지정한 질문만 전달해요. 한 번 승인한 비서는 앱이나 PC를 다시 켜도 저절로 이어져요." : "Cloudflare 임시 주소로 선택한 비서에게 새 질문만 전달해요. 앱을 종료하면 연결이 끊겨요. 다시 열면 기존 비서에 새 문구로 연결하세요." + (office ? " 처음 한 번은 연결 프로그램(약 50MB)을 받아서 시간이 걸려요." : ""))) + guests.map((p, i) => `<div class="paired">${face(p, "small")}<div><strong>${escape(p.name)}</strong><small>${status(p)}</small></div>
+    panel.innerHTML = `<div class="pair-choices">${pick}</div>` + input("assistant-name", "비서 이름", nickname, 28) + (fixed ? `<div class="ways" role="group" aria-label="연결 방식">${[["text", "문구로 연결", "대화창에 붙여 넣기"], ["connector", "커넥터 주소로 연결", "앱 설정에 붙여 넣기"]].map(([id, a, b]) => `<button type="button" data-guide="way-${id}" aria-pressed="${method === id}"><strong>${a}</strong><small>${b}</small></button>`).join("")}</div>` : byConnector(kind) ? hint(assistants[kind] + "은 커넥터 주소로 연결하는 앱이에요. 커넥터 주소는 고정 연결을 등록한 PC에서 만들 수 있어요.") : "") + (starting ? `<div class="status"><div class="waiting"><i></i>비서 연결 준비 중…</div>${stop}</div>` : online ? confirmBtn("assistant-invite", (method === "connector" && fixed ? "커넥터 주소 " : "연결 문구 ") + (phone ? "만들기" : "복사"), "Copy") : confirmBtn("assistant-start", phase === "failed" ? "다시 시도" : "Tailscale 연결 켜기", "Plug")) + (trouble ? hint("연결이 되지 않아 계속 다시 시도하고 있어요. 인터넷 연결을 확인해 주세요.") : "") + (phase === "failed" ? hint("주소를 열지 못했어요. 인터넷과 " + carrier() + " 접속을 확인하세요.") : "") + (online ? hint(method === "connector" && fixed ? "비서 앱의 사용자 지정 커넥터(MCP) 설정에 주소를 한 번 넣으면 계속 이어져요. 자동 답장에는 비서 앱의 예약 확인 기능이 필요해요." : "문구를 비서 앱에 보내고 확인 숫자를 입력하세요. " + (fixed ? "<strong>문구로 안 되면 ‘커넥터 주소로 연결’(MCP)을 쓰세요.</strong> " : "") + "자동 답장에는 비서 앱의 예약 확인 기능이 필요해요.") : hint("Tailscale Funnel을 켜면 비서톡 연결 주소가 인터넷에 공개돼요. 승인된 비서만 자신에게 온 질문을 읽을 수 있어요. 처음에는 PC에서 Tailscale에 로그인하고 연결을 켜세요.")) + guests.map((p, i) => `<div class="paired">${face(p, "small")}<div><strong>${escape(p.name)}</strong><small>${status(p)}</small></div>
       ${p.ready ? btn("visit-" + i, "대화") + (fixed ? btn("reset-" + i, "재발급") : "") : online ? btn("rejoin-" + i, "다시 연결") : ""}
-      <button data-guide="unpair-${i}" class="remove" aria-label="${escape(p.name)} 등록 해제" title="등록 해제">${icon("X", 16)}</button></div>`).join("") + (online ? `<div class="status"><span><i class="lamp on"></i>${fixed ? "고정" : "임시"} 주소 사용 중</span>${stop}</div>` : "");
+      <button data-guide="unpair-${i}" class="remove" aria-label="${escape(p.name)} 등록 해제" title="등록 해제">${icon("X", 16)}</button></div>`).join("") + (online ? `<div class="status"><span><i class="lamp on"></i>Tailscale 고정 주소 사용 중</span>${stop}</div>` : "");
     const name = g("assistant-name");
     name.oninput = () => {
       nickname = name.value;
@@ -6942,7 +6942,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       if (!guests.some((p) => p.ready)) return api("assistant-stop");
       modal(
         "모든 비서 연결을 끌까요?",
-        hint(fixed ? "모든 비서와의 연결을 일시 중지해요. 앱을 다시 열어도 꺼진 채로 있고, 고정 연결을 켜면 다시 이어져요. 영구 해제하려면 이름 옆 ×를 누르세요." : "대화는 남지만 아직 받지 못한 답장은 더 이상 도착하지 않아요. 다시 켜면 각 비서에게 새 문구를 보내야 해요."),
+        hint("모든 비서와의 연결을 일시 중지해요. 앱을 다시 열어도 꺼진 채로 있고, 고정 연결을 켜면 다시 이어져요. 영구 해제하려면 이름 옆 ×를 누르세요."),
         confirmBtn("stop-all", "연결 끄기", "Plug"),
         async () => {
           await api("assistant-stop");

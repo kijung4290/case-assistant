@@ -22,7 +22,7 @@ export async function wakeRoutes(request: Request, env: Env, path: string, p: Pr
   const setup = self ? { setup_url: new URL('/#wake-agent=' + encodeURIComponent(agent.id), request.url).href } : {};
   if (!env.NOTIFICATIONS) {
     if (method === 'GET') return json({ ...unsupported, ...setup });
-    fail(501, 'wake_unavailable', 'Webhook wakes require the Cloudflare notification binding.');
+    fail(501, 'wake_unavailable', '이 PC에서는 웹훅 알림을 지원하지 않습니다.');
   }
   let input: unknown;
   if (method === 'PUT') {

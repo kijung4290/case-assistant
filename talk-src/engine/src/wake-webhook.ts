@@ -75,8 +75,7 @@ function publicStatus(record: RecordState): WakeWebhookStatus {
 }
 
 // One durable, coalesced wake per recipient. Queue metadata contains no secrets.
-// Owner-entered credentials live in a separate private DO record, encrypted at
-// rest by Cloudflare, and are never returned by any application read endpoint.
+// 인증 정보는 조회 결과에 포함하지 않는다. 비서톡 PC 앱은 웹훅을 사용하지 않는다.
 export class WakeWebhook {
   private serial: Promise<unknown> = Promise.resolve();
   constructor(private storage: Storage, private env: Env,

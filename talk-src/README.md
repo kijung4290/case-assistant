@@ -22,10 +22,10 @@ Node.js 23 이상이 필요합니다. 라이브러리 버전은 같은 결과가
 | `runners.mjs` | Codex·Claude Code·Antigravity·Gemini 실행과 박주임 도우미의 답 |
 | `assistant-gateway.mjs`, `assistant-mcp.mjs` | 비서 앱의 연결 문구, 수신함, 대화 모드, 커넥터(MCP) |
 | `funnel-client.mjs` | 고정 주소를 이 PC의 Tailscale Funnel로 여는 부분 |
-| `relay-client.mjs`, `relay/` | 고정 주소용 Cloudflare Worker `office-talk-bridge`와 PC 쪽 연결 |
+| `office/standard-funnel.cjs` | 표준 포트를 쓰는 피클용 Tailscale 기기 관리 |
 | `allowed.mjs` | 휴대폰에서 할 수 있는 작업 목록 |
 | `ui/` | 화면. `Index.html`의 길제비 부분은 직접 고치지 않음 |
-| `office/` | 비서실에 끼우는 부분(본체 연결, 휴대폰 화면, 중계 등록) |
+| `office/` | 비서실에 끼우는 부분(본체 연결, 휴대폰 화면, Tailscale 등록) |
 | `engine/` | 메시지 엔진. [AgentPeerChat](https://github.com/AgenticsWorks/AgentPeerChat) 커밋 `9edfadf`에서 쓰는 파일만 가져옴(MIT) |
 | `tests/` | 검사 |
 
@@ -35,26 +35,23 @@ Node.js 23 이상이 필요합니다. 라이브러리 버전은 같은 결과가
 
 ## 고정 주소
 
-비서 앱 연결을 계속 유지하려면 아래 둘 중 하나로 PC를 등록합니다. 등록하지 않으면 임시 주소를 씁니다.
+### 처음 연결하기
 
-### Tailscale Funnel (권장)
-
-1. Tailscale이 켜진 PC에서 `node office/setup-funnel.cjs`를 실행합니다.
-2. 비서실을 다시 켜면 `https://<PC 이름>.ts.net:10000`이 열립니다. 비서 앱에는 바뀐 주소만 알려 주면 되고, 예전 중계에서 받은 키는 그대로 씁니다.
-3. `node office/setup-funnel.cjs --undo`를 실행하면 이전 주소로 돌아갑니다.
+1. PC에서 Tailscale에 로그인합니다. Funnel 사용 권한이 있어야 합니다.
+2. 비서톡 → 에이전트 → 비서 앱 연결 → **Tailscale 연결 켜기**를 누릅니다. 이 PC의 고정 주소 `https://<PC 이름>.ts.net:10000`이 열립니다. 앱에서 직접 등록할 수 있고 개발 폴더에서는 `node office/setup-funnel.cjs`로 미리 등록할 수 있습니다.
+3. 예전 중계에서 전환한 사용자는 비서 앱의 수신함과 답장 주소도 바꿔 주세요. 이전에 승인한 키와 밀린 질문은 유지됩니다. 연결을 멈추려면 비서 앱 연결에서 **연결 끄기**를 누릅니다.
 
 Funnel은 계정 안의 기기뿐 아니라 **인터넷 전체에 열리는 주소**입니다. 비서 앱의 서버가 인터넷 쪽에서 들어오기 때문에 필요합니다. 비서톡의 비서용 통로만 열리고, 키가 없는 요청은 거절합니다. 대화 화면과 휴대폰 화면은 이 주소로 열 수 없습니다. 비서톡에서 연결을 끄면 주소도 닫힙니다. 10000번만 쓰며 443·8443 설정은 바꾸지 않습니다.
 
-### 표준 포트만 쓸 수 있는 비서 앱
+### 피클처럼 표준 포트만 쓸 수 있는 비서 앱
 
-피클처럼 바깥으로 443번만 나갈 수 있는 앱은 10000번 주소에 닿지 못합니다. 아래 Cloudflare 중계에 `TARGET`을 정해 올리면 받은 요청을 Tailscale 주소로 넘기기만 하며, 그 앱에는 `workers.dev` 주소를 알려 줍니다.
+기본 기기의 443번에서 비공개 화면을 쓰고 있다면 그 포트에 Funnel을 켜지 마세요. 이 PC에 별도의 Tailscale 기기 `office-talk`을 등록하면 비서톡용 443번을 따로 쓸 수 있습니다. 뮤즈는 기존 10000번을 유지합니다. 두 주소 모두 같은 비서톡 서버로 바로 연결됩니다.
 
-`npx wrangler deploy --keep-vars --var TARGET:https://<PC 이름>.ts.net:10000`
+설치판은 설치 폴더의 `resources/talk-tools`에 도구가 있습니다. Node.js가 필요합니다. 아래 명령은 소스 폴더 기준이며 설치판 도구 폴더에서 실행할 때는 `office/`를 생략하세요.
 
-### Cloudflare 중계
+1. 위의 Tailscale 10000번 연결이 켜진 Windows PC에서 `node office/standard-funnel.cjs --login`을 실행하고 같은 네트워크에 `office-talk`을 승인합니다. 이미 같은 기기를 등록한 경우에도 `--login`을 한 번 실행하면 기기 ID를 비서톡에 저장합니다. 별도 기기의 인증 정보와 인증서는 `%LOCALAPPDATA%\OfficeTalkFunnel`에 보관됩니다. 이 폴더를 공유하지 마세요.
+2. `node office/standard-funnel.cjs`를 실행해 둡니다. 이 도구는 기본 기기의 설정을 읽기만 합니다. 전용 기기는 별도 통신 경로와 사용자 모드로 동작하며 DNS와 다른 기기가 알리는 경로를 가져오지 않습니다. 같은 네트워크의 별도 기기인지, 비서톡의 고정 주소와 로컬 서버가 맞는지 15초마다 확인합니다. 비서톡 연결을 끄면 다음 점검 때 443번 공개도 멈춥니다.
+3. `https://office-talk.<네트워크 이름>.ts.net/health`에서 `agent-talk`을 확인합니다. 비서실을 다시 켜면 피클 연결 문구에 전용 주소가 자동으로 들어갑니다. 피클 개인 대화에만 붙여 넣습니다. 10분 안에 피클이 알려 준 여섯 자리를 비서톡에 입력합니다. 이미 승인된 키가 있으면 주소만 바꿉니다.
+4. 피클에서 수신함과 답장, 기존 예약에 같은 전용 주소를 사용합니다. 인증된 수신함이 200을 반환한 뒤 기존 주기로 예약을 켜고 비서톡에서 실제 답장을 확인합니다. 예전에 등록 해제한 방에는 새 피클이 들어오지 않으므로 새로 연결한 방을 씁니다.
 
-1. `node office/setup-relay.cjs`로 장치 키를 만들고 `PC_HASH` 값을 얻습니다. 키는 Windows 자격 증명 관리자에 보관됩니다.
-2. `relay/`를 영문 경로에 복사해 `npx wrangler deploy --secrets-file <PC_HASH를 적은 JSON>`으로 배포합니다. 한글 경로에서는 wrangler가 종료 중 멈출 수 있습니다.
-3. `node office/setup-relay.cjs https://office-talk-bridge.<계정>.workers.dev`로 주소를 등록하고 비서실을 다시 켭니다.
-
-중계는 PC 한 대만 받습니다. `tests/office/relay.mjs`는 실제 중계에 붙으므로 비서실이 고정 연결을 쓰는 동안에는 실행하지 않습니다.
+Windows에 다시 로그인한 뒤에도 전용 도구가 실행돼야 피클이 연결됩니다. 수동으로 켤 때는 [비서톡 피클 연결.cmd](office/비서톡%20피클%20연결.cmd)를 실행하고 창을 열어 둡니다. 이미 실행 중이면 중복으로 열리지 않습니다. 기기 인증 만료 시에는 `--login`으로 다시 승인합니다. 전용 도구를 종료할 때는 실행 중인 창에서 Ctrl+C를 누릅니다. 기본 PC의 443번, 8443번, 10000번은 이 도구가 켜거나 끄지 않습니다.

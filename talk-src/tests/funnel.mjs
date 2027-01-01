@@ -4,13 +4,13 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {mkdirSync,mkdtempSync} from 'node:fs'
 import {openTalk} from '../.build/service.mjs'
-import {funnel,funnelAddress} from '../funnel-client.mjs'
+import {funnel,funnelAddress,registerFunnel} from '../funnel-client.mjs'
 const wait=ms=>new Promise(r=>setTimeout(r,ms))
 const until=async(f,why)=>{for(let i=0;i<300;i++){if(await f())return;await wait(20)}assert.fail(why)}
 const host='pc.test.ts.net:10000',endpoint='https://'+host,others={'pc.test.ts.net:8443':{Handlers:{'/':{Proxy:'http://127.0.0.1:8799'}}}}
 const pc={up:true,calls:[],config:{TCP:{8443:{HTTPS:true}},Web:{...others},AllowFunnel:{'pc.test.ts.net:8443':true}}}
 const run=async args=>{
-  if(args[0]==='status')return JSON.stringify({BackendState:pc.up?'Running':'Stopped',Self:{Online:pc.up,DNSName:'pc.test.ts.net.'}})
+  if(args[0]==='status')return JSON.stringify({BackendState:pc.up?'Running':'Stopped',Self:{Online:pc.up,DNSName:'pc.test.ts.net.',CapMap:{'funnel-ports?ports=443,8443,10000':[]}},CurrentTailnet:{MagicDNSSuffix:'test.ts.net'},Peer:{example:{ID:'dev1',Online:true,DNSName:'office-talk.test.ts.net.'}}})
   if(args[1]==='status')return JSON.stringify(pc.config)
   pc.calls.push(args.join(' '));await wait(30)
   assert(args.includes('--https=10000'),'다른 번호의 설정을 건드렸습니다: '+args)
@@ -31,11 +31,17 @@ const call=async(key,name,args={},path='/mcp')=>{
   return {status:r.status,text:r.status===200?(await r.json()).result.content[0].text:''}
 }
 try{
-  // 예전 중계 주소에서 승인한 비서
+  const profile=mkdtempSync(join(tmp,'first-'))
+  assert.deepEqual(await registerFunnel(profile,run),{endpoint})
+  const occupied=async args=>args[0]==='status'?run(args):JSON.stringify({TCP:{10000:{HTTPS:true}}})
+  await assert.rejects(registerFunnel(profile,occupied),/다른 프로그램/)
+  await assert.rejects(registerFunnel(profile,async()=>JSON.stringify({BackendState:'Stopped'})),/먼저 켜/)
+  assert.deepEqual(pc.calls,[])
+  // 예전 주소에서 승인한 비서
   let origin
-  const old={endpoint:'https://office-talk-bridge.test.workers.dev',connect({origin:o,onReady}){origin=o;setTimeout(onReady,5);return {close:async()=>{}}}}
+  const old={endpoint:'https://previous.example.test',connect({origin:o,onReady}){origin=o;setTimeout(onReady,5);return {close:async()=>{}}}}
   talk=await open(old);await api('assistant-start');await until(async()=>await phase()==='online','예전 중계 준비 실패')
-  assert.equal((await api('assistant-status')).via,'cloudflare')
+  assert.equal((await api('assistant-status')).via,'tailscale')
   const key=(await api('assistant-invite',{kind:'muse',name:'뮤즈',method:'connector'})).split('/').pop()
   assert.equal((await fetch(origin+'/mcp/'+key,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'ping'})})).status,200)
   const muse=(await api('state')).people.find(p=>p.code==='muse').id,room=await api('start',{members:[muse]})
@@ -44,7 +50,7 @@ try{
 
   // 주소를 옮겨도 같은 키와 밀린 질문이 그대로 이어진다
   pc.up=false
-  talk=await open(funnel(endpoint,{previous:old.endpoint,run,every:60}));talk.resume();await wait(200)
+  talk=await open(funnel(endpoint,{previous:old.endpoint,pickleDevice:'dev1',run,every:60}));talk.resume();await wait(200)
   assert.equal(await phase(),'starting');assert.deepEqual(pc.calls,[],'Tailscale이 꺼져 있는데 주소를 열었습니다.')
   pc.up=true
   await until(async()=>await phase()==='online','Tailscale이 늦게 켜진 뒤 이어지지 않았습니다.')
@@ -53,24 +59,20 @@ try{
   assert.match((await call(key,'check_inbox')).text,/옮기기 전 질문/)
   console.log('통과 · 예전 키와 밀린 질문을 그대로 이어받고, Tailscale이 늦게 켜져도 연결')
 
-  // 표준 포트만 쓸 수 있는 비서는 Cloudflare 통로를 거쳐 같은 키로 들어온다
-  const {Miniflare,convertV4MiniflareOptions}=await import('miniflare')
-  const gate=new Miniflare(convertV4MiniflareOptions({modules:true,scriptPath:join(import.meta.dirname,'../relay/worker.mjs'),compatibilityDate:'2026-10-08',
-    durableObjects:{BRIDGE:{className:'TalkBridge',useSQLite:true}},bindings:{TARGET:local()}}))
-  try{
-    const via=(await gate.ready).origin,bearer={authorization:'Bearer '+key}
-    assert.match(await (await fetch(via+'/inbox?wait=1',{headers:bearer})).text(),/옮기기 전 질문/)
-    assert.equal((await fetch(via+'/inbox',{headers:{authorization:'Bearer '+'x'.repeat(32)}})).status,401)
-    assert.match(await (await fetch(via+'/guide')).text(),/비서톡 비서 연결/)
-    assert.equal((await fetch(via+'/wp-login.php')).status,404)
-    assert.equal((await fetch(via+'/pc',{headers:{upgrade:'websocket',connection:'Upgrade'}}).catch(()=>({status:403}))).status,403)
-    const id=JSON.parse(await (await fetch(via+'/inbox',{headers:bearer})).text()).items[0].id
-    assert.equal((await fetch(via+'/reply',{method:'POST',headers:{...bearer,'content-type':'application/json'},body:JSON.stringify({id,text:'통로로 답장'})})).status,200)
-    assert((await api('history',{id:room})).items.some(m=>JSON.stringify(m).includes('통로로 답장')))
-  }finally{await gate.dispose()}
-  console.log('통과 · 표준 포트 통로로 같은 키 사용, 허용한 주소만 전달')
+  const prompt=await api('assistant-invite',{kind:'pickle',name:'피클'})
+  assert(prompt.includes('https://office-talk.test.ts.net/guide'))
+  assert(!prompt.includes(':10000'))
+  await api('assistant-cancel')
+  const mcp=await api('assistant-invite',{kind:'muse',name:'뮤즈2',method:'connector'})
+  assert(mcp.startsWith(endpoint+'/mcp/'))
+  await api('assistant-cancel')
+  assert.throws(()=>funnel(endpoint,{pickleDevice:'wrong',run}).inviteAddress('pickle'),/전용/)
+  const bearer={authorization:'Bearer '+key}
+  const id=(await (await fetch(local()+'/inbox',{headers:bearer})).json()).items[0].id
+  assert.equal((await fetch(local()+'/reply',{method:'POST',headers:bearer,body:JSON.stringify({id,text:'이전 키로 답장'})})).status,200)
+  assert((await api('history',{id:room})).items.some(m=>m.content==='이전 키로 답장'))
+  console.log('통과 · 기기별 초대 주소, 이전 키로 답장, 잘못된 전용 기기 거절')
 
-  // Worker가 걸러 주던 요청을 PC에서도 막는다
   const probe=await fetch(local()+'/mcp',{headers:{accept:'text/event-stream'}});assert.equal(probe.status,405);assert.equal(probe.headers.get('allow'),'POST')
   const shape=await fetch(local()+'/mcp/{{KEY}}',{method:'POST',body:'{}'});assert.equal(shape.status,404);assert.match((await shape.json()).message,/대체 문자열/)
   assert.equal((await call('x'.repeat(32),'check_inbox')).status,404)

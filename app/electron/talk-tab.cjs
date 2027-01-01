@@ -29,29 +29,18 @@ function screenWith(findPii) {
   };
 }
 
-/**
- * 이 PC에 등록된 고정 중계 (없으면 null → 임시 주소를 쓴다).
- * 주소는 비서톡/relay.json에 있다. Tailscale 주소는 키가 필요 없고, Cloudflare 중계의 장치 키는 자격 증명 관리자에 있다.
- */
-async function savedRelay(profile, readKey) {
-  let endpoint, previous;
+// 이미 등록한 Tailscale 주소만 자동 연결한다. 첫 등록은 PC의 연결 버튼으로 한다.
+async function savedRelay(profile) {
+  let saved;
   try {
-    ({ endpoint, previous } = JSON.parse(fs.readFileSync(path.join(profile, 'relay.json'), 'utf8')));
+    saved = JSON.parse(fs.readFileSync(path.join(profile, 'relay.json'), 'utf8'));
   } catch (err) {
-    if (err.code && err.code !== 'ENOENT') throw new Error('비서톡 고정 연결 설정을 읽지 못했습니다.');
-    return null;
+    if (err.code === 'ENOENT') return null;
+    throw new Error('비서톡 고정 연결 설정을 읽지 못했습니다.');
   }
-  if (/^https:\/\/(?:[a-z0-9-]+\.)+ts\.net:10000$/.test(endpoint)) return { endpoint, ...(typeof previous === 'string' && { previous }) };
-  if (!/^https:\/\/office-talk-bridge\.[a-z0-9-]+\.workers\.dev$/.test(endpoint)) return null;
-  let key;
-  try {
-    key = await readKey();
-  } catch (err) {
-    console.error('비서톡 고정 연결 키:', err.message);
-  }
-  // 조용히 임시 주소로 바꾸면 승인해 둔 비서가 사라진 것처럼 보이므로 알린다
-  if (!/^[\w-]{43}$/.test(key || '')) throw new Error('비서 고정 연결에 쓰는 키를 읽지 못했습니다. 다시 눌러 주세요.');
-  return { endpoint, key };
+  const { endpoint, previous, pickleDevice } = saved || {};
+  if (typeof endpoint !== 'string' || !/^https:\/\/(?:[a-z0-9-]+\.)+ts\.net:10000$/.test(endpoint)) return null;
+  return { endpoint, ...(typeof previous === 'string' && { previous }), ...(typeof pickleDevice === 'string' && { pickleDevice }) };
 }
 
 class TalkTab {
@@ -89,7 +78,7 @@ class TalkTab {
     const [{ openHost }, findPii, fixed] = await Promise.all([
       this.opts.load ? this.opts.load() : import(pathToFileURL(path.join(talkDir, 'host.mjs')).href),
       this.opts.findPii(),
-      savedRelay(this.opts.profile, this.opts.relayKey),
+      savedRelay(this.opts.profile),
     ]);
     const host = await openHost({
       profile: this.opts.profile,
@@ -115,7 +104,7 @@ class TalkTab {
     return host;
   }
 
-  /** 로그인 직후 자격 증명 관리자가 늦게 준비돼도 탭을 열 필요 없이 다시 시도한다. */
+  /** 로그인 직후 연결 설정이 늦게 준비돼도 탭을 열 필요 없이 다시 시도한다. */
   scheduleAutoStart(delay = 3000) {
     if (this.closed || this.host || this.autoTimer) return;
     this.autoTimer = setTimeout(async () => {

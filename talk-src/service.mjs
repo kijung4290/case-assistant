@@ -33,7 +33,7 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
   const sql=DB.sqlite
   const env={DB,SETUP_SECRET:secret('boot')}
   const keys=new Map(), agents=new Map(), jobs=new Map(), issues=new Map()
-  let bridge,closed=false
+  let bridge,closed=false,registering
   const call=async (who,path,data,method=data?'POST':'GET')=>{
     const headers={'Content-Type':'application/json','Idempotency-Key':randomUUID()}
     if(who) headers.Authorization='Bearer '+keys.get(who)
@@ -103,8 +103,12 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
     .all(gatewayOptions.fixed.endpoint).filter(p=>guests.has(p.id)&&active(p.id))
     .map(p=>({id:p.id,hash:p.hash,seen:Date.parse(p.last_checked_at)||null,replied:Date.parse(p.last_reply)||null}))
   // 고정 주소를 옮기면 승인해 둔 비서의 키도 새 주소에서 그대로 쓴다. 비서 앱에는 바뀐 주소만 알려 주면 된다.
-  if(gatewayOptions.fixed?.previous)sql.prepare('UPDATE talk_devices SET endpoint=? WHERE endpoint=?').run(gatewayOptions.fixed.endpoint,gatewayOptions.fixed.previous)
-  if(gatewayOptions.fixed)for(const {id} of saved())await login(id)
+  async function restoreGuests(){
+    const fixed=gatewayOptions.fixed
+    if(fixed.previous)sql.prepare('UPDATE talk_devices SET endpoint=? WHERE endpoint=?').run(fixed.endpoint,fixed.previous)
+    for(const {id} of saved())await login(id)
+  }
+  if(gatewayOptions.fixed)await restoreGuests()
   // 고정 연결을 켜 두었으면 앱을 다시 열 때 저절로 잇는다. 끄면 꺼진 채로 둔다.
   const keepOn=on=>{if(gatewayOptions.fixed)sql.prepare('INSERT OR REPLACE INTO talk_settings VALUES(?,?)').run('assistants',on?'on':'off')}
   const wanted=()=>{const row=sql.prepare("SELECT value FROM talk_settings WHERE name='assistants'").get();return row?row.value==='on':saved().length>0}
@@ -386,7 +390,20 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
       sql.exec('PRAGMA wal_checkpoint(TRUNCATE)')
       return {cleared:keep}
     },
-    'assistant-start':()=>{keepOn(true);return gateway.start()},
+    'assistant-start':async()=>{
+      if(!gatewayOptions.fixed){
+        check(gatewayOptions.configure,'먼저 이 PC에서 Tailscale 연결을 설정하세요.')
+        if(!registering)registering=gatewayOptions.configure().then(async fixed=>{
+          check(!closed,'비서톡을 다시 열어 주세요.')
+          gatewayOptions.fixed=fixed
+          try{await restoreGuests()}catch(err){gatewayOptions.fixed=null;throw err}
+        }).finally(()=>{registering=null})
+        await registering
+      }
+      check(!closed)
+      keepOn(true)
+      return gateway.start(gatewayOptions.fixed)
+    },
     'assistant-stop':()=>{keepOn(false);return gateway.stop()},
     'assistant-status':()=>gateway.status(),
     'assistant-cancel':()=>gateway.cancel(),

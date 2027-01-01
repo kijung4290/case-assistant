@@ -15,11 +15,8 @@
     "esbuild": "0.28.2",
     "lucide": "0.468.0",
     "marked": "18.0.14",
-    "miniflare": "5.20261001.0-alpha",
     "qrcode-generator": "1.4.4",
     "uint8array-extras": "1.6.0",
-    "@block65/webcrypto-web-push": "2.0.0",
-    "wrangler": "4.146.0",
-    "ws": "8.23.4"
+    "@block65/webcrypto-web-push": "2.0.0"
   }
 }
