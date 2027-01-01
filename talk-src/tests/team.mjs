@@ -77,6 +77,16 @@ try{
   t0=Date.now();await api('send',{id:solo,text:'바로 답해 줘',approved});const [fast]=(await hold).items;assert.equal(fast.text,'바로 답해 줘');assert(Date.now()-t0<2500,'새 질문을 바로 받지 못했습니다.')
   assert.deepEqual((await api('state')).rooms.find(r=>r.id===solo).waiting.map(w=>w.id),[duet])
   await tool(mcp,'send_reply',{id:fast.id,text:'네'});assert.deepEqual((await api('state')).rooms.find(r=>r.id===solo).waiting,[])
+  // 다시 켜진 비서가 1:1 질문에만 답하고 끝내지 않게, 단체방에 남은 질문을 매번 알려 준다
+  const plain=await api('start',{members:[duet,pickle],title:'둘이 함께'})
+  await api('send',{id:plain,text:'단체방 질문',approved});await api('send',{id:solo,text:'1:1 질문',approved})
+  const both=JSON.parse((await tool(mcp,'check_inbox')).text)
+  assert.deepEqual(both.items.map(m=>[m.text,m.room]),[['단체방 질문','단체방'],['1:1 질문','1:1 방']]);assert.match(both.note,/2개[\s\S]*단체방/)
+  assert.match((await tool(mcp,'send_reply',{id:both.items[1].id,text:'네'})).text,/보냈습니다[\s\S]*1개[\s\S]*단체방/)
+  assert.equal((await tool(mcp,'send_reply',{id:both.items[0].id,text:'할 수 없어요'})).text,'답장을 보냈습니다.')
+  const byHttp=await inbox();let rest=byHttp.length;assert(rest>0)
+  for(const m of byHttp){const r=await post(url+'/reply',{id:m.id,text:'네'},{authorization:'Bearer '+join1.body.token});assert.equal(r.body.left,--rest);assert.equal(!!r.body.note,rest>0)}
+  console.log('통과 · 1:1과 단체방 구분, 답하지 않은 질문 알림')
   t0=Date.now();const long=fetch(url+'/inbox?wait=3',{headers:{authorization:'Bearer '+join1.body.token}});assert.equal((await long).status,200)
   console.log('통과 · 대화 모드로 새 질문 바로 받기, 기다리는 비서 표시')
   await api('team-update',{id:team,members:members.map(m=>({...m,role:'정리하기'})),share:false})

@@ -6758,8 +6758,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     fit();
     field.focus();
   }
-  var callOnce = "비서톡에서 새 질문을 확인하고 바로 답장해 줘.";
-  var callTalk = "지금부터 10분 동안 비서톡 대화 모드로 있어 줘. 새 질문 확인(check_inbox 또는 GET /inbox)을 25초 기다리기로 계속 반복하고, 질문이 오면 바로 답장한 뒤 다시 기다려 줘. 10분이 지나거나 내가 그만하라고 하면 멈춰 줘.";
+  var callOnce = "비서톡 수신함을 확인하고, 1:1 방과 단체방에서 아직 답하지 않은 질문에 하나도 빠짐없이 답장해 줘. 할 수 없는 일이면 할 수 없다고 답장해 줘.";
+  var callTalk = "지금부터 10분 동안 비서톡 대화 모드로 있어 줘. 새 질문 확인(check_inbox 또는 GET /inbox)을 25초 기다리기로 계속 반복하고, 1:1 방과 단체방 질문에 빠짐없이 바로 답장한 뒤 다시 기다려 줘. 할 수 없는 일이면 할 수 없다고 답장해 줘. 10분이 지나거나 내가 그만하라고 하면 멈춰 줘.";
   function callAssistants() {
     const t = room(), names = t.peers.map(person).filter((p) => p.active && p.assistant).map((p) => p.name);
     modal("비서 부르기", `<div class="ensemble">${t.peers.map(person).filter((p) => p.assistant).map((p) => face(p)).join("")}</div>
