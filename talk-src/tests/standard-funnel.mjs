@@ -26,4 +26,16 @@ assert.equal(tool.ready(address,pc,cfg,device,foreground,true),true)
 assert.equal(tool.ready(address,pc,cfg,device,{},true),false)
 foreground.Foreground.session.Web[own]=cfg.Web['pc.example.ts.net:443']
 assert.equal(tool.ready(address,pc,cfg,device,foreground,true),false)
+// 느린 PC에서 열리는 중인 주소를 끄지 않는다. 조건이 어긋나거나 너무 오래 걸리면 끈다.
+const session={Foreground:{session:{TCP:{443:{HTTPS:true}},Web:{[own]:cfg.Web[host]},AllowFunnel:{[own]:true}}}}
+const decide=(alive,age,extra,c=cfg)=>tool.decide(alive,age,watching=>tool.ready(address,pc,c,device,extra,watching))
+assert.equal(decide(false,0,{}),'open')
+assert.equal(decide(false,0,session),'stop')
+assert.equal(decide(true,3000,{}),'wait')
+assert.equal(decide(true,29000,{}),'wait')
+assert.equal(decide(true,31000,{}),'stop')
+assert.equal(decide(true,3000,session),'online')
+assert.equal(decide(true,9e6,session),'online')
+assert.equal(decide(true,3000,{},{...cfg,AllowFunnel:{}}),'stop')
+assert.equal(decide(true,3000,foreground),'stop')
 console.log('통과 · 비서톡 전용 기기·계정·고정 포트 확인, 타 서비스 및 기본 기기 보호')

@@ -26,6 +26,7 @@ const voiceMod = require('./voice.cjs');
 const petTalk = require('./pet-talk.cjs');
 const { WebRemote } = require('./web-remote.cjs');
 const { TalkTab, talkWebFile } = require('./talk-tab.cjs');
+const { TalkDevice } = require('./talk-device.cjs');
 const engines = require('./engines.cjs');
 const { normalizeSchedules, describeSchedule, syncTasks } = require('./scheduler.cjs');
 const { CATEGORIES, normalizePolicy, decide, approvalGuidance } = require('./approval-policy.cjs');
@@ -41,6 +42,7 @@ let hope = null;
 let gallery = null;
 let web = null; // 휴대폰 웹 화면 (Tailscale 전용)
 let talkTab = null; // 비서톡 탭 (원본은 ../talk-src)
+let talkDevice = null; // 피클용 전용 주소를 지키는 도구
 // 홈페이지 관리자 계정은 Windows 자격 증명 관리자에 이 이름으로 둔다 (사용자 결정 2026-12-09)
 const GALLERY_CREDENTIAL = '사례관리비서실-홈페이지';
 
@@ -2045,9 +2047,19 @@ app.whenReady().then(async () => {
     onPosted: onGalleryPosted,
   });
   locked = !SMOKE && lockEnabled(); // 켤 때 비밀번호
+  const talkProfile = path.join(app.getPath('userData'), '비서톡');
+  talkDevice = new TalkDevice({
+    profile: talkProfile,
+    folder: path.join(process.env.LOCALAPPDATA || '', 'OfficeTalkFunnel'),
+    script: app.isPackaged
+      ? path.join(process.resourcesPath, 'talk-tools', 'standard-funnel.cjs')
+      : path.join(__dirname, '..', '..', 'talk-src', 'office', 'standard-funnel.cjs'),
+    onState: () => talkTab.changed(),
+  });
   talkTab = new TalkTab({
     getWindow: () => win,
-    profile: path.join(app.getPath('userData'), '비서톡'),
+    profile: talkProfile,
+    device: () => talkDevice.state,
     version: app.getVersion(),
     isLocked: () => locked,
     isNight: () => themeMode() === 'night',
@@ -2099,6 +2111,7 @@ app.whenReady().then(async () => {
   applyVoiceHotkey();
   if (quietStart) deskPet.show();
   talkTab.scheduleAutoStart();
+  talkDevice.start(3000);
   applyRemote().then((r) => { if (!r.ok && r.text) console.error('휴대폰 웹 화면:', r.text); });
   // Tailscale이 앱보다 늦게 켜지거나 주소가 바뀌면 30초마다 확인해 다시 연다
   setInterval(() => {
@@ -2128,6 +2141,7 @@ app.on('before-quit', () => {
   globalShortcut.unregisterAll();
   if (docWatcher) docWatcher.close();
   if (web) web.stop();
+  if (talkDevice) talkDevice.close();
   if (talkTab) talkTab.close();
   if (bridge) bridge.close();
   try {

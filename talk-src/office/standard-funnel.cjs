@@ -1,4 +1,5 @@
 // 비서톡 10000번을 쓸 수 없는 앱을 위해 같은 PC에 독립된 Tailscale 기기를 둔다.
+// 비서실이 창 없이 켜고 지킨다(app/electron/talk-device.cjs). 사람이 직접 켜는 것은 --login 등록 때뿐이다.
 // 기본 기기에서는 상태만 읽는다. 개인용 443번과 다른 기기의 설정은 바꾸지 않는다.
 'use strict'
 const {execFileSync,spawn}=require('node:child_process')
@@ -29,6 +30,13 @@ function ready(endpoint,pc,config,device,extra,watching=false){
     active.Web?.[ownHost]?.Handlers?.['/']?.Proxy===origin
 }
 
+// 로그인 직후처럼 PC가 느리면 주소가 열리기까지 오래 걸린다. 조건은 맞고 아직 안 열린 것뿐이면 끄지 않고 기다린다.
+function decide(alive,age,check){
+  if(!alive)return check(false)?'open':'stop'
+  if(check(true))return 'online'
+  return age<30000&&check(false)?'wait':'stop'
+}
+
 async function main(){
   if(process.platform!=='win32')throw Error('Windows에서만 실행할 수 있습니다.')
   const path=join(process.env.ProgramFiles,'Tailscale'),folder=join(process.env.LOCALAPPDATA,'OfficeTalkFunnel')
@@ -43,7 +51,7 @@ async function main(){
   const login=process.argv.includes('--login')
   if(!login&&!existsSync(file))throw Error('먼저 --login으로 비서톡 전용 기기를 등록하세요.')
   mkdirSync(folder,{recursive:true})
-  let daemon,listener
+  let daemon,listener,opened=0
   const alive=p=>p&&p.exitCode===null&&!p.signalCode&&!p.killed
   async function connect(){
     try{return device()}catch{}
@@ -75,13 +83,26 @@ async function main(){
     console.log('피클 전용 기기를 등록했습니다. 비서실을 다시 켜면 초대 문구에 전용 주소가 들어갑니다.')
     return
   }
-  // 바로가기를 여러 번 눌러도 같은 기기를 두 번 감시하지 않는다.
+  // 비서실이 켠 경우 바뀐 상태를 알리고, 비서실이 끝나면 함께 끝낸다.
+  let last=''
+  const report=(state,reason='')=>{
+    if(last===state+reason)return
+    last=state+reason
+    if(process.connected)process.send({state,reason})
+    else console.log((state==='online'?'연결됨':'잇는 중')+(reason&&' · '+reason))
+  }
+  process.on('disconnect',()=>process.exit(0))
+  // 두 번 켜도 같은 기기를 두 번 감시하지 않는다.
   const lock=createServer(c=>c.destroy())
   const acquired=await new Promise((resolve,reject)=>{
     lock.once('error',err=>err.code==='EADDRINUSE'?resolve(false):reject(err))
     lock.listen(socket.slice('--socket='.length)+'-watch',()=>resolve(true))
   })
-  if(!acquired){console.log('이미 비서톡 전용 연결 도구가 실행 중입니다.');return}
+  if(!acquired){
+    if(process.connected)process.send({state:'other'},()=>process.exit(0))
+    else console.log('이미 비서톡 전용 연결 도구가 실행 중입니다.')
+    return
+  }
   console.log('비서톡 전용 연결을 확인합니다. 끝내려면 Ctrl+C를 누르세요.')
   const stop=()=>{if(alive(listener))listener.kill();listener=null}
   process.on('exit',stop)
@@ -89,21 +110,32 @@ async function main(){
   process.on('SIGTERM',()=>process.exit(0))
   // --bg 없이 열어 감시를 끝내면 공개 설정이 남지 않게 한다.
   for(;;){
+    let step='비서톡이 아직 준비되지 않음',soon=false
     try{
       const health=await fetch(origin+'/health',{redirect:'error',signal:AbortSignal.timeout(2500)})
       if(!health.ok||(await health.json()).service!=='agent-talk')throw Error()
+      step='전용 기기의 상태를 읽지 못함'
       const {endpoint,pickleDevice}=JSON.parse(readFileSync(join(process.env.APPDATA,'사례관리 비서실','비서톡','relay.json'),'utf8'))
       const own=await connect()
-      if(pickleDevice&&pickleDevice!==own.Self.ID)throw Error()
+      if(own.BackendState==='NeedsLogin'){step='전용 기기의 로그인이 만료됨. --login으로 다시 등록해야 함';throw Error()}
+      if(pickleDevice&&pickleDevice!==own.Self.ID){step='등록한 전용 기기와 다름';throw Error()}
       const extra=read(true,'funnel','status')
-      if(!ready(endpoint,read(false,'status'),read(false,'funnel','status'),own,extra,!!alive(listener)))throw Error()
-      if(!alive(listener)){
+      step='Tailscale 연결이나 비서톡 고정 주소가 준비되지 않음'
+      const pc=read(false,'status'),config=read(false,'funnel','status')
+      const now=decide(!!alive(listener),Date.now()-opened,watching=>ready(endpoint,pc,config,own,extra,watching))
+      if(now==='stop')throw Error()
+      if(now==='online')report('online')
+      else soon=true
+      if(now==='open'){
+        report('starting','주소를 여는 중')
+        opened=Date.now()
         listener=spawn(cli,[socket,'funnel','--yes','--https=443',origin],{windowsHide:true,stdio:'ignore'})
         listener.on('error',()=>{listener=null})
       }
-    }catch{stop()}
-    await wait(15000)
+    }catch{stop();report('starting',step)}
+    // 주소를 여는 동안은 자주 확인해 연결됨을 늦지 않게 알린다.
+    await wait(soon?3000:15000)
   }
 }
-module.exports={ready}
+module.exports={ready,decide}
 if(require.main===module)main().catch(err=>{console.error('비서톡 전용 주소:',err.message.split('\n')[0]);process.exitCode=1})

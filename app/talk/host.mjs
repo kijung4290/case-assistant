@@ -1875,7 +1875,7 @@ var reasons = {
 var connectorReason = "커넥터 키가 맞지 않습니다. MCP 경로는 정상입니다. 키가 취소됐거나 30분 안에 등록하지 않았거나, 키 대신 대체 문자열이 들어갔을 수 있습니다. 주소는 /mcp 로 두고 키 32자리를 Authorization: Bearer 머리글로 보내 보세요. 그래도 안 되면 사용자에게 새 커넥터 주소를 요청하세요.";
 var keyShape = "커넥터 키의 모양이 맞지 않습니다. 키는 32자리입니다. 키 대신 대체 문자열이 들어갔을 수 있으니, 주소는 /mcp 로 두고 키를 Authorization: Bearer 머리글로 보내세요.";
 var cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "600" };
-function assistantGateway({ changed, provision, deliver, inbox, checked, clock = Date.now, delay = (n) => Math.min(6e4, 1e3 * 2 ** n), fixed, saved, remember, forget }) {
+function assistantGateway({ changed, provision, deliver, inbox, checked, clock = Date.now, delay = (n) => Math.min(6e4, 1e3 * 2 ** n), fixed, device, saved, remember, forget }) {
   let attempts = 0;
   let joining = null;
   let handle, server, base = "", phase = "off", pending = null, generation = 0, retry;
@@ -1931,7 +1931,7 @@ function assistantGateway({ changed, provision, deliver, inbox, checked, clock =
   function status() {
     expire();
     const invite2 = pending ? { id: pending.id, kind: pending.kind, name: pending.name, expires: pending.expires, claimed: !!pending.proof, connector: !!pending.connector, knock: !!pending.knock } : null;
-    return { phase, invite: invite2, fixed: !!fixed, via: "tailscale", trouble: phase === "starting" && attempts >= 3, connected: [...live].map(([id2, p]) => ({ id: id2, seen: p.seen, replied: p.replied })) };
+    return { phase, invite: invite2, fixed: !!fixed, via: "tailscale", trouble: phase === "starting" && attempts >= 3, device: device?.() || "", connected: [...live].map(([id2, p]) => ({ id: id2, seen: p.seen, replied: p.replied })) };
   }
   function invite({ kind, name, id: id2, method }) {
     expire();
@@ -3078,12 +3078,13 @@ function funnel(endpoint, { previous, pickleDevice, run = command, every = 6e4 }
 
 // office/host.mjs
 var known = (message) => /^[^A-Za-z]*[가-힣]|^(?:AI 서비스|PC|Tailscale|10000번)/.test(message) ? message : "작업을 마치지 못했어요. 저장 폴더와 권한을 확인해 주세요.";
-async function openHost({ profile, version, parent, emit, screen, fixed = null }) {
+async function openHost({ profile, version, parent, emit, screen, fixed = null, device }) {
   if (typeof screen !== "function") throw Error("개인정보 검사를 준비하지 못했어요.");
   const folder = join5(profile, "기록");
   let lastKey = "", closed = false;
   const gatewayOptions = {
     fixed: fixed ? funnel(fixed.endpoint, fixed) : null,
+    device,
     configure: async () => {
       const data = await registerFunnel(profile);
       return funnel(data.endpoint, data);

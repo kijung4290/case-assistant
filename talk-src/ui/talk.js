@@ -62,6 +62,7 @@ function status(p) {
   if(p.code==='park')return phone?'PC에서 실행 중':'이 PC에서 실행 중'
   if(p.assistant){
     if(!p.ready)return state.assistants.fixed&&state.assistants.phase==='starting'?'다시 잇는 중':'다시 연결 필요'
+    if(p.code==='pickle'&&state.assistants.device==='starting')return '피클 전용 주소를 다시 잇는 중'
     if(p.listening)return '대화 모드 · 바로 답할 수 있어요'
     if(!p.seen)return '승인됨 · 첫 확인 대기'
     return '수신함 확인 '+when(p.seen)+(p.replied?' · 답장 수신':'')
@@ -439,10 +440,10 @@ function assistantPanel(){
 function showAssistants(){
   const panel=$('#assistant-panel')
   if(!panel||!dialog.open)return
-  const {phase,invite,fixed,trouble}=state.assistants
+  const {phase,invite,fixed,trouble,device}=state.assistants
   const online=phase==='online', starting=phase==='starting'
   const guests=state.people.filter(p=>p.assistant&&p.active)
-  const key=JSON.stringify([phase,trouble,invite,guests.map(p=>[p.id,p.ready,!!p.seen,!!p.replied])])
+  const key=JSON.stringify([phase,trouble,device,invite,guests.map(p=>[p.id,p.ready,!!p.seen,!!p.replied])])
   if(key===panelKey)return
   panelKey=key
   clearTimeout(expiration)
@@ -525,7 +526,8 @@ function showAssistants(){
     guests.map((p,i)=>`<div class="paired">${face(p,'small')}<div><strong>${esc(p.name)}</strong><small>${status(p)}</small></div>
       ${p.ready?btn('visit-'+i,'대화')+(fixed?btn('reset-'+i,'재발급'):''):online?btn('rejoin-'+i,'다시 연결'):''}
       <button data-guide="unpair-${i}" class="remove" aria-label="${esc(p.name)} 등록 해제" title="등록 해제">${icon('X',16)}</button></div>`).join('')+
-    (online?`<div class="status"><span><i class="lamp on"></i>Tailscale 고정 주소 사용 중</span>${stop}</div>`:'')
+    (online?`<div class="status"><span><i class="lamp on"></i>Tailscale 고정 주소 사용 중</span>${stop}</div>`:'')+
+    (online&&device?`<div class="status"><span><i class="lamp${device==='online'?' on':''}"></i>피클 전용 주소 ${device==='online'?'연결됨':'다시 잇는 중'}</span></div>`:'')
   const name=g('assistant-name')
   name.oninput=()=>{nickname=name.value}
   for(const id of Object.keys(assistants))g('pick-'+id).onclick=()=>{

@@ -15,7 +15,7 @@ const local={endpoint:'https://pc.test.ts.net:10000',connect({origin,onReady}){
   const timer=setTimeout(onReady,1)
   return {close:async()=>clearTimeout(timer)}
 }}
-const options={clock:()=>now,configure:async()=>{registrations++;return local}}
+const options={clock:()=>now,device:()=>fixed?'online':undefined,configure:async()=>{registrations++;return local}}
 if(fixed)options.fixed=local
 let talk=await openTalk({folder,gatewayOptions:options,runner:async()=>{assert.fail('비서 앱이 CLI를 실행했습니다.')}})
 const api=(name,p)=>talk.request(name,p)
@@ -51,6 +51,7 @@ try{
   await start()
   assert.equal(registrations,fixed?0:1)
   assert.equal((await api('assistant-status')).fixed,true)
+  assert.equal((await api('assistant-status')).device,fixed?'online':'')
   const a=await pair('pickle','피클')
   const b=await pair('muse','뮤즈')
   assert.match(await request('guide'),/비서톡/)

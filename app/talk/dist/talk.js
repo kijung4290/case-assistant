@@ -6415,6 +6415,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     if (p.code === "park") return phone ? "PC에서 실행 중" : "이 PC에서 실행 중";
     if (p.assistant) {
       if (!p.ready) return state.assistants.fixed && state.assistants.phase === "starting" ? "다시 잇는 중" : "다시 연결 필요";
+      if (p.code === "pickle" && state.assistants.device === "starting") return "피클 전용 주소를 다시 잇는 중";
       if (p.listening) return "대화 모드 · 바로 답할 수 있어요";
       if (!p.seen) return "승인됨 · 첫 확인 대기";
       return "수신함 확인 " + when(p.seen) + (p.replied ? " · 답장 수신" : "");
@@ -6838,10 +6839,10 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   function showAssistants() {
     const panel = $2("#assistant-panel");
     if (!panel || !dialog.open) return;
-    const { phase, invite, fixed, trouble } = state.assistants;
+    const { phase, invite, fixed, trouble, device } = state.assistants;
     const online = phase === "online", starting = phase === "starting";
     const guests = state.people.filter((p) => p.assistant && p.active);
-    const key = JSON.stringify([phase, trouble, invite, guests.map((p) => [p.id, p.ready, !!p.seen, !!p.replied])]);
+    const key = JSON.stringify([phase, trouble, device, invite, guests.map((p) => [p.id, p.ready, !!p.seen, !!p.replied])]);
     if (key === panelKey) return;
     panelKey = key;
     clearTimeout(expiration);
@@ -6917,7 +6918,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     const pick = Object.entries(assistants).map(([id, name2]) => `<button class="pair-choice" data-guide="pick-${id}" aria-pressed="${kind === id}">${face({ code: id })}${name2}</button>`).join("");
     panel.innerHTML = `<div class="pair-choices">${pick}</div>` + input("assistant-name", "비서 이름", nickname, 28) + (fixed ? `<div class="ways" role="group" aria-label="연결 방식">${[["text", "문구로 연결", "대화창에 붙여 넣기"], ["connector", "커넥터 주소로 연결", "앱 설정에 붙여 넣기"]].map(([id, a, b]) => `<button type="button" data-guide="way-${id}" aria-pressed="${method === id}"><strong>${a}</strong><small>${b}</small></button>`).join("")}</div>` : byConnector(kind) ? hint(assistants[kind] + "은 커넥터 주소로 연결하는 앱이에요. 커넥터 주소는 고정 연결을 등록한 PC에서 만들 수 있어요.") : "") + (starting ? `<div class="status"><div class="waiting"><i></i>비서 연결 준비 중…</div>${stop}</div>` : online ? confirmBtn("assistant-invite", (method === "connector" && fixed ? "커넥터 주소 " : "연결 문구 ") + (phone ? "만들기" : "복사"), "Copy") : confirmBtn("assistant-start", phase === "failed" ? "다시 시도" : "Tailscale 연결 켜기", "Plug")) + (trouble ? hint("연결이 되지 않아 계속 다시 시도하고 있어요. 인터넷 연결을 확인해 주세요.") : "") + (phase === "failed" ? hint("주소를 열지 못했어요. 인터넷과 " + carrier() + " 접속을 확인하세요.") : "") + (online ? hint(method === "connector" && fixed ? "비서 앱의 사용자 지정 커넥터(MCP) 설정에 주소를 한 번 넣으면 계속 이어져요. 자동 답장에는 비서 앱의 예약 확인 기능이 필요해요." : "문구를 비서 앱에 보내고 확인 숫자를 입력하세요. " + (fixed ? "<strong>문구로 안 되면 ‘커넥터 주소로 연결’(MCP)을 쓰세요.</strong> " : "") + "자동 답장에는 비서 앱의 예약 확인 기능이 필요해요.") : hint("Tailscale Funnel을 켜면 비서톡 연결 주소가 인터넷에 공개돼요. 승인된 비서만 자신에게 온 질문을 읽을 수 있어요. 처음에는 PC에서 Tailscale에 로그인하고 연결을 켜세요.")) + guests.map((p, i) => `<div class="paired">${face(p, "small")}<div><strong>${escape(p.name)}</strong><small>${status(p)}</small></div>
       ${p.ready ? btn("visit-" + i, "대화") + (fixed ? btn("reset-" + i, "재발급") : "") : online ? btn("rejoin-" + i, "다시 연결") : ""}
-      <button data-guide="unpair-${i}" class="remove" aria-label="${escape(p.name)} 등록 해제" title="등록 해제">${icon("X", 16)}</button></div>`).join("") + (online ? `<div class="status"><span><i class="lamp on"></i>Tailscale 고정 주소 사용 중</span>${stop}</div>` : "");
+      <button data-guide="unpair-${i}" class="remove" aria-label="${escape(p.name)} 등록 해제" title="등록 해제">${icon("X", 16)}</button></div>`).join("") + (online ? `<div class="status"><span><i class="lamp on"></i>Tailscale 고정 주소 사용 중</span>${stop}</div>` : "") + (online && device ? `<div class="status"><span><i class="lamp${device === "online" ? " on" : ""}"></i>피클 전용 주소 ${device === "online" ? "연결됨" : "다시 잇는 중"}</span></div>` : "");
     const name = g("assistant-name");
     name.oninput = () => {
       nickname = name.value;

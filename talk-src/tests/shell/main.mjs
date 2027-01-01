@@ -12,7 +12,8 @@ app.whenReady().then(async()=>{
   session.defaultSession.setPermissionRequestHandler((_w,p,done)=>done(allow(p)));session.defaultSession.setPermissionCheckHandler((_w,p)=>allow(p))
   let win,last=''
   const fixed={endpoint:'https://example.test',connect({origin,onReady}){process.env.TALK_FAKE_ORIGIN=origin;setTimeout(onReady,50);return {close:async()=>{}}}}
-  const host=await openTalk({folder:join(app.getPath('userData'),'기록'),port:0,gatewayOptions:{fixed},changed:()=>win?.webContents.send('talk:changed')})
+  const host=await openTalk({folder:join(app.getPath('userData'),'기록'),port:0,gatewayOptions:{fixed,device:()=>process.env.TALK_FAKE_DEVICE||''},changed:()=>win?.webContents.send('talk:changed')})
+  globalThis.talkChanged=()=>win?.webContents.send('talk:changed')
   ipcMain.handle('talk:request',async(_e,action,params)=>{
     try{
       if(action==='update-status')return {value:{phase:'portable',version:'0.0.0'}}

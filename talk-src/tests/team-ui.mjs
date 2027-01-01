@@ -34,6 +34,11 @@ try{
   await click('assistant-switch');await el('assistant-key').waitFor();assert.match(await app.evaluate(({clipboard})=>clipboard.readText()),/\/mcp\/[\w-]{32}$/)
   const code=note.match(/코드 ([\w-]{32}) /)[1];assert.equal((await fetch(await app.evaluate(()=>process.env.TALK_FAKE_ORIGIN)+'/join',{method:'POST',body:JSON.stringify({code})})).status,401)
   await click('assistant-cancel');await el('pick-muse').waitFor();await click('pick-muse');await click('way-connector');await shot('assist-kinds')
+  // 피클 전용 주소를 등록한 PC에서만 상태가 보이고, 창을 연 채로도 바뀐다
+  assert.equal(await page.getByText('피클 전용 주소').count(),0)
+  for(const [state,text] of [['starting','피클 전용 주소 다시 잇는 중'],['online','피클 전용 주소 연결됨']]){
+    await app.evaluate((_,s)=>{process.env.TALK_FAKE_DEVICE=s;globalThis.talkChanged()},state);await page.getByText(text).waitFor();await shot('pickle-'+state)
+  }
   await click('close')
   await click('team');await el('team-name').fill('기획팀')
   for(const name of ['클로드 듀엣','닷츠'])await page.locator('.teammate .line',{hasText:name}).click()

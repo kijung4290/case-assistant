@@ -8,12 +8,13 @@ import { funnel,registerFunnel } from '../funnel-client.mjs'
 // 사례관리 비서실 안에서 쓰는 비서톡 본체. 개인용 비서톡과 대화·연결·포트를 나누어 쓴다.
 const known=message=>/^[^A-Za-z]*[가-힣]|^(?:AI 서비스|PC|Tailscale|10000번)/.test(message)?message:'작업을 마치지 못했어요. 저장 폴더와 권한을 확인해 주세요.'
 
-export async function openHost({profile,version,parent,emit,screen,fixed=null}){
+export async function openHost({profile,version,parent,emit,screen,fixed=null,device}){
   if(typeof screen!=='function')throw Error('개인정보 검사를 준비하지 못했어요.')
   const folder=join(profile,'기록')
   let lastKey='',closed=false
   const gatewayOptions={
     fixed:fixed?funnel(fixed.endpoint,fixed):null,
+    device,
     configure:async()=>{
       const data=await registerFunnel(profile)
       return funnel(data.endpoint,data)

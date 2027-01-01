@@ -44,7 +44,7 @@ async function savedRelay(profile) {
 }
 
 class TalkTab {
-  /** @param {{ getWindow, profile, version, isLocked, isNight, findPii: () => Promise<Function>, onState: (s) => void, onChanged: () => void, load?: () => Promise<any> }} opts */
+  /** @param {{ getWindow, profile, version, isLocked, isNight, findPii: () => Promise<Function>, onState: (s) => void, onChanged: () => void, device?: () => string, load?: () => Promise<any> }} opts */
   constructor(opts) {
     this.opts = opts;
     this.host = null;
@@ -86,6 +86,7 @@ class TalkTab {
       parent: this.opts.getWindow,
       screen: screenWith(findPii),
       fixed,
+      device: this.opts.device,
       emit: () => this.changed(),
     });
     if (this.closed) {

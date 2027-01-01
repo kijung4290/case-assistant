@@ -34,7 +34,7 @@ const connectorReason='커넥터 키가 맞지 않습니다. MCP 경로는 정�
 const keyShape='커넥터 키의 모양이 맞지 않습니다. 키는 32자리입니다. 키 대신 대체 문자열이 들어갔을 수 있으니, 주소는 /mcp 로 두고 키를 Authorization: Bearer 머리글로 보내세요.'
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Max-Age':'600'}
 
-export function assistantGateway({changed,provision,deliver,inbox,checked,clock=Date.now,delay=n=>Math.min(60000,1000*2**n),fixed,saved,remember,forget}){
+export function assistantGateway({changed,provision,deliver,inbox,checked,clock=Date.now,delay=n=>Math.min(60000,1000*2**n),fixed,device,saved,remember,forget}){
   let attempts=0
   let joining=null
   let handle,server,base='',phase='off',pending=null,generation=0,retry
@@ -71,7 +71,7 @@ export function assistantGateway({changed,provision,deliver,inbox,checked,clock=
   function status(){
     expire()
     const invite=pending?{id:pending.id,kind:pending.kind,name:pending.name,expires:pending.expires,claimed:!!pending.proof,connector:!!pending.connector,knock:!!pending.knock}:null
-    return {phase,invite,fixed:!!fixed,via:'tailscale',trouble:phase==='starting'&&attempts>=3,connected:[...live].map(([id,p])=>({id,seen:p.seen,replied:p.replied}))}
+    return {phase,invite,fixed:!!fixed,via:'tailscale',trouble:phase==='starting'&&attempts>=3,device:device?.()||'',connected:[...live].map(([id,p])=>({id,seen:p.seen,replied:p.replied}))}
   }
   function invite({kind,name,id,method}){
     expire()
