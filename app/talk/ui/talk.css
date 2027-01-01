@@ -296,6 +296,8 @@ body.offline::after{content:'PC와 다시 연결하는 중…';position:fixed;z-
 .members.team{display:grid;gap:9px}
 .members.team>div{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(120px,42%);align-items:center}
 @media(max-width:480px){.pair-choices{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.keyrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:14px;background:var(--surface-sub);font-size:13.5px;line-height:1.5}
+.keyrow button{flex-shrink:0}
 
 /* 비서실 휴대폰 화면의 탭 */
 .office-tabs{position:fixed;z-index:9;inset:0 0 auto 0;height:calc(48px + env(safe-area-inset-top));padding:calc(6px + env(safe-area-inset-top)) 12px 4px;display:flex;gap:6px;background:var(--bg-canvas)}

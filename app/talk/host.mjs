@@ -6014,12 +6014,13 @@ var guide = `# 비서톡 비서 연결
 var reasons = {
   400: '요청 형식이 맞지 않습니다. 본문을 JSON으로 보내고, 답장은 {"id":"질문 id","text":"답변"} 형식과 16KB 이내인지 확인하세요.',
   401: "코드나 인증 키가 맞지 않습니다. 코드는 10분 동안 한 번만 쓸 수 있습니다. 사용자에게 새 연결 문구를 요청하세요. 인증 키는 Authorization: Bearer 머리글로 보내세요.",
-  404: "없는 주소이거나 이미 처리한 질문입니다. 사용할 수 있는 주소: GET /guide, POST /join, GET /inbox, POST /reply",
+  404: "없는 주소이거나 이미 처리한 질문입니다. 사용할 수 있는 주소: GET /guide, POST /join, GET /inbox, POST /reply, 커넥터(MCP)는 POST /mcp",
   409: "같은 질문의 답장을 처리하는 중입니다. 잠시 뒤 확인하세요.",
   413: "내용이 너무 큽니다. 답장은 16KB 이내로 보내세요.",
   429: "요청이 너무 많습니다. 1분 뒤 다시 시도하세요.",
   503: "PC의 연결이 준비되지 않았습니다. 잠시 뒤 다시 시도하세요."
 };
+var connectorReason = "커넥터 키가 맞지 않습니다. MCP 경로는 정상입니다. 키가 취소됐거나 30분 안에 등록하지 않았거나, 키 대신 대체 문자열이 들어갔을 수 있습니다. 주소는 /mcp 로 두고 키 32자리를 Authorization: Bearer 머리글로 보내 보세요. 그래도 안 되면 사용자에게 새 커넥터 주소를 요청하세요.";
 var cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "600" };
 function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: tunnel2 = startQuickTunnel, binary, clock = Date.now, pingEndpoint = fetch, delay = (n) => Math.min(6e4, 1e3 * 2 ** n), fixed, saved, remember, forget }) {
   let attempts = 0;
@@ -6041,7 +6042,7 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
   }
   function status() {
     expire();
-    const invite2 = pending ? { id: pending.id, kind: pending.kind, name: pending.name, expires: pending.expires, claimed: !!pending.proof, connector: !!pending.connector } : null;
+    const invite2 = pending ? { id: pending.id, kind: pending.kind, name: pending.name, expires: pending.expires, claimed: !!pending.proof, connector: !!pending.connector, knock: !!pending.knock } : null;
     return { phase, invite: invite2, fixed: !!fixed, trouble: phase === "starting" && attempts >= 3, connected: [...live].map(([id2, p]) => ({ id: id2, seen: p.seen, replied: p.replied })) };
   }
   function invite({ kind, name, id: id2, method }) {
@@ -6153,7 +6154,14 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
       }
       if (pending?.auth === hash2) return send(202, { status: "awaiting_approval" });
       const pair = [...live].find(([, p]) => p.hash === hash2);
-      if (!pair) return fail2(connector ? 404 : 401);
+      if (!pair) {
+        if (!connector) return fail2(401);
+        if (pending?.connector && !pending.knock) {
+          pending.knock = true;
+          emit();
+        }
+        return send(404, { error: 404, message: connectorReason });
+      }
       const [who, agent] = pair;
       const answer = async (id2, text) => {
         if (typeof id2 !== "string" || !/^msg_[a-f0-9]{32}$/.test(id2) || typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > 16384) return 400;
@@ -6246,7 +6254,6 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
           }, onClose: () => {
             if (own !== generation) return;
             live.clear();
-            pending = null;
             attempts = Math.min(attempts + 1, 6);
             update("starting");
             retry = setTimeout(connect, delay(attempts));
@@ -7139,6 +7146,15 @@ async function openHost({ profile, version, parent, emit, screen, fixed = null, 
     }
     if (action === "assistant-invite") {
       keep(await talk.request(action, params), 6e5);
+      return true;
+    }
+    if (action === "assistant-key") {
+      const key2 = /\/mcp\/([\w-]{32})$/.exec(lastKey)?.[1];
+      if (!key2) throw Error("키를 다시 보여 줄 수 없어요. 초대를 취소하고 주소를 새로 복사해 주세요.");
+      clipboard.writeText(key2);
+      setTimeout(() => {
+        if (clipboard.readText() === key2) clipboard.clear();
+      }, 6e5).unref();
       return true;
     }
     if (["assistant-stop", "assistant-cancel", "assistant-approve"].includes(action)) forgetKey();

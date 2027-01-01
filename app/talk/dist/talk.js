@@ -6768,7 +6768,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   var connectorHelp = {
     duet: "Claude 설정의 ‘커넥터’에서 사용자 지정 커넥터를 추가하고, 주소를 붙여 넣은 뒤 로그인은 ‘없음’으로 고르세요.",
     dots: "ChatGPT 설정에서 사용자 지정 커넥터(MCP)를 추가하고 주소를 붙여 넣으세요. 개발자 모드를 켜야 보일 수 있어요. 닷츠 설정에서 이 커넥터를 쓸 수 있는지 확인하세요.",
-    muse: "뮤즈에게 ‘이 MCP 서버를 사용자 지정 커넥터로 추가해 줘’라고 보내고 주소를 붙여 넣으세요."
+    muse: "뮤즈의 사용자 지정 커넥터에 주소는 /mcp 까지만, API 키 칸에는 키만 넣으세요. 인증 방식은 Bearer예요."
   };
   var method = "text";
   var kind = "pickle";
@@ -6824,9 +6824,15 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         }
       }, Math.max(300, remaining + 200));
       const name2 = escape(invite.name);
-      if (invite.connector) panel.innerHTML = `<div class="status"><strong>${name2} · 주소 ${phone ? "준비" : "복사"} 완료</strong><span>${clock(invite.expires)}까지</span></div>` + (phone && letter ? `<textarea class="letter" data-guide="assistant-letter" data-guide-private readonly rows="3" aria-label="커넥터 주소">${escape(letter)}</textarea>` + confirmBtn("assistant-copy", "주소 복사", "Copy") : "") + `<p>${connectorHelp[invite.kind] || "비서 앱의 사용자 지정 커넥터(MCP) 추가 화면에 주소를 붙여 넣으세요. 로그인은 없음으로 고르세요."}</p>` + hint("비서 앱이 이 주소로 들어오면 여기에 바로 연결됨으로 표시돼요. <strong>주소가 곧 열쇠</strong>이니 채팅이나 메모에 올리지 마세요.") + btn("assistant-cancel", "초대 취소");
+      if (invite.connector) panel.innerHTML = `<div class="status"><strong>${name2} · 주소 ${phone ? "준비" : "복사"} 완료</strong><span>${clock(invite.expires)}까지</span></div>` + (phone && letter ? `<textarea class="letter" data-guide="assistant-letter" data-guide-private readonly rows="3" aria-label="커넥터 주소">${escape(letter)}</textarea>` + confirmBtn("assistant-copy", "주소 복사", "Copy") : "") + `<p>${connectorHelp[invite.kind] || "비서 앱의 사용자 지정 커넥터(MCP) 추가 화면에 주소를 붙여 넣으세요. 로그인은 없음으로 고르세요."}</p>` + (invite.knock ? '<p class="alert">비서 앱이 접속했지만 키가 달랐어요. 아래 ‘키만 복사’로 API 키 칸을 다시 채워 보고, 안 되면 초대를 취소하고 새로 만드세요.</p>' : "") + `<div class="keyrow"><span>API 키 칸이 따로 있으면 주소는 <strong>/mcp</strong>까지만 넣으세요.</span>${btn("assistant-key", "키만 복사")}</div>` + hint("비서 앱이 이 주소로 들어오면 여기에 바로 연결됨으로 표시돼요. <strong>주소가 곧 열쇠</strong>이니 채팅이나 메모에 올리지 마세요.") + btn("assistant-cancel", "초대 취소");
       else panel.innerHTML = `<div class="status"><strong>${name2} · ${invite.claimed ? "승인 대기" : phone ? "문구 준비 완료" : "문구 복사 완료"}</strong><span>${clock(invite.expires)}까지</span></div>` + (invite.claimed ? hint(name2 + " 앱이 알려 준 확인 숫자를 입력하세요. 직접 요청한 경우에만 승인하세요.") + input("assistant-proof", "확인 숫자 6자리", "", 6) + confirmBtn("assistant-approve", "승인하고 대화 열기", "ShieldCheck") : `<p>${name2} 앱의 <strong>개인 대화창</strong>에 붙여 넣고 보내세요. 비서가 요청하면 여기에 확인 숫자 입력란이 열려요.</p>` + (phone && letter ? `<textarea class="letter" data-guide="assistant-letter" data-guide-private readonly rows="4" aria-label="연결 문구">${escape(letter)}</textarea>` + confirmBtn("assistant-copy", "문구 복사", "Copy") : "") + hint("문구는 10분간 한 번만 쓸 수 있어요. HTTP 요청을 실행하고 인증 키를 안전하게 보관할 수 있는 비서가 필요해요.")) + btn("assistant-cancel", "초대 취소");
       bind("assistant-cancel", () => api("assistant-cancel"));
+      const only = panel.querySelector('[data-guide="assistant-key"]');
+      if (only) only.onclick = async () => {
+        if (phone && !letter) return notice("키를 다시 보여 줄 수 없어요. 초대를 취소하고 새로 만드세요.");
+        await (phone ? navigator.clipboard.writeText(letter.split("/").pop()) : api("assistant-key"));
+        notice("키만 복사했어요. 비서 앱의 API 키 칸에 붙여 넣으세요.");
+      };
       const copy = panel.querySelector('[data-guide="assistant-copy"]');
       if (copy) copy.onclick = () => navigator.clipboard.writeText(letter).then(() => {
         $2("#dialog-hint").textContent = "복사했어요. 비서 앱의 개인 대화창에 붙여 넣으세요.";
