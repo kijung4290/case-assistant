@@ -37,7 +37,7 @@ const DEFAULT_PORT = 9223; // 희망이음(9222)과 따로
 const PII_PATTERNS = [
   [/01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}/, '휴대전화 번호'],
   [/\b0\d{1,2}[-.)\s]\d{3,4}[-.\s]\d{4}\b/, '전화번호'],
-  [/\b\d{6}[-\s]?[1-4]\d{6}\b/, '주민등록번호'],
+  [/\b\d{6}[-\s]?[1-8]\d{6}\b/, '주민등록번호'],
 ];
 
 // ── 입력 정리 (테스트 가능한 순수 함수) ─────────────────────────────
@@ -146,6 +146,12 @@ class GalleryBrowser {
     this.lastFill = null;
     this.autoLoginFailedFor = null; // 틀린 비밀번호로 계속 시도해 계정이 잠기지 않게
     this.queue = Promise.resolve();
+    this.waitTurn = 0;
+  }
+
+  /** [멈춤]을 누르면 로그인 기다리기를 바로 끝낸다 */
+  cancelWait() {
+    this.waitTurn += 1;
   }
 
   exclusive(fn) {
@@ -163,10 +169,11 @@ class GalleryBrowser {
     return path.join(os.homedir(), '.chrome_gallery_profile');
   }
 
-  async connect() {
+  async connect({ launch = true } = {}) {
     if (this.browser && this.browser.isConnected()) return this.browser;
     const port = this.port();
     if (!(await portOpen(port))) {
+      if (!launch) return null;
       const exe = CHROME_PATHS.find((p) => fs.existsSync(p));
       if (!exe) throw new Error('크롬을 찾을 수 없습니다');
       spawn(exe, [`--remote-debugging-port=${port}`, `--user-data-dir=${this.profileDir()}`, '--no-first-run', LOGIN_URL], { detached: true, stdio: 'ignore' }).unref();
@@ -219,7 +226,9 @@ class GalleryBrowser {
     await Promise.all([pg.waitForNavigation({ waitUntil: 'load', timeout: 20000 }).catch(() => {}), pg.click('input[name=image]')]);
     await sleep(500);
     const ok = await this.openList(pg).catch(() => false);
-    this.autoLoginFailedFor = ok ? null : key;
+    // 로그인 화면이 다시 나왔을 때만 틀린 비밀번호로 기억한다 (접속이 느렸던 것까지 세면 앱을 끌 때까지 자동 로그인이 안 됨)
+    if (ok) this.autoLoginFailedFor = null;
+    else if (/my_login\.php/.test(pg.url()) || (await pg.$('input[name=admin_id]').catch(() => null))) this.autoLoginFailedFor = key;
     return ok;
   }
 
@@ -231,21 +240,31 @@ class GalleryBrowser {
     if (!/my_login\.php/.test(pg.url())) await this.goto(pg, LOGIN_URL).catch(() => {});
     await pg.bringToFront().catch(() => {});
     this.opts.onLoginNeeded();
-    const saved = this.autoLoginFailedFor ? ' (저장한 비밀번호로는 로그인되지 않았습니다. 앱 설정 → 포토갤러리에서 다시 저장해 주세요)' : '';
+    const saved = this.autoLoginFailedFor ? ' (저장한 비밀번호로는 로그인되지 않았습니다. 앱 설정 → 홈페이지 포토에서 다시 저장해 주세요)' : '';
     return { ok: false, state: 'login', text: `홈페이지 관리자 로그인이 필요합니다. 크롬 창에서 로그인해 주세요${saved}. 로그인하면 이어서 진행합니다.` };
   }
 
   async waitLogin(waitSeconds = 300) {
     const end = Date.now() + Math.min(Math.max(Number(waitSeconds) || 300, 10), 600) * 1000;
+    const turn = this.waitTurn;
     let last = await this.status();
     while (!last.ok && Date.now() < end) {
-      await sleep(4000);
+      for (let i = 0; i < 8 && turn === this.waitTurn; i++) await sleep(500);
+      if (turn !== this.waitTurn) return { ok: false, state: 'login', text: '사용자가 멈춰서 로그인 기다리기를 끝냈습니다.' };
+      if (!(await this.connect({ launch: false }))) return { ok: false, state: 'login', text: '크롬 창이 닫혀 로그인 기다리기를 끝냈습니다. 필요하면 다시 요청해 주세요.' };
       const pg = await this.page();
       if (await this.loggedIn(pg)) return { ok: true, state: 'ready', text: '로그인을 확인했습니다. 이어서 진행합니다.' };
       // 사람이 로그인하면 관리자 첫 화면으로 넘어간다 → 주소가 로그인 화면이 아니면 다시 확인
       if (!/my_login\.php/.test(pg.url())) last = await this.status();
     }
     return last.ok ? last : { ok: false, state: 'login', text: '기다리는 동안 로그인이 확인되지 않았습니다. 로그인한 뒤 다시 요청해 주세요.' };
+  }
+
+  /** 지금 열린 목록에서 가장 큰 글 번호 (등록한 글이 정말 새 글인지 가리는 기준). 못 읽으면 null */
+  async newestNum(pg) {
+    const hrefs = await pg.evaluate(() => Array.from(document.querySelectorAll('a[href*="cmd=view"]')).map((a) => a.getAttribute('href'))).catch(() => null);
+    if (!hrefs) return null;
+    return hrefs.map((h) => Number(numFromUrl(new URL(h, ORIGIN).href)) || 0).reduce((a, b) => Math.max(a, b), 0);
   }
 
   async readForm(pg) {
@@ -268,11 +287,14 @@ class GalleryBrowser {
 
   /** 글쓰기 화면을 열어 제목·본문·사진을 채운다. 등록하지 않는다 */
   async fill(params) {
+    this.lastFill = null; // 채우기에 실패하면 앞 글이 남아 공개되지 않게
     const checked = normalizePost(params, { team: this.opts.getTeam(), galleryDir: this.opts.getGalleryDir() });
     if (!checked.ok) return { ok: false, text: `채우지 않았습니다.\n- ${checked.errors.join('\n- ')}` };
     const st = await this.status();
     if (!st.ok) return st;
     const pg = await this.page();
+    if (!/b_id=down3/.test(pg.url()) || /cmd=/.test(pg.url())) await this.goto(pg, LIST_URL);
+    const before = await this.newestNum(pg);
     await this.goto(pg, WRITE_URL);
     if (!/cmd=write/.test(pg.url()) || !(await pg.$('input[name=filename_1]'))) return { ok: false, text: '포토갤러리 글쓰기 화면을 열지 못했습니다(로그인이 풀렸을 수 있습니다).' };
     await pg.waitForFunction(() => window.CKEDITOR && CKEDITOR.instances.content && CKEDITOR.instances.content.status === 'ready', null, { timeout: 20000 });
@@ -285,7 +307,7 @@ class GalleryBrowser {
     const form = await this.readForm(pg);
     if (form.notice) return { ok: false, text: '공지글이 체크되어 있어 멈췄습니다. 크롬 화면을 확인해 주세요.' };
     if (form.title !== v.title || form.files.length !== v.photos.length) return { ok: false, text: '제목이나 사진이 제대로 들어가지 않았습니다. 다시 시도해 주세요.' };
-    this.lastFill = { value: v, form };
+    this.lastFill = { value: v, form, before };
     const mode = this.opts.saveMode ? this.opts.saveMode() : 'ask';
     const nextStep = mode === 'auto'
       ? '이제 대화창에서 묻지 말고 바로 gallery_post로 등록하세요.'
@@ -301,7 +323,7 @@ class GalleryBrowser {
   /** 방금 채운 글을 등록한다 (승인 방식 '홈페이지 갤러리 등록'을 따른다. 기본은 확인) */
   async post() {
     if (!this.lastFill) return { ok: false, text: '먼저 gallery_fill로 글을 채워야 합니다.' };
-    const { value, form } = this.lastFill;
+    const { value, form, before } = this.lastFill;
     const mode = this.opts.saveMode();
     if (mode === 'deny') return { ok: false, text: "설정에서 '홈페이지 갤러리 등록'을 막아 두어 등록하지 않았습니다." };
     const pg = await this.page();
@@ -322,20 +344,24 @@ class GalleryBrowser {
     }
     const submit = pg.locator('form[enctype="multipart/form-data"] input[type=submit]');
     if ((await submit.count()) !== 1) return { ok: false, text: '등록 버튼을 찾지 못했습니다.' };
-    await Promise.all([pg.waitForNavigation({ waitUntil: 'load', timeout: 60000 }).catch(() => {}), submit.click()]);
+    this.lastFill = null; // 누른 뒤에는 결과와 관계없이 같은 글을 다시 올리지 않는다
+    const unsure = '올라갔을 수 있으니, 홈페이지 포토갤러리 목록을 직접 확인하기 전에는 다시 올리지 마세요(사진은 지우지 않았습니다).';
+    try {
+      // 사진을 보내는 데 오래 걸릴 수 있어 누르기와 화면 이동을 따로 기다린다
+      await Promise.all([pg.waitForNavigation({ waitUntil: 'load', timeout: 180000 }).catch(() => {}), submit.click({ noWaitAfter: true })]);
+    } catch (err) {
+      return { ok: false, posted: null, text: `등록 버튼을 누르는 중 문제가 생겼습니다(${err.message}). ${unsure}` };
+    }
     await sleep(800);
-    this.lastFill = null;
     let num = numFromUrl(pg.url());
     if (!num) {
       // 보기 화면으로 넘어가지 않았으면 목록 첫 화면에서 같은 제목을 찾는다
       await this.goto(pg, LIST_URL).catch(() => {});
-      const href = await pg.evaluate((t) => {
-        const a = Array.from(document.querySelectorAll('a[href*="cmd=view"]')).find((x) => x.innerText.trim() === t);
-        return a ? a.getAttribute('href') : null;
-      }, value.title).catch(() => null);
-      num = href ? numFromUrl(new URL(href, ORIGIN).href) : null;
+      const hrefs = await pg.evaluate((t) => Array.from(document.querySelectorAll('a[href*="cmd=view"]')).filter((x) => x.innerText.trim() === t).map((a) => a.getAttribute('href')), value.title).catch(() => []);
+      // 지난달에 올린 같은 제목의 글을 방금 올린 글로 착각하지 않게, 채우기 전보다 번호가 큰 글만 새 글로 본다
+      num = before === null ? null : hrefs.map((h) => numFromUrl(new URL(h, ORIGIN).href)).find((n) => Number(n) > before) || null;
     }
-    if (!num) return { ok: false, text: '등록 버튼은 눌렀지만 새 글을 확인하지 못했습니다. 홈페이지 포토갤러리 목록을 직접 확인해 주세요(사진은 지우지 않았습니다).' };
+    if (!num) return { ok: false, posted: null, text: `등록 버튼은 눌렀지만 새 글을 확인하지 못했습니다. ${unsure}` };
     const info = { num, title: value.title, count: value.photos.length, photos: value.photos, adminUrl: adminViewUrl(num), publicUrl: publicViewUrl(num) };
     this.opts.onPosted(info);
     return { ok: true, posted: true, num, publicUrl: info.publicUrl, adminUrl: info.adminUrl, text: `등록했습니다. 글 번호 ${num}\n공개 주소: ${info.publicUrl}\n관리자 주소: ${info.adminUrl}` };

@@ -99,3 +99,10 @@ test('수정 비율', () => {
   assert.equal(ratio('가 나 다 라', '가 나 다 라'), 0);
   assert.equal(ratio('가 나 다 라', '가 나 다 마'), 0.25);
 });
+
+test('미룬 일에도 개인정보 모양을 가리고, 전화번호 규칙은 스크립트와 같다', () => {
+  const [d] = gs('deferred_')([{ day: '12/9(화)', text: '어르신 010-1234-5678 전화' }], []);
+  assert.equal(d.plan, '12/9(화) 어르신 [가림] 전화');
+  const rule = (file, type) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split(/\r?\n/).find((l) => l.includes(`type: '${type}'`)).trim();
+  for (const type of ['휴대전화', '전화번호', '주민등록번호']) assert.equal(rule('apps-script/Code.gs', type), rule('scripts/pii-check.mjs', type));
+});

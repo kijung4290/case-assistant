@@ -1,5 +1,5 @@
 import { icon, image, art, face, twins, escape as esc } from './art'
-import { marked } from 'marked'
+import { Marked } from 'marked'
 import purify from 'dompurify'
 import { mountGuides } from './usage'
 import qrcode from 'qrcode-generator'
@@ -92,26 +92,29 @@ function renderList(){
       button('team',twins({code:'codex'},{code:'duet'})+'<span>팀 만들기<small>연결된 AI를 골라 역할 나누기</small></span>'+icon('Plus',19),'','assist-link btn btn-weak')+out
     out+=`<div class="list-tools">${button('rescan','다시 찾기','RefreshCw','minor')}${phone?'':button('api','API 연결','Plug','minor')}</div>`
   }
-  $('#list').innerHTML=out
+  put($('#list'),out)
 }
+// 내용이 그대로면 다시 그리지 않는다. 비서가 수신함을 볼 때마다 글자 선택과 키보드 위치가 풀리던 것을 막는다.
+const put=(el,html)=>{if(el.drawn!==html)el.innerHTML=el.drawn=html}
 function renderHeader(){
   const t=room(),group=t.kind==='group', p=peer(t)
   const line=t.observer?'관찰 중 · 읽기 전용':t.team?'팀 · '+t.peers.map(i=>person(i).name+(t.team.roles[i]?'('+t.team.roles[i]+')':'')).join(' · '):group?t.peers.map(i=>person(i).name).join(' · '):status(p)
-  $('#room').innerHTML=portrait(t)+`<div class="detail"><h2>${esc(title(t))}</h2><small>${!group&&!t.observer?'<i class="lamp '+(p.ready?'on':'')+'"></i>':''}${esc(line)}</small></div>`
-  const to=recipient.value
+  put($('#room'),portrait(t)+`<div class="detail"><h2>${esc(title(t))}</h2><small>${!group&&!t.observer?'<i class="lamp '+(p.ready?'on':'')+'"></i>':''}${esc(line)}</small></div>`)
+  const to=restoreTo||recipient.value
+  restoreTo=''
   recipient.hidden=!group
   if(group) {
-    recipient.innerHTML='<option value="">모두에게</option>'+t.peers.filter(i=>person(i).active).map(i=>`<option value="${i}">${esc(person(i).name)}에게</option>`).join('')
+    put(recipient,'<option value="">모두에게</option>'+t.peers.filter(i=>person(i).active).map(i=>`<option value="${i}">${esc(person(i).name)}에게</option>`).join(''))
     if([...recipient.options].some(o=>o.value===to))recipient.value=to
   }
   $('#write').hidden=t.observer||!t.peers.some(i=>person(i).active)
   field.placeholder=guide(t)?'박주임에게 사용법을 물어보세요':group?'@이름 질문으로 한 명에게 보내기':p.name+'에게 메시지 보내기'
-  $('#privacy').innerHTML=guide(t)?icon('LockKeyhole',13)+'이 대화는 PC 안에서만 처리돼요':t.peers.some(id=>person(id).code!=='api')?icon('ShieldCheck',14)+'AI 서비스에 전송 · 개인정보 입력 금지':icon('Plug',14)+'연결된 프로그램의 받은 편지함으로 전달해요'
+  put($('#privacy'),guide(t)?icon('LockKeyhole',13)+'이 대화는 PC 안에서만 처리돼요':t.peers.some(id=>person(id).code!=='api')?icon('ShieldCheck',14)+'AI 서비스에 전송 · 개인정보 입력 금지':icon('Plug',14)+'연결된 프로그램의 받은 편지함으로 전달해요')
   const replied=rows.some(m=>m.sender_id!==state.me)
   const slow=t.waiting.filter(w=>!person(w.id).listening)
-  $('#feedback').innerHTML=(slow.length?`<div class="late"><span>${slow.map(w=>'<strong>'+esc(person(w.id).name)+'</strong>').join(', ')} · ${when(slow[0].since)}에 보낸 질문을 아직 확인하지 않았어요. 비서 앱은 불러야 보러 와요.</span>${button('call-assistants','부르기','ArrowRight','btn btn-weak btn-sm')}</div>`:'')+(t.team&&!t.busy&&replied&&!search?button('team-sum','팀 의견 정리하기','ArrowRight','minor'):'')+(t.busy?`<div class="waiting"><i></i>${esc(person(t.busy).name)} 답변 중…</div>`:'')+
-    t.errors.map(e=>`<div>${icon('TriangleAlert',15)}${esc(person(e.agent).name)} · ${esc(e.message)}</div>`).join('')
-  g('send').innerHTML=icon(t.busy?'StopCircle':'SendHorizontal',22)
+  put($('#feedback'),(slow.length?`<div class="late"><span>${slow.map(w=>'<strong>'+esc(person(w.id).name)+'</strong>').join(', ')} · ${when(slow[0].since)}에 보낸 질문을 아직 확인하지 않았어요. 비서 앱은 불러야 보러 와요.</span>${button('call-assistants','부르기','ArrowRight','btn btn-weak btn-sm')}</div>`:'')+(t.team&&!t.busy&&replied&&!search?button('team-sum','팀 의견 정리하기','ArrowRight','minor'):'')+(t.busy?`<div class="waiting"><i></i>${esc(person(t.busy).name)} 답변 중…</div>`:'')+
+    t.errors.map(e=>`<div>${icon('TriangleAlert',15)}${esc(person(e.agent).name)} · ${esc(e.message)}</div>`).join(''))
+  put(g('send'),icon(t.busy?'StopCircle':'SendHorizontal',22))
   g('send').title=t.busy?'답변 중단':'보내기'
   g('send').setAttribute('aria-label',g('send').title)
   g('send').classList.toggle('stopping',!!t.busy)
@@ -144,11 +147,16 @@ function welcome(){
     ${online&&!disabled?'<div class="prompts">'+['아이디어 모으기','코드 검토하기','내용 요약하기'].map((s,i)=>promptBtn('idea'+i,s,['icon-idea','icon-approve','icon-document'][i])).join('')+'</div>':''}</div>`
 }
 const promptBtn=(key,name,img)=>button(key,image(img)+name,'','btn btn-secondary prompt')
+// 답변에 든 HTML은 글자로 보여 주고, 링크는 누를 수 없는 대신 주소를 함께 적는다.
+const marked=new Marked({breaks:true,renderer:{
+  html:t=>esc(t.text),
+  link(t){const s=this.parser.parseInline(t.tokens);return s===esc(t.href)?s:s+' ('+esc(t.href)+')'},
+  image:t=>esc((t.text||'그림')+' ('+t.href+')')
+}})
 function body(m){
-  const raw=esc(m.content)
-  if(m.sender_id===state.me || person(m.sender_id).code==='api'||person(m.sender_id).assistant)return '<div class="text">'+raw+'</div>'
-  const html=marked.parse(raw,{breaks:true})
-  return purify.sanitize(html,{ALLOWED_TAGS:['p','br','strong','em','pre','code','ul','ol','li','blockquote','h1','h2','h3','h4','hr','table','tbody','thead','th','td','tr','del'],ALLOWED_ATTR:[]})
+  if(m.sender_id===state.me || person(m.sender_id).code==='api'||person(m.sender_id).assistant)return '<div class="text">'+esc(m.content)+'</div>'
+  const html=marked.parse(m.content)
+  return purify.sanitize(html,{ALLOWED_TAGS:['p','br','strong','em','pre','code','ul','ol','li','blockquote','h1','h2','h3','h4','hr','table','tbody','thead','th','td','tr','del'],ALLOWED_ATTR:[],ALLOW_DATA_ATTR:false,ALLOW_ARIA_ATTR:false})
 }
 function renderStream(scroll=false) {
   const top=stream.scrollTop
@@ -172,10 +180,12 @@ function renderStream(scroll=false) {
           ${tool('copy','복사','Copy')}${room().observer?'':tool('reply','답장','Reply')}</div>
       </div></article>`
   }
-  stream.innerHTML=out
+  put(stream,out)
   stream.scrollTop=scroll||bottom?stream.scrollHeight:top
 }
+let toBottom=false,restoreTo='' // 겹친 새로 고침이 버려져도 맨 아래로 가기·받는 사람은 다음 그리기에서 지킨다
 async function refresh(scroll=false) {
+  if(scroll)toBottom=true
   const ticket=++serial
   const next=await api('state')
   if(ticket!==serial)return
@@ -184,8 +194,9 @@ async function refresh(scroll=false) {
   const t=room()
   const history=await api('history',{id:current,query:search})
   if(ticket!==serial)return
-  if(rows.length>80 && rows.at(-1)?.seq===history.items.at(-1)?.seq) {
-    rows=[...rows.slice(0,-history.items.length),...history.items]
+  const first=history.items[0]?.seq
+  if(first!==undefined&&rows.length&&rows[0].seq<first&&rows.at(-1).seq>=first) {
+    rows=[...rows.filter(m=>m.seq<first),...history.items] // '이전 메시지 더 보기'로 불러온 글은 새 글이 와도 남긴다
   } else {
     rows=history.items
     more=history.more
@@ -196,7 +207,8 @@ async function refresh(scroll=false) {
   }
   renderList()
   renderHeader()
-  renderStream(scroll)
+  renderStream(toBottom)
+  toBottom=false
 }
 async function openRoom(id) {
   if(current)drafts.set(current,{text:field.value,to:recipient.value,quote})
@@ -208,12 +220,18 @@ async function openRoom(id) {
   const draft=drafts.get(id)
   field.value=draft?.text||''
   recipient.value=''
+  restoreTo=draft?.to||''
   setQuote(draft?.quote)
   fit()
   await refresh(true)
-  if(draft?.to)recipient.value=draft.to
+  if(current!==id)return
   if(!compact.matches)$('#list .selected')?.scrollIntoView({block:'nearest'})
   if(!compact.matches)field.focus()
+}
+// https가 아닌 휴대폰 화면에는 복사 기능이 없다. 부른 쪽이 안내할 수 있게 같은 모양의 실패로 돌려준다.
+const copyText=async text=>{
+  if(!navigator.clipboard)throw Error('이 화면에서는 복사 버튼을 쓸 수 없어요. 글을 길게 눌러 복사해 주세요.')
+  await navigator.clipboard.writeText(text)
 }
 function setQuote(m) {
   quote=m||null
@@ -255,11 +273,13 @@ async function send() {
       confirmBtn('approve','확인하고 전송','SendHorizontal'),()=>{ai.forEach(p=>approved.add(p.id));sharedTeams.add(t.id);closeModal();return send()})
   }
   submitting=true
+  const typed=field.value
   try {
     await api('send',{id:t.id,text,target,replyTo:quote?.id,approved:[...approved]})
     drafts.delete(t.id)
     if(t.id===current) {
-      field.value='';setQuote(null);fit()
+      if(field.value===typed)field.value='' // 보내는 동안 이어서 적은 글은 남긴다
+      setQuote(null);fit()
       g('keyword').value='';search='';$('#finder').hidden=true
       signal('sent')
     }
@@ -370,7 +390,7 @@ function callAssistants(){
     <div class="callbox"><strong>대화 모드 (10분)</strong><p>새 글이 오면 바로 답해요. 여러 비서와 이야기할 때 쓰세요. 비서 앱의 사용량이 들어요.</p>${button('copy-call-talk','대화 모드 문구 복사','Copy','btn btn-primary btn-sm')}</div>
     <div class="callbox"><strong>한 번만 확인</strong><p>지금 밀린 질문에만 답해요.</p>${button('copy-call-once','한 번 확인 문구 복사','Copy','btn btn-secondary btn-sm')}</div>`+
     hint('비서 앱이 예약 확인을 지원하면 주기를 정해 둘 수도 있어요. PC의 Codex, Claude Code 등은 부르지 않아도 바로 답해요.'))
-  for(const [key,text] of [['copy-call-talk',callTalk],['copy-call-once',callOnce]])g(key).onclick=()=>navigator.clipboard.writeText(text).then(()=>notice('복사했어요. 비서 앱 대화창에 붙여 넣으세요.'),()=>notice('복사하지 못했어요. 비서 앱에 “'+text+'”라고 보내세요.'))
+  for(const [key,text] of [['copy-call-talk',callTalk],['copy-call-once',callOnce]])g(key).onclick=()=>copyText(text).then(()=>notice('복사했어요. 비서 앱 대화창에 붙여 넣으세요.'),()=>notice('복사하지 못했어요. 비서 앱에 “'+text+'”라고 보내세요.'))
 }
 let updateState
 function updateStatus(value) {
@@ -490,12 +510,12 @@ function showAssistants(){
     const only=panel.querySelector('[data-guide="assistant-key"]')
     if(only)only.onclick=async()=>{
       if(phone&&!letter)return notice('키를 다시 보여 줄 수 없어요. 초대를 취소하고 새로 만드세요.')
-      await (phone?navigator.clipboard.writeText(letter.split('/').pop()):api('assistant-key'))
+      await (phone?copyText(letter.split('/').pop()):api('assistant-key'))
       notice('키만 복사했어요. 비서 앱의 API 키 칸에 붙여 넣으세요.')
     }
     // 휴대폰은 누른 순간에만 복사할 수 있어 문구를 먼저 보여 준다.
     const copy=panel.querySelector('[data-guide="assistant-copy"]')
-    if(copy)copy.onclick=()=>navigator.clipboard.writeText(letter).then(()=>{$('#dialog-hint').textContent='복사했어요. 비서 앱의 개인 대화창에 붙여 넣으세요.'},()=>{$('#dialog-hint').textContent='위 문구를 길게 눌러 복사해 주세요.'})
+    if(copy)copy.onclick=()=>copyText(letter).then(()=>{$('#dialog-hint').textContent='복사했어요. 비서 앱의 개인 대화창에 붙여 넣으세요.'},()=>{$('#dialog-hint').textContent='위 문구를 길게 눌러 복사해 주세요.'})
     if(invite.claimed){
       const code=g('assistant-proof')
       code.inputMode='numeric'
@@ -742,7 +762,7 @@ async function act(b) {
   }
   if(key==='copy'||key==='reply'){
     const m=rows.find(r=>r.id===b.closest('article').dataset.mid)
-    if(key==='copy'){await navigator.clipboard.writeText(m.content);notice('메시지를 복사했어요.')}
+    if(key==='copy'){await copyText(m.content);notice('메시지를 복사했어요.')}
     else{setQuote(m);field.focus()}
   }
   if(key==='unquote'){setQuote(null);field.focus()}

@@ -219,14 +219,14 @@
     if (!narrow() || document.body.classList.contains('nav-collapsed')) return;
     const inSidebar = e.target.closest && e.target.closest('.sidebar');
     const onToggle = e.target.closest && e.target.closest('#toggleSidebar');
-    const pickedSkill = e.target.closest && (e.target.closest('#skills button') || e.target.closest('#chatList .chat-open'));
+    const pickedSkill = e.target.closest && e.target.closest('#skills button, #chatList .chat-open, #newChat, #openDocs');
     if ((!inSidebar && !onToggle) || pickedSkill) document.getElementById('toggleSidebar').click();
   }, true);
 
   // 휴대폰에는 키보드 안내(Enter·Shift+Enter)가 맞지 않아 짧게
   window.addEventListener('DOMContentLoaded', () => {
     const input = document.getElementById('input');
-    if (input) input.placeholder = '무엇을 도와드릴까요?';
+    if (input) input.placeholder = '요청을 적어 주세요';
   });
 
   // app.js가 듣기 시작한 뒤에 연결한다

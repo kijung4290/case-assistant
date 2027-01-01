@@ -90,7 +90,19 @@ function stopListening() {
   else releaseMic();
 }
 
+// 마이크가 열리는 동안 또 누르면 마이크가 두 개 열려 하나가 켜진 채 남는다
 async function startListening() {
+  if (voice.opening) return;
+  voice.opening = true;
+  voice.cancelled = false;
+  try {
+    await openMic();
+  } finally {
+    voice.opening = false;
+  }
+}
+
+async function openMic() {
   const s = await refreshVoice();
   if (!s || !s.enabled) return;
   if (!s.allowed.ok) {
@@ -113,12 +125,16 @@ async function startListening() {
     addMessage('error', `마이크를 열지 못했습니다 (${err.message}). Windows 설정 → 개인 정보 및 보안 → 마이크에서 앱 접근을 확인해 주세요.`);
     return;
   }
+  if (voice.cancelled || state.locked) { // 여는 사이에 취소했거나 잠김
+    releaseMic();
+    setPhase('off');
+    return;
+  }
   // PC·안드로이드는 webm, 아이폰 Safari는 mp4만 된다
   const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
   const rec = new MediaRecorder(voice.stream, mime ? { mimeType: mime } : undefined);
   const chunks = [];
   let spoke = false;
-  voice.cancelled = false;
   rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
   rec.onstop = () => finishRecording(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }), spoke);
   voice.rec = rec;
@@ -248,10 +264,8 @@ async function speakThenListen(text) {
 }
 
 function cancelVoice() {
-  if (voice.phase === 'listening') {
-    voice.cancelled = true;
-    stopListening();
-  }
+  voice.cancelled = true;
+  if (voice.phase === 'listening') stopListening();
   stopSpeaking();
   voice.fromVoice = false; // 비서는 계속 일하지만 대답을 읽지는 않는다
   setPhase('off');
@@ -268,7 +282,7 @@ function toggleVoice() {
 $('mic').addEventListener('click', toggleVoice);
 window.office.onVoiceHotkey(toggleVoice);
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && voice.phase !== 'off') cancelVoice();
+  if (e.key === 'Escape' && (voice.phase !== 'off' || voice.opening)) cancelVoice();
 });
 window.office.onEvent((ev) => {
   if (ev.kind === 'room') refreshVoice();

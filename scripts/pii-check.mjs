@@ -9,8 +9,8 @@ const digitCount = (s) => (s.match(/\d/g) || []).length;
 
 export const PII_RULES = [
   { type: '주민등록번호', re: /(?<!\d)\d{6}\s?-?\s?[1-8]\d{6}(?!\d)/g },
-  { type: '휴대전화', re: /(?<!\d)01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}(?!\d)/g },
-  { type: '전화번호', re: /(?<!\d)0(?:2|[3-6][1-5]|70)[-.)\s]?\d{3,4}[-.\s]?\d{4}(?!\d)/g },
+  { type: '휴대전화', re: /(?:(?<!\d)0|\+82[-–.()\s]{0,3}0?)1[016789][-–.)\s]{0,3}\d{3,4}[-–.\s]{0,3}\d{4}(?!\d)/g },
+  { type: '전화번호', re: /(?:(?<!\d)0|\+82[-–.()\s]{0,3}0?)(?:2|[3-6][1-5]|70)[-–.)\s]{0,3}\d{3,4}[-–.\s]{0,3}\d{4}(?!\d)/g },
   { type: '이메일', re: /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g },
   { type: '주소', re: /[가-힣]+(?:시|군|구)\s+[가-힣\d]+(?:로|길)\s?\d+/g },
   // 시·군·구 없이 쓴 도로명(단계로 12). "앞으로 2주"처럼 숫자 뒤에 글자가 붙으면 주소로 보지 않는다
@@ -38,6 +38,14 @@ export function findPii(text) {
   return findings;
 }
 
+/** 메모장이 UTF-16으로 저장한 파일도 읽는다. 그대로 읽으면 글자 사이에 빈 값이 끼어 아무것도 못 찾는다 */
+export function decodeText(buf) {
+  if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf);
+  if (buf[0] === 0xfe && buf[1] === 0xff) return new TextDecoder('utf-16be').decode(buf);
+  if (buf.includes(0)) throw new Error('글 파일이 아님');
+  return buf.toString('utf8');
+}
+
 function main(argv) {
   const files = argv.slice(2);
   if (!files.length) {
@@ -48,7 +56,7 @@ function main(argv) {
   for (const file of files) {
     let text;
     try {
-      text = fs.readFileSync(file, 'utf8');
+      text = decodeText(fs.readFileSync(file));
     } catch (err) {
       console.error(`${file}: 읽을 수 없음 (${err.code || err.message})`);
       return 2;

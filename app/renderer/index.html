@@ -8,12 +8,29 @@
   <link rel="stylesheet" href="clay-theme.css">
 </head>
 <body>
+  <!-- 버튼 그림. 색은 글자색을 따른다 -->
+  <svg class="icon-sheet" aria-hidden="true" width="0" height="0">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h3M13 17h7"/><circle cx="16" cy="7" r="2.6"/><circle cx="10" cy="17" r="2.6"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2.5h10V19H3z"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11.5l-8.3 8.2a5 5 0 0 1-7.1-7L13 4.4a3.3 3.3 0 0 1 4.7 4.7l-8.3 8.2a1.7 1.7 0 0 1-2.4-2.4L14.6 7.4"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10.5 11v5M13.5 11v5"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.1.9-1.1 1.8M12 16.8v.1"/></symbol>
+    <symbol id="i-sheet" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 9.5h16M4 14.7h16M10 4v16"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  </svg>
   <div class="titlebar">
     <nav class="app-tabs" role="tablist" aria-label="화면">
       <button type="button" id="tabOffice" class="app-tab" role="tab" aria-selected="true" title="업무 비서 (Ctrl+1)">비서실</button>
       <button type="button" id="tabTalk" class="app-tab" role="tab" aria-selected="false" title="AI 메신저 (Ctrl+2)">비서톡<span id="talkBadge" class="app-tab-badge" aria-label="읽지 않은 메시지" hidden></span></button>
     </nav>
-    <span id="titlebarText" class="titlebar-text">사례관리 비서실 · Agent</span>
+    <span id="titlebarText" class="titlebar-text">사례관리 비서실</span>
   </div>
   <div id="talkGate" class="talk-gate" role="status" hidden>
     <p id="talkGateText"></p>
@@ -31,26 +48,29 @@
   </div>
   <div class="glow glow-a" aria-hidden="true"></div>
   <div class="glow glow-b" aria-hidden="true"></div>
-  <aside class="sidebar">
+  <aside class="sidebar" aria-label="비서와 대화 목록">
     <div class="brand">
       <span id="brandSprite" class="brand-sprite" aria-hidden="true"></span>
       <div>
         <h1 id="brandName">사례관리 비서실</h1>
-        <span class="brand-sub"><span id="brandApp" class="brand-app">사례관리 비서실</span> <span class="live-dot" aria-hidden="true"></span> online</span>
+        <span id="brandApp" class="brand-app">사례관리 비서실</span>
       </div>
     </div>
-    <p class="section-label">비서 · 누르면 사용 방법</p>
-    <nav id="skills" class="skills" aria-label="업무"></nav>
+    <button type="button" id="newChat" class="btn new-chat" title="지금 비서와 새 대화 시작 (Ctrl+N)"><svg class="ico" aria-hidden="true"><use href="#i-plus"></use></svg>새 대화</button>
+    <div class="sidebar-scroll">
+    <p class="section-label">비서</p>
+    <nav id="skills" class="skills" aria-label="비서"></nav>
     <div class="chat-list-head">
       <p class="section-label">최근 대화</p>
       <button type="button" id="chatDeleteAll" class="link-btn" title="모든 비서의 저장된 대화를 모두 지웁니다">모두 지우기</button>
     </div>
+    <input id="chatSearch" class="chat-search" type="search" placeholder="대화 제목 찾기" aria-label="대화 제목 찾기" hidden>
     <nav id="chatList" class="chat-list" aria-label="최근 대화"></nav>
+    </div>
     <div class="sidebar-actions">
-      <button type="button" id="newChat" class="btn btn-ghost">새 대화</button>
-      <button type="button" id="openSettings" class="btn btn-ghost">설정</button>
-      <button type="button" id="openFolder" class="btn btn-ghost">비서실 폴더</button>
-      <button type="button" id="openDocs" class="btn btn-ghost">작성한 문서</button>
+      <button type="button" id="openSettings" class="btn btn-ghost" title="설정 (Ctrl+,)"><svg class="ico" aria-hidden="true"><use href="#i-settings"></use></svg>설정</button>
+      <button type="button" id="openDocs" class="btn btn-ghost" title="비서가 작성한 문서"><svg class="ico" aria-hidden="true"><use href="#i-doc"></use></svg>문서</button>
+      <button type="button" id="openFolder" class="btn btn-ghost" title="비서실 폴더 열기"><svg class="ico" aria-hidden="true"><use href="#i-folder"></use></svg>폴더</button>
       <p id="appVersion" class="muted app-version"></p>
     </div>
   </aside>
@@ -60,18 +80,18 @@
       <button type="button" id="toggleSidebar" class="nav-toggle" aria-label="비서 목록 접기·펴기" title="비서 목록 접기·펴기 (Ctrl+B)" aria-expanded="true"><span></span><span></span><span></span></button>
       <span id="agentAvatar" class="agent-avatar" aria-hidden="true"></span>
       <div class="agent-meta">
-        <strong id="agentName">비서</strong>
+        <span class="agent-title"><strong id="agentName">비서</strong><span id="agentJob" class="agent-job" hidden></span></span>
         <span id="agentRole" class="agent-role">무엇이든 물어보세요</span>
       </div>
       <div class="agent-actions">
-        <button type="button" id="helpToggle" class="btn btn-ghost btn-small" title="이 비서의 사용 방법 보기·접기" hidden>❓ 사용법</button>
-        <button type="button" id="sheetBtn" class="btn btn-ghost btn-small sheet-btn" title="이 비서가 저장한 구글 시트 열기 (잘못 들어간 건 고치기)" hidden>📗 결과 시트</button>
+        <button type="button" id="helpToggle" class="btn btn-ghost btn-small" title="이 비서의 사용 방법 보기·접기" hidden><svg class="ico" aria-hidden="true"><use href="#i-help"></use></svg><span class="btn-text">사용법</span></button>
+        <button type="button" id="sheetBtn" class="btn btn-ghost btn-small sheet-btn" title="이 비서가 저장한 구글 시트 열기 (잘못 들어간 건 고치기)" hidden><svg class="ico" aria-hidden="true"><use href="#i-sheet"></use></svg><span class="btn-text">결과 시트</span></button>
         <button type="button" id="permPill" class="perm-pill only-pc" title="승인 방식 설정 열기" hidden></button>
-        <button type="button" id="themeToggle" class="btn btn-ghost btn-small theme-toggle" title="낮·밤 화면 테마 바꾸기" aria-label="낮·밤 화면 테마 바꾸기">🌙</button>
+        <button type="button" id="themeToggle" class="btn btn-ghost btn-small theme-toggle" title="낮·밤 화면 테마 바꾸기" aria-label="낮·밤 화면 테마 바꾸기"><svg class="ico" aria-hidden="true"><use href="#i-moon"></use></svg></button>
         <span class="agent-status"><span class="live-dot" aria-hidden="true"></span><span id="agentStatusText">대기 중</span></span>
       </div>
     </header>
-    <div id="notice" class="notice" hidden></div>
+    <div id="notice" class="notice" role="alert" hidden><span id="noticeText"></span><button type="button" id="noticeSettings" class="btn btn-ghost btn-small only-pc">설정 열기</button></div>
     <div id="updateBar" class="update-bar" hidden>
       <span id="updateText"></span>
       <button type="button" id="updateInstall" class="btn btn-small">지금 다시 시작해 설치</button>
@@ -81,7 +101,7 @@
         <section id="hero" class="hero">
           <span id="heroSprite" class="hero-sprite" aria-hidden="true"></span>
           <h2 id="heroTitle">무엇을 도와드릴까요?</h2>
-          <p id="heroSub">왼쪽에서 비서를 고르면 사용 방법이 나와요. 요청은 아래 채팅창에 적어 주세요.</p>
+          <p id="heroSub">하고 싶은 일을 적으면 맞는 비서가 알아서 맡습니다.</p>
           <div id="heroQuick" class="hero-quick" aria-label="자주 쓰는 요청"></div>
         </section>
         <section id="help" class="help" aria-live="polite" hidden>
@@ -104,9 +124,9 @@
     <div id="attachments" class="attachments" aria-label="첨부한 사진" hidden></div>
     <div id="voiceState" class="voice-state" role="status" aria-live="polite" hidden></div>
     <form id="composer" class="composer">
-      <textarea id="input" rows="3" placeholder="무엇을 도와드릴까요?  ·  Enter 보내기 · Shift+Enter 줄바꿈"></textarea>
+      <textarea id="input" rows="2" aria-label="요청 적기" placeholder="요청을 적어 주세요 (Enter 보내기 · Shift+Enter 줄바꿈)"></textarea>
       <div class="composer-actions">
-        <button type="button" id="attach" class="btn btn-ghost btn-attach" title="사진 첨부 (최대 9장 · 끌어다 놓기 · Ctrl+V)" aria-label="사진 첨부">📎</button>
+        <button type="button" id="attach" class="btn btn-ghost btn-attach" title="사진 첨부 (최대 9장 · 끌어다 놓기 · Ctrl+V)" aria-label="사진 첨부"><svg class="ico" aria-hidden="true"><use href="#i-clip"></use></svg></button>
         <input id="attachInput" type="file" accept="image/jpeg,image/png,image/gif" multiple hidden>
         <label class="model-pick" title="이 요청에 쓸 모델">
           <span class="model-dot" aria-hidden="true"></span>
@@ -117,22 +137,35 @@
             <option value="haiku">Haiku</option>
           </select>
         </label>
-        <button type="button" id="stop" class="btn btn-ghost btn-stop" hidden>■ 멈춤</button>
-        <button type="button" id="mic" class="btn btn-ghost btn-mic" title="말로 시키기" aria-label="말로 시키기" hidden>🎙️</button>
-        <button type="submit" id="send" class="btn btn-send" aria-label="보내기" title="보내기 (Enter)">↑</button>
+        <span class="composer-gap"></span>
+        <button type="button" id="stop" class="btn btn-ghost btn-stop" hidden><svg class="ico" aria-hidden="true"><use href="#i-stop"></use></svg>멈춤</button>
+        <button type="button" id="mic" class="btn btn-ghost btn-mic" title="말로 시키기" aria-label="말로 시키기" hidden><svg class="ico" aria-hidden="true"><use href="#i-mic"></use></svg></button>
+        <button type="submit" id="send" class="btn btn-send" aria-label="보내기" title="보내기 (Enter)"><svg class="ico" aria-hidden="true"><use href="#i-send"></use></svg></button>
       </div>
     </form>
     </div>
   </main>
 
-  <dialog id="approval" class="dialog">
+  <dialog id="approval" class="dialog" aria-labelledby="approvalTitle">
     <h2 id="approvalTitle">이 작업을 허용할까요?</h2>
     <div id="approvalBody"></div>
+    <p id="approvalFoot" class="muted approval-foot"></p>
     <div class="dialog-actions">
       <button type="button" id="approvalDeny" class="btn btn-ghost">거절</button>
       <button type="button" id="approvalAllow" class="btn">허용</button>
     </div>
   </dialog>
+
+  <dialog id="confirm" class="dialog dialog-small" aria-labelledby="confirmTitle">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmBody" class="muted"></p>
+    <div class="dialog-actions">
+      <button type="button" id="confirmNo" class="btn btn-ghost">취소</button>
+      <button type="button" id="confirmYes" class="btn">확인</button>
+    </div>
+  </dialog>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite" popover="manual"></div>
 
   <dialog id="saved" class="dialog dialog-wide">
     <h2>오늘 저장한 실적</h2>
@@ -154,25 +187,25 @@
     </div>
   </dialog>
 
-  <dialog id="settings" class="dialog dialog-wide">
+  <dialog id="settings" class="dialog dialog-wide" aria-labelledby="settingsTitle">
     <div class="settings-shell">
       <nav class="settings-nav" role="tablist" aria-label="설정 메뉴">
         <p class="settings-brand">설정</p>
         <p class="nav-group">일반</p>
-        <button type="button" class="tab active" data-tab="tabBasic" data-title="기본" data-desc="모델 · 화면 테마 · 대화 기록 · 바탕화면 캐릭터"><span class="tab-ico" aria-hidden="true">⚙️</span>기본</button>
-        <button type="button" class="tab" data-tab="tabSecurity" data-title="보안·시작" data-desc="잠금 비밀번호 · 컴퓨터를 켤 때 자동 실행"><span class="tab-ico" aria-hidden="true">🔒</span>보안·시작</button>
-        <button type="button" class="tab" data-tab="tabNames" data-title="캐릭터·이름" data-desc="앱 이름 · 비서 이름 · 캐릭터 안경"><span class="tab-ico" aria-hidden="true">👓</span>캐릭터·이름</button>
+        <button type="button" role="tab" aria-selected="true" class="tab active" data-tab="tabBasic" data-title="기본" data-desc="모델 · 화면 테마 · 대화 기록 · 바탕화면 캐릭터"><span class="tab-ico" aria-hidden="true">⚙️</span>기본</button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-tab="tabSecurity" data-title="보안·시작" data-desc="잠금 비밀번호 · 컴퓨터를 켤 때 자동 실행"><span class="tab-ico" aria-hidden="true">🔒</span>보안·시작</button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-tab="tabNames" data-title="캐릭터·이름" data-desc="앱 이름 · 비서 이름 · 캐릭터 안경"><span class="tab-ico" aria-hidden="true">👓</span>캐릭터·이름</button>
         <p class="nav-group">AI · 연결</p>
-        <button type="button" class="tab" data-tab="tabAi" data-title="AI 연결" data-desc="구독 · API 키 · ChatGPT · Gemini 등 비서를 움직이는 AI"><span class="tab-ico" aria-hidden="true">🤖</span>AI 연결</button>
-        <button type="button" class="tab" data-tab="tabVoice" data-title="음성" data-desc="말로 시키고 대답을 소리로 듣기 · ElevenLabs"><span class="tab-ico" aria-hidden="true">🎙️</span>음성</button>
-        <button type="button" class="tab" data-tab="tabRemote" data-title="휴대폰 연결" data-desc="Tailscale로 휴대폰 브라우저에서 쓰기"><span class="tab-ico" aria-hidden="true">📱</span>휴대폰 연결</button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-tab="tabAi" data-title="AI 연결" data-desc="구독 · API 키 · ChatGPT · Gemini 등 비서를 움직이는 AI"><span class="tab-ico" aria-hidden="true">🤖</span>AI 연결</button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-tab="tabVoice" data-title="음성" data-desc="말로 시키고 대답을 소리로 듣기 · ElevenLabs"><span class="tab-ico" aria-hidden="true">🎙️</span>음성</button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-tab="tabRemote" data-title="휴대폰 연결" data-desc="Tailscale로 휴대폰 브라우저에서 쓰기"><span class="tab-ico" aria-hidden="true">📱</span>휴대폰 연결</button>
         <p class="nav-group">업무 연결</p>
-        <button type="button" class="tab" data-tab="tabConnect" data-title="연결" data-desc="비서가 쓰는 웹앱 · 구글 시트 · 한글 양식을 한곳에서. 링크가 바뀌면 여기만 고치세요"><span class="tab-ico" aria-hidden="true">🔗</span>연결<span id="connectBadge" class="tab-badge" hidden>!</span></button>
-        <button type="button" class="tab" data-tab="tabHope" data-title="희망이음" data-desc="근태 신청에 쓰는 비상연락처·직무대행자"><span class="tab-ico" aria-hidden="true">🌴</span>희망이음</button>
-        <button type="button" class="tab" data-tab="tabGallery" data-title="홈페이지 포토" data-desc="포토갤러리 팀명과 관리자 계정"><span class="tab-ico" aria-hidden="true">🖼️</span>홈페이지 포토</button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-tab="tabConnect" data-title="연결" data-desc="비서가 쓰는 웹앱 · 구글 시트 · 한글 양식을 한곳에서. 링크가 바뀌면 여기만 고치세요"><span class="tab-ico" aria-hidden="true">🔗</span>연결<span id="connectBadge" class="tab-badge" hidden>!</span></button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-tab="tabHope" data-title="희망이음" data-desc="근태 신청에 쓰는 비상연락처·직무대행자"><span class="tab-ico" aria-hidden="true">🌴</span>희망이음</button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-tab="tabGallery" data-title="홈페이지 포토" data-desc="포토갤러리 팀명과 관리자 계정"><span class="tab-ico" aria-hidden="true">🖼️</span>홈페이지 포토</button>
         <p class="nav-group">자동화</p>
-        <button type="button" class="tab" data-tab="tabSchedule" data-title="예약 실행" data-desc="정한 요일·시각에 비서 자동 실행"><span class="tab-ico" aria-hidden="true">⏰</span>예약 실행</button>
-        <button type="button" class="tab" data-tab="tabApprovals" data-title="승인 방식" data-desc="일의 종류마다 자동 · 확인 · 막기"><span class="tab-ico" aria-hidden="true">✅</span>승인 방식</button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-tab="tabSchedule" data-title="예약 실행" data-desc="정한 요일·시각에 비서 자동 실행"><span class="tab-ico" aria-hidden="true">⏰</span>예약 실행</button>
+        <button type="button" role="tab" aria-selected="false" class="tab" data-tab="tabApprovals" data-title="승인 방식" data-desc="일의 종류마다 자동 · 확인 · 막기"><span class="tab-ico" aria-hidden="true">✅</span>승인 방식</button>
       </nav>
       <div class="settings-main">
         <header class="settings-head">
@@ -192,7 +225,7 @@
         <thead><tr><th>일의 종류</th><th>언제</th><th>방식</th></tr></thead>
         <tbody id="approvalRows"></tbody>
       </table>
-      <p class="muted">외부 전송(인터넷·메일), 잠금·설정 파일 수정, 기관 확인 전 상담 메모 읽기, 등록하지 않은 시트, 양식 폴더 밖 저장은 여기서 '자동 허용'이어도 항상 막힙니다.</p>
+      <p class="muted">외부 전송(인터넷·메일), 잠금·설정 파일 수정, 기관 확인 전 상담 메모 읽기, 등록하지 않은 시트, 양식 폴더 밖 저장은 여기서 '자동 허용'이어도 항상 막힙니다. 구글 문서·페이지 게시·메신저처럼 비서실 업무에 쓰지 않는 연결은 자동 허용이어도 먼저 묻습니다.</p>
     </section>
 
     <section id="tabBasic" class="tab-panel">

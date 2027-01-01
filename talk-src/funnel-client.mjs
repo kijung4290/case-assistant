@@ -31,7 +31,9 @@ export async function registerFunnel(profile,run=command){
   const now=JSON.parse(await run(['funnel','status','--json'])||'{}')
   if(now.TCP?.['10000']&&now.Web?.[host]?.Handlers?.['/']?.Proxy!=='http://127.0.0.1:'+port)throw Error('10000번을 이미 다른 프로그램이 사용 중입니다.')
   if(old.endpoint===endpoint)return old
-  const data={endpoint,...(typeof old.endpoint==='string'&&{previous:old.endpoint})}
+  // 이름만 바뀐 같은 네트워크라면 피클 전용 기기 등록은 그대로 쓴다. 실제 일치는 전용 기기 도구가 다시 확인한다.
+  const network=s=>typeof s==='string'?s.slice(s.indexOf('.')):''
+  const data={endpoint,...(typeof old.endpoint==='string'&&{previous:old.endpoint}),...(typeof old.pickleDevice==='string'&&network(old.endpoint)===network(endpoint)&&{pickleDevice:old.pickleDevice})}
   await mkdir(profile,{recursive:true})
   await writeFile(file+'.tmp',JSON.stringify(data))
   await rename(file+'.tmp',file)
@@ -48,6 +50,17 @@ export function funnel(endpoint,{previous,pickleDevice,run=command,every=60000}=
     const all=JSON.parse(await run(['funnel','status','--json'])||'{}')
     return {used:!!all.TCP?.['10000'],target:all.Web?.[host]?.Handlers?.['/']?.Proxy,open:all.AllowFunnel?.[host]===true}
   }
+  // 사용자가 끄면 주소를 닫는다. Tailscale이 끊겨 있어 닫지 못했으면 다시 켜지거나 닫힐 때까지 계속 시도한다.
+  let wanted=false,last='http://127.0.0.1:'+port,again
+  const shut=()=>{
+    clearTimeout(again)
+    return queue(async()=>{
+      if(wanted)return
+      try{
+        if((await settings()).target===last)await run(['funnel','--https=10000','off'])
+      }catch{again=setTimeout(shut,every);again.unref?.()}
+    })
+  }
   let pickleAddress
   function inviteAddress(kind){
     if(kind!=='pickle'||!pickleDevice)return endpoint
@@ -62,8 +75,9 @@ export function funnel(endpoint,{previous,pickleDevice,run=command,every=60000}=
     pickleAddress=peer&&peer.DNSName===expected+'.'&&host.endsWith('.'+s.CurrentTailnet.MagicDNSSuffix+':10000')?'https://'+expected:null
     return s.BackendState==='Running'&&s.Self?.Online!==false&&s.Self?.DNSName?.replace(/\.$/,'')===host.split(':')[0]
   }
-  return {endpoint,previous,port,via:'tailscale',inviteAddress,connect({origin,onReady,onClose}){
-    let closed=false,mine=false,timer
+  return {endpoint,previous,port,via:'tailscale',inviteAddress,shut,connect({origin,onReady,onClose}){
+    let closed=false,timer
+    wanted=true;last=origin
     const end=()=>{if(closed)return;closed=true;clearTimeout(timer);onClose()}
     const good=async()=>{
       if(!await running())return false
@@ -81,7 +95,6 @@ export function funnel(endpoint,{previous,pickleDevice,run=command,every=60000}=
       const now=await settings()
       if(now.used&&now.target!==origin)throw Error('10000번을 다른 프로그램이 쓰고 있습니다.')
       if(closed)return
-      mine=true
       if(!now.open||now.target!==origin)await run(['funnel','--bg','--yes','--https=10000',origin])
       if(!await good())throw Error('주소가 열리지 않았습니다.')
     }).then(()=>{if(closed)return;onReady();if(!closed)watch()},err=>{
@@ -92,7 +105,9 @@ export function funnel(endpoint,{previous,pickleDevice,run=command,every=60000}=
     return {close(keep=false){
       closed=true
       clearTimeout(timer)
-      return queue(async()=>{if(mine&&!keep&&(await settings()).target===origin)await run(['funnel','--https=10000','off'])})
+      if(keep)return queue(async()=>{})
+      wanted=false
+      return shut()
     }}
   }}
 }

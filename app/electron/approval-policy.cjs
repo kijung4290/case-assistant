@@ -27,6 +27,12 @@ const DEFAULTS = { web_post: 'ask' };
 
 const SHEET_WRITE = /(update|append|write|clear|batch|create|delete|insert|copy|move|format|set|add|remove|rename|duplicate|sort|merge|edit|modify|put|replace)/i;
 
+// 정리 도구를 그대로 부른 명령만 '메모·초안 삭제'로 본다. 뒤에 다른 명령을 이어 붙이거나 주석으로 적은 것은 '그 밖의 명령'
+const CLEANUP_COMMAND = /^\s*node\s+"?(?:\.[\\/])?scripts[\\/]cleanup\.mjs"?(?:\s[^;&|<>`$()#\n]*)?\s*$/;
+
+// 비서실 업무가 쓰는 연결. 이 밖의 연결(구글 문서·페이지 게시·메신저 등)은 밖으로 내보낼 수 있어 자동 허용이어도 먼저 묻는다
+const KNOWN_SERVERS = /^mcp__(office|kordoc|[\w-]*google[-_]?(calendar|sheets|drive))__/i;
+
 /** 도구 이름(과 입력) → 일의 종류 */
 function categorize(toolName, input) {
   const name = String(toolName || '');
@@ -44,24 +50,27 @@ function categorize(toolName, input) {
   if (/google[-_]?sheets/i.test(name)) return SHEET_WRITE.test(action) ? 'sheet_write' : 'sheet_read';
   if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(name)) return 'file_edit';
   if (name === 'Bash' || name === 'PowerShell') {
-    return /scripts[\\/]cleanup\.mjs/.test(String((input && input.command) || '')) ? 'cleanup' : 'command';
+    return CLEANUP_COMMAND.test(String((input && input.command) || '')) ? 'cleanup' : 'command';
   }
   return 'other';
 }
 
-/** 저장된 값 정리: 모르는 종류·값은 버리고, 없는 종류는 기본값(DEFAULTS, 없으면 auto) */
+/** 저장된 값 정리: 모르는 종류는 버리고, 없는 종류는 기본값(DEFAULTS, 없으면 auto), 알아볼 수 없는 값은 확인(ask) */
 function normalizePolicy(saved) {
   const out = {};
   for (const key of KEYS) {
     const v = saved && saved[key];
-    out[key] = MODES.includes(v) ? v : DEFAULTS[key] || 'auto';
+    out[key] = MODES.includes(v) ? v : v === undefined || v === null ? DEFAULTS[key] || 'auto' : 'ask';
   }
   return out;
 }
 
 function decide(policy, toolName, input) {
   const key = categorize(toolName, input);
-  return { key, mode: normalizePolicy(policy)[key] };
+  const mode = normalizePolicy(policy)[key];
+  const name = String(toolName || '');
+  if (mode === 'auto' && name.startsWith('mcp__') && !KNOWN_SERVERS.test(name)) return { key, mode: 'ask' };
+  return { key, mode };
 }
 
 /** 모든 일의 종류가 자동 허용(auto)인지 */

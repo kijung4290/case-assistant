@@ -95,7 +95,17 @@ test('일지 상태와 성공 지표', () => {
 });
 
 test('정리 스크립트: 코드가 틀리면 아무것도 지우지 않고, 폴더 밖 파일은 거절', () => {
-  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'cleanup.mjs');
+  // 실제 drafts/의 초안이 지워지지 않게, 한글 이름의 임시 폴더에 스크립트를 복사해 시험한다
+  const office = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'case-office-clean-')), '사례관리비서실');
+  const source = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
+  for (const d of ['scripts', 'drafts', 'inbox']) fs.mkdirSync(path.join(office, d), { recursive: true });
+  for (const f of ['cleanup.mjs', 'log.mjs', 'pii-check.mjs']) fs.copyFileSync(path.join(source, f), path.join(office, 'scripts', f));
+  fs.writeFileSync(path.join(office, 'CLAUDE.md'), 'x');
+  const draft = path.join(office, 'drafts', 'C-012_2026-12-08_초안.md');
+  const other = path.join(office, 'inbox', 'C-0123_메모.md');
+  fs.writeFileSync(draft, 'x');
+  fs.writeFileSync(other, 'x');
+  const script = path.join(office, 'scripts', 'cleanup.mjs');
   const run = (...args) => {
     try {
       execFileSync(process.execPath, [script, ...args], { env: process.env, stdio: 'pipe' });
@@ -113,7 +123,11 @@ test('정리 스크립트: 코드가 틀리면 아무것도 지우지 않고, �
   assert.equal(run('C-012', '2026-12-08', '../CLAUDE.md'), 1);
   assert.equal(run('C-012', '2026-12-08', 'inbox/C-021_메모.md'), 1);
   assert.ok(fs.existsSync(path.join(path.dirname(script), '..', 'CLAUDE.md')));
+  assert.equal(run('C-012', '2026-12-08', 'inbox/C-0123_메모.md'), 1); // 앞부분만 같은 다른 코드
+  assert.ok(fs.existsSync(draft) && fs.existsSync(other));
   assert.equal(run('C-012', '2026-12-08'), 0);
+  assert.ok(!fs.existsSync(draft), '한글 경로의 초안이 실제로 지워진다');
+  assert.ok(fs.existsSync(other));
   assert.ok(readEntries().some((e) => e.event === 'cleaned' && e.code === 'C-012'));
 });
 
@@ -223,4 +237,63 @@ test('드라이브 올리기 훅: 주간업무 초안만 통과', async () => {
   assert.match(checkUpload({ title: 'C-012_2026-12-08_상담일지', textContent: '내용' }), /주간업무/);
   assert.match(checkUpload({ title: '주간업무_2026-12-07 (초안)', textContent: '연락처 010-1234-5678' }), /개인정보/);
   assert.match(checkUpload({ title: '주간업무_2026-12-07 (초안)', base64Content: 'eA==' }), /textContent/);
+});
+
+test('문서 도구 훅: 칸 이름이 조금 달라도 검사하고, 저장 폴더는 output만', async () => {
+  const { checkKordoc } = await import('../scripts/guard-kordoc.mjs');
+  const root = path.resolve('office');
+  const at2 = (rel) => path.join(root, rel);
+  assert.match(checkKordoc({ file_path_a: at2('inbox/메모.hwp'), file_path_b: at2('templates/a.hwp') }, root), /폴더의 파일만/);
+  assert.match(checkKordoc({ files: [at2('templates/a.hwp'), 'C:/secret.hwp'] }, root), /폴더의 파일만/);
+  assert.equal(checkKordoc({ file_path_a: at2('output/a.hwp'), file_path_b: at2('templates/a.hwp') }, root), null);
+  assert.match(checkKordoc({ file_path: at2('templates/a.hwp'), output_dir: at2('templates/x') }, root), /output 폴더에만/);
+  assert.equal(checkKordoc({ file_path: at2('templates/a.hwp'), output_dir: at2('output') }, root), null);
+  assert.match(checkKordoc({ file_path: at2('templates/a.hwp'), output_path: at2('output') }, root), /output 폴더에만/);
+});
+
+test('훅: 이상한 입력에도 통과시키지 않는다', () => {
+  const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
+  const exit = (file, event) => {
+    try {
+      execFileSync(process.execPath, [path.join(dir, file)], { input: JSON.stringify(event), stdio: 'pipe' });
+      return 0;
+    } catch (err) {
+      return err.status;
+    }
+  };
+  for (const title of [null, 7, {}]) assert.equal(exit('guard-drive-upload.mjs', { tool_name: 'x__create_file', tool_input: { title } }), 2);
+  for (const file of ['guard-drive-upload.mjs', 'guard-kordoc.mjs', 'guard-sheets.mjs']) assert.equal(exit(file, null), 2, file);
+});
+
+test('시트 훅: 상담일지 시트는 기관 확인 뒤에만 쓴다', async () => {
+  const { checkSheets, noteAllowed } = await import('../scripts/guard-sheets.mjs');
+  const id = 'A'.repeat(30);
+  const sheets = [{ id, name: '상담일지', skill: 'case-note', access: 'write' }];
+  const write = (allow) => checkSheets('mcp__claude_ai_Google_Sheets__append_values', { spreadsheetId: id }, sheets, allow);
+  assert.match(write(false), /기관 확인/);
+  assert.match(write(undefined), /기관 확인/);
+  assert.equal(write(true), null);
+  assert.equal(checkSheets('mcp__claude_ai_Google_Sheets__get_values', { spreadsheetId: id }, sheets, false), null);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'case-office-note-'));
+  assert.equal(noteAllowed(root), false);
+  fs.mkdirSync(path.join(root, 'config'));
+  fs.writeFileSync(path.join(root, 'config', 'office.json'), JSON.stringify({ 상담일지_기관확인: { 완료: 'true' } }));
+  assert.equal(noteAllowed(root), false); // 글자 "true"는 아님
+  fs.writeFileSync(path.join(root, 'config', 'office.json'), JSON.stringify({ 상담일지_기관확인: { 완료: true } }));
+  assert.equal(noteAllowed(root), true);
+});
+
+test('개인정보 모양: 띄어쓰기·긴 줄표·+82·UTF-16', async () => {
+  const { findPii, decodeText } = await import('../scripts/pii-check.mjs');
+  for (const s of ['010 - 1234 - 5678', '033) 123-4567', '(033) 123-4567', '+82 10-1234-5678', '+82-33-123-4567', '010–1234–5678']) assert.ok(findPii(s).length, s);
+  for (const s of ['2026-12-08 10:00~11:30', '12/8 14:00 팀 회의 30명', '예산 1,234,567원', 'C-012 3회기', '주행거리 12345km']) assert.equal(findPii(s).length, 0, s);
+  assert.ok(findPii(decodeText(Buffer.from('\ufeff연락처 010-1234-5678', 'utf16le'))).length);
+  assert.throws(() => decodeText(Buffer.from([1, 0, 2, 0])), /글 파일/);
+});
+
+test('실패 기록: 모든 비서가 정해진 사유로만 남긴다', () => {
+  assert.equal(buildEntry({ skill: 'performance-entry', event: 'failed', reason: '저장 실패' }, config).skill, 'performance');
+  assert.ok(buildEntry({ skill: 'form-fill', event: 'failed', reason: '양식 없음' }, config).runId.startsWith('F_failed_'));
+  assert.throws(() => buildEntry({ skill: 'calendar-entry', event: 'entered' }, config), /실패만/);
+  assert.throws(() => buildEntry({ skill: 'case-note', event: 'failed', reason: '홍길동 상담 중단' }, config), /다음 중 하나/);
 });

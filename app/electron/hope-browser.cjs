@@ -406,7 +406,33 @@ async function pageFillTrip(args) {
   };
 }
 
-/* 저장 버튼을 누르고, 뜨는 알림 문구를 모아 확인을 누른다 */
+/* 저장하기 직전, 화면에 실제로 들어 있는 값 (채울 때의 summary와 같은 모양) */
+function pageReadBack(screen) {
+  const p = cpr.core.Platform.INSTANCE;
+  const isVac = (a) => a.app && a.app.id && (a.app.id.includes('CEMY32110M') || a.app.id.includes('CEMY33100M'));
+  const isTrip = (a) => a.app && a.app.id && a.app.id.includes('CEMY33110M');
+  const app = p.getAllRunningAppInstances().find(screen === 'vacation' ? isVac : isTrip);
+  if (!app) return null;
+  const read = (id) => { const c = app.lookup(id); return c ? String(c.value == null ? '' : c.value) : ''; };
+  const span = (start, end) => `${start} ${read('dtiBgngHhMm')} ~ ${end} ${read('dtiEndHhMm')}`;
+  return screen === 'vacation'
+    ? { 기간: span(read('dtiBgngYmd') || read('dtiBgngDt'), read('dtiEndYmd') || read('dtiEndDt')), 사유: read('ipbVctnRsnCt') }
+    : { 기간: span(read('dtiBgngDt'), read('dtiEndDt')), 장소: read('ipbBztrpPla'), 목적: read('ipbBztrpPrps') };
+}
+
+const SAVE_DONE = /(저장|신청|등록|처리|완료)(이|가)?\s*(되었|됐|하였|했)|저장\s*완료/;
+const SAVE_NOT_DONE = /(오류|실패|않|못|이미|초과|불가)/; // '이미 신청되었습니다'는 저장된 것이 아니다
+const SAVE_FAILED = /(오류|실패|필수|입력하|선택하|확인하십시오|없습니다|초과|이미|불가|중복|않았|않습니다|못했)/;
+
+/** 저장 뒤 뜬 알림들 → saved(저장됨) · failed(저장 안 됨) · unknown(모름). 성공 문구를 봤을 때만 저장됨으로 본다 */
+function saveVerdict(messages) {
+  const list = (messages || []).filter((m) => !/하시겠습니까/.test(m));
+  const last = list[list.length - 1] || '';
+  if (SAVE_DONE.test(last) && !SAVE_NOT_DONE.test(last)) return 'saved';
+  return list.some((m) => SAVE_FAILED.test(m)) ? 'failed' : 'unknown';
+}
+
+/* 저장 버튼을 누르고, 뜨는 알림 문구를 모아 확인을 누른다. 결과 알림이 늦게 뜰 수 있어 최대 15초 기다린다 */
 async function pageSave(screen) {
   const p = cpr.core.Platform.INSTANCE;
   const isVac = (a) => a.app && a.app.id && (a.app.id.includes('CEMY32110M') || a.app.id.includes('CEMY33100M'));
@@ -423,18 +449,24 @@ async function pageSave(screen) {
   if (!btn) return { ok: false, text: '저장 버튼을 찾지 못했습니다' };
   if (btn.click) btn.click(); else btn.dispatchEvent(new cpr.events.CMouseEvent('click'));
   const messages = [];
-  for (let round = 0; round < 3; round++) {
+  let clicked = '';
+  const end = Date.now() + 15000;
+  while (Date.now() < end) {
     await new Promise((r) => setTimeout(r, 1200));
     const dialogs = Array.from(document.querySelectorAll('.cl-dialog, [class*="dialog"]')).filter((d) => d.offsetParent !== null);
     const text = dialogs.map((d) => (d.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' / ');
-    if (text) messages.push(text.slice(0, 200));
+    if (!text) {
+      clicked = '';
+      if (messages.length && !/하시겠습니까/.test(messages[messages.length - 1])) break; // 결과 알림까지 닫혔다
+      continue;
+    }
+    if (text === clicked) continue; // 닫히는 중인 창의 [확인]을 두 번 누르지 않는다
+    messages.push(text.slice(0, 200));
     const ok = Array.from(document.querySelectorAll('div.cl-button, button')).filter((b) => (b.innerText || '').trim() === '확인' && b.offsetParent !== null);
-    if (!ok.length) break;
-    ok[ok.length - 1].click();
+    clicked = text;
+    if (ok.length) ok[ok.length - 1].click();
   }
-  const joined = messages.join(' → ');
-  const failed = /(오류|실패|필수|입력하|확인하십시오|없습니다)/.test(joined) && !/(저장되었|완료)/.test(joined);
-  return { ok: !failed, text: joined || '저장 버튼을 눌렀습니다(알림 문구 없음)' };
+  return { ok: true, messages };
 }
 
 // ── 크롬 연결과 도구 ───────────────────────────────────────────────
@@ -461,6 +493,12 @@ class HopeBrowser {
     this.browser = null;
     this.lastFill = null;
     this.queue = Promise.resolve();
+    this.waitTurn = 0;
+  }
+
+  /** [멈춤]을 누르면 로그인 기다리기를 바로 끝낸다 (다음 요청이 줄에서 기다리지 않게) */
+  cancelWait() {
+    this.waitTurn += 1;
   }
 
   exclusive(fn) {
@@ -525,10 +563,13 @@ class HopeBrowser {
   /** 사람이 로그인할 때까지 기다린다 (최대 waitSeconds초) */
   async waitLogin(waitSeconds = 300) {
     const end = Date.now() + Math.min(Math.max(Number(waitSeconds) || 300, 10), 600) * 1000;
+    const turn = this.waitTurn;
     let last = await this.status();
     while (!last.ok && Date.now() < end) {
-      await new Promise((r) => setTimeout(r, 4000));
-      await this.connect();
+      for (let i = 0; i < 8 && turn === this.waitTurn; i++) await new Promise((r) => setTimeout(r, 500));
+      if (turn !== this.waitTurn) return { ok: false, state: 'login', text: '사용자가 멈춰서 로그인 기다리기를 끝냈습니다.' };
+      // 사용자가 크롬을 닫았으면 다시 띄우지 않는다
+      if (!(await this.connect({ launch: false }))) return { ok: false, state: 'login', text: '크롬 창이 닫혀 로그인 기다리기를 끝냈습니다. 필요하면 다시 요청해 주세요.' };
       if (await this.cesPage()) return { ok: true, state: 'ready', text: '로그인을 확인했습니다. 이어서 진행합니다.' };
       const portal = this.pages().find((x) => /ssis-ceu|ssis\.go\.kr/.test(x.url()));
       if (portal && (await portal.evaluate(portalOpenErp).catch(() => '')) === 'clicked') {
@@ -551,6 +592,7 @@ class HopeBrowser {
   }
 
   async fillVacation(params) {
+    this.lastFill = null; // 채우기에 실패하면 앞 신청이 남아 확인 창과 다른 값이 저장되지 않게
     const checked = normalizeVacation(params, this.opts.getDefaults());
     if (!checked.ok) return { ok: false, text: `채우지 않았습니다.\n- ${checked.errors.join('\n- ')}` };
     const { page, error } = await this.readyPage('vacation');
@@ -562,6 +604,7 @@ class HopeBrowser {
   }
 
   async fillTrip(params) {
+    this.lastFill = null;
     const checked = normalizeTrip(params);
     if (!checked.ok) return { ok: false, text: `채우지 않았습니다.\n- ${checked.errors.join('\n- ')}` };
     const { page, error } = await this.readyPage('trip');
@@ -591,10 +634,26 @@ class HopeBrowser {
     }
     const { page, error } = await this.readyPage(screen);
     if (error) return { ok: false, text: error };
-    const res = await page.evaluate(pageSave, screen);
     this.lastFill = null;
-    if (res.ok) this.opts.onSaved(screen);
-    return { ...res, text: `희망이음 저장 결과: ${res.text}` };
+    const now = await page.evaluate(pageReadBack, screen).catch(() => null);
+    const changed = now ? Object.keys(now).filter((k) => now[k] !== summary[k]) : ['신청 화면'];
+    if (changed.length) return { ok: false, saved: false, text: `채운 뒤 화면 값이 바뀌어(${changed.join(', ')}) 저장하지 않았습니다. 다시 채워 주세요.` };
+    const unsure = '저장됐을 수 있으니, 희망이음 근태신청 목록을 직접 확인하기 전에는 이 신청을 다시 넣지 마세요.';
+    let res;
+    try {
+      res = await page.evaluate(pageSave, screen);
+    } catch (err) {
+      return { ok: false, saved: null, text: `저장하는 중 화면과 연결이 끊겼습니다(${err.message}). ${unsure}` };
+    }
+    if (!res.ok) return { ok: false, saved: false, text: `희망이음 저장 결과: ${res.text}` };
+    const said = res.messages.join(' → ');
+    const verdict = saveVerdict(res.messages);
+    if (verdict === 'saved') {
+      this.opts.onSaved(screen);
+      return { ok: true, saved: true, text: `희망이음 저장 결과: ${said}` };
+    }
+    if (verdict === 'failed') return { ok: false, saved: false, text: `희망이음이 저장하지 않았습니다: ${said}` };
+    return { ok: false, saved: null, text: `저장 결과를 확인하지 못했습니다(${said ? `알림: ${said}` : '알림 문구 없음'}). ${unsure}` };
   }
 
   /** 희망이음 탭을 앞으로 (없으면 새 탭으로 포털을 연다. 사용자의 다른 탭은 건드리지 않음) */
@@ -622,4 +681,4 @@ class HopeBrowser {
   }
 }
 
-module.exports = { HopeBrowser, normalizeVacation, normalizeTrip };
+module.exports = { HopeBrowser, normalizeVacation, normalizeTrip, saveVerdict };

@@ -49,7 +49,7 @@ async function pair(kind,name,id){
 }
 try{
   await start()
-  assert.equal(registrations,fixed?0:1)
+  assert.equal(registrations,1) // 이미 등록한 PC도 사람이 켤 때는 지금 이름의 주소가 맞는지 확인한다
   assert.equal((await api('assistant-status')).fixed,true)
   assert.equal((await api('assistant-status')).device,fixed?'online':'')
   const a=await pair('pickle','피클')

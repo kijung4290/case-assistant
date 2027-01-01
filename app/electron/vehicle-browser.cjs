@@ -24,7 +24,7 @@ const LABELS = { vehicle: '차량', driver: '운전원', purpose: '용무', dest
 const PII = [
   { re: /01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}/, label: '휴대전화 번호' },
   { re: /0\d{1,2}[-.\s]\d{3,4}[-.\s]\d{4}/, label: '전화번호' },
-  { re: /\d{6}[-\s]?[1-4]\d{6}/, label: '주민등록번호' },
+  { re: /\d{6}[-\s]?[1-8]\d{6}/, label: '주민등록번호' },
   // 목적지는 동·기관 이름까지만: 지번(123-4·123번지), 동·호수, 도로명(○○로 12·○○길 3)은 받지 않는다
   { re: /\d+\s*-\s*\d+|\d+\s*번지|\d+\s*동\s*\d+\s*호|\d+\s*호(?![가-힣])|[가-힣](로|길)\s*\d+/, label: '상세 주소' },
 ];
@@ -262,6 +262,7 @@ class VehicleBrowser {
 
     // 제출 결과는 웹앱이 띄우는 alert로만 알 수 있다. 버튼을 누르기 전에 받을 곳을 걸고, 뜨는 즉시 닫는다
     // (열린 알림창을 그대로 두면 클릭·화면 읽기가 멈춘다)
+    const page = this.page; // 제출하는 동안 크롬이 꺼지면 this.page가 비므로 따로 잡아 둔다
     let onDialog;
     let timer;
     const message = new Promise((resolve) => {
@@ -270,20 +271,20 @@ class VehicleBrowser {
         resolve(d.message());
         d.accept().catch(() => {});
       };
-      this.page.once('dialog', onDialog);
+      page.once('dialog', onDialog);
       timer = setTimeout(() => resolve(null), 60000);
     });
     try {
       await frame.click(SEL.submit);
     } catch (err) {
-      this.page.off('dialog', onDialog);
+      page.off('dialog', onDialog);
       clearTimeout(timer);
       // 눌렸는지 알 수 없으므로 다시 넣지 않게 '확인 불가'로 알린다
       this.opts.onSaved(values, 'unknown');
       return { ok: false, saved: null, text: `제출 버튼을 누르는 중 문제가 생겼습니다(${err.message}). 저장됐을 수 있으니, 차량일지 시트를 직접 확인하기 전에는 이 건을 다시 넣지 마세요.` };
     }
     const text = await message;
-    this.page.off('dialog', onDialog);
+    page.off('dialog', onDialog);
     const saved = text !== null && /제출되었습니다/.test(text);
     this.opts.onSaved(values, saved ? 'saved' : 'unknown');
     if (saved) return { ok: true, saved: true, text: `제출했습니다: ${text}` };

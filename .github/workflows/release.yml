@@ -34,6 +34,11 @@ jobs:
       - name: Test office scripts
         working-directory: .
         run: node --test tests/scripts.test.mjs tests/apps-script.test.cjs
+      - name: Check messenger bundle matches its source
+        working-directory: talk-src
+        run: |
+          npm ci
+          npm run check:bundle
       - name: Build Windows installer and update metadata
         run: npm run dist
         env:

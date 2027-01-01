@@ -25,7 +25,9 @@ export function targets(code, session, extra = []) {
   const outside = others.filter((f) => !ALLOWED_DIRS.some((dir) => isInside(f, dir)));
   if (outside.length) throw new Error(`inbox/·drafts/ 밖의 파일은 지우지 않습니다: ${outside.map((f) => path.relative(ROOT, f)).join(', ')}`);
   // 다른 이용자의 메모를 잘못 지우지 않도록, 파일 이름에 이 코드가 들어 있어야 한다
-  const otherCode = others.filter((f) => !path.basename(f).includes(code));
+  // (C-01로 C-012의 메모가 지워지지 않게 앞뒤에 글자·숫자가 이어지면 다른 코드로 본다)
+  const mine = new RegExp(`(?<![A-Za-z0-9])${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`);
+  const otherCode = others.filter((f) => !mine.test(path.basename(f)));
   if (otherCode.length) throw new Error(`파일 이름에 ${code}가 없어 지우지 않습니다: ${otherCode.map((f) => path.basename(f)).join(', ')} (직접 지워 주세요)`);
   return [...new Set([...drafts, ...others])];
 }
@@ -68,8 +70,13 @@ function main(argv) {
     if (!entered) throw new Error(`${code} ${session}의 '시스템 입력 완료(entered)' 기록이 없어 지우지 않습니다`);
     const files = targets(code, session, extra);
     for (const file of files) {
-      fs.rmSync(file, { force: true });
-      console.log(`지움: ${path.relative(ROOT, file)}`);
+      const name = path.relative(ROOT, file);
+      if (!fs.existsSync(file)) {
+        console.log(`이미 없음: ${name}`);
+        continue;
+      }
+      fs.unlinkSync(file); // fs.rmSync는 Node 23에서 한글 경로를 지우지 못하고도 오류를 내지 않는다
+      console.log(`지움: ${name}`);
     }
     if (!files.length) console.log('지울 파일이 없습니다');
     appendEntry(entry);

@@ -1,6 +1,6 @@
 // 비서 답변(마크다운)을 안전하게 화면 요소로 바꾼다.
 // innerHTML은 전혀 쓰지 않고 createElement·textContent만 사용하며, 링크는 https:// 만 연다.
-// 지원: 제목(#~###), 표(|...|), 목록(-/*/1.), 코드 블록(```), 인용(>), 구분선(---),
+// 지원: 제목(#~######), 표(|...|), 목록(-/*/1., 들여쓴 하위 목록), 코드 블록(```), 인용(>), 구분선(---),
 //       인라인 **굵게**, `코드`, [링크](https://...), https://... 자동 링크
 'use strict';
 
@@ -57,6 +57,39 @@ function parseInline(text) {
   return tokens;
 }
 
+const LIST_ITEM = /^(\s*)(?:([-*•])|(\d+)[.)])\s+(.*)$/;
+const indentOf = (line) => line.replace(/\t/g, '    ').match(/^\s*/)[0].length;
+
+/**
+ * i번째 줄에서 시작하는 목록 하나를 읽는다. 들여쓴 목록은 바로 위 항목의 하위 목록(subs[항목 번호])이 된다.
+ * 번호 목록이 중간에서 이어지면 그 번호부터 센다(start). 다음에 볼 줄 번호를 함께 돌려준다.
+ */
+function readList(lines, i) {
+  const first = lines[i].match(LIST_ITEM);
+  const base = indentOf(lines[i]);
+  const ordered = first[3] !== undefined;
+  const block = { type: ordered ? 'ol' : 'ul', items: [] };
+  if (ordered && Number(first[3]) > 1) block.start = Number(first[3]);
+  while (i < lines.length && lines[i].trim()) {
+    const m = lines[i].match(LIST_ITEM);
+    const indent = indentOf(lines[i]);
+    if (m && indent >= base + 2) {
+      const sub = readList(lines, i);
+      block.subs = block.subs || {};
+      const at = block.items.length - 1;
+      (block.subs[at] = block.subs[at] || []).push(sub.block);
+      i = sub.next;
+    } else if (m && indent > base - 2 && (m[3] !== undefined) === ordered) {
+      block.items.push(m[4].trim());
+      i += 1;
+    } else if (!m && indent >= base + 2) {
+      block.items[block.items.length - 1] += `\n${lines[i].trim()}`; // 들여써서 이어 적은 줄
+      i += 1;
+    } else break;
+  }
+  return { block, next: i };
+}
+
 /** 마크다운 본문을 블록 배열로 분해 (순수 함수) */
 function parseMarkdown(text) {
   const blocks = [];
@@ -94,10 +127,10 @@ function parseMarkdown(text) {
     }
 
     // 제목
-    const h = line.match(/^\s*(#{1,3})\s+(.+)$/);
+    const h = line.match(/^\s*(#{1,6})\s+(.+)$/);
     if (h) {
       flushPara();
-      blocks.push({ type: 'heading', level: h[1].length, text: h[2].trim() });
+      blocks.push({ type: 'heading', level: Math.min(3, h[1].length), text: h[2].trim() });
       continue;
     }
 
@@ -129,29 +162,12 @@ function parseMarkdown(text) {
       continue;
     }
 
-    // 글머리 목록
-    if (/^\s*[-*•]\s+/.test(line)) {
+    // 목록 (글머리·번호, 들여쓴 하위 목록 포함)
+    if (LIST_ITEM.test(line)) {
       flushPara();
-      const items = [];
-      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[-*•]\s+/, '').trim());
-        i += 1;
-      }
-      i -= 1;
-      blocks.push({ type: 'ul', items });
-      continue;
-    }
-
-    // 번호 목록
-    if (/^\s*\d+\.\s+/.test(line)) {
-      flushPara();
-      const items = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+\.\s+/, '').trim());
-        i += 1;
-      }
-      i -= 1;
-      blocks.push({ type: 'ol', items });
+      const { block, next } = readList(lines, i);
+      blocks.push(block);
+      i = next - 1;
       continue;
     }
 
@@ -164,7 +180,11 @@ function parseMarkdown(text) {
 function appendInline(parent, text) {
   for (const t of parseInline(text)) {
     if (t.type === 'text') {
-      parent.appendChild(document.createTextNode(t.text));
+      // 표 칸에서 자주 쓰는 <br>과 줄바꿈은 줄바꿈으로 (다른 태그는 글자 그대로)
+      t.text.split(/<br\s*\/?>|\n/i).forEach((part, idx) => {
+        if (idx > 0) parent.appendChild(document.createElement('br'));
+        if (part) parent.appendChild(document.createTextNode(part));
+      });
     } else if (t.type === 'strong') {
       const b = document.createElement('strong');
       b.textContent = t.text;
@@ -186,6 +206,19 @@ function appendInline(parent, text) {
   }
 }
 
+function buildList(block) {
+  const list = document.createElement(block.type);
+  list.className = 'md-list';
+  if (block.start) list.start = block.start;
+  block.items.forEach((item, idx) => {
+    const li = document.createElement('li');
+    appendInline(li, item);
+    for (const sub of (block.subs && block.subs[idx]) || []) li.appendChild(buildList(sub));
+    list.appendChild(li);
+  });
+  return list;
+}
+
 /** 마크다운 글을 안전한 DOM 요소로 채운다 */
 function renderMarkdown(container, text) {
   container.textContent = '';
@@ -205,14 +238,7 @@ function renderMarkdown(container, text) {
       });
       container.appendChild(p);
     } else if (b.type === 'ul' || b.type === 'ol') {
-      const list = document.createElement(b.type);
-      list.className = 'md-list';
-      for (const item of b.items) {
-        const li = document.createElement('li');
-        appendInline(li, item);
-        list.appendChild(li);
-      }
-      container.appendChild(list);
+      container.appendChild(buildList(b));
     } else if (b.type === 'table') {
       const wrap = document.createElement('div');
       wrap.className = 'md-table-wrap';

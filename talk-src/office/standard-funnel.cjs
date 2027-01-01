@@ -37,6 +37,9 @@ function decide(alive,age,check){
   return age<30000&&check(false)?'wait':'stop'
 }
 
+// 한 번 늦거나 읽지 못한 것만으로 열린 주소를 닫지 않는다. 조건이 어긋난 것이 확실하면 바로 닫는다.
+const giveUp=(firm,misses)=>firm||misses>=3
+
 async function main(){
   if(process.platform!=='win32')throw Error('Windows에서만 실행할 수 있습니다.')
   const path=join(process.env.ProgramFiles,'Tailscale'),folder=join(process.env.LOCALAPPDATA,'OfficeTalkFunnel')
@@ -109,21 +112,23 @@ async function main(){
   process.on('SIGINT',()=>process.exit(0))
   process.on('SIGTERM',()=>process.exit(0))
   // --bg 없이 열어 감시를 끝내면 공개 설정이 남지 않게 한다.
+  let misses=0
   for(;;){
-    let step='비서톡이 아직 준비되지 않음',soon=false
+    let step='비서톡이 아직 준비되지 않음',soon=false,firm=false
     try{
       const health=await fetch(origin+'/health',{redirect:'error',signal:AbortSignal.timeout(2500)})
       if(!health.ok||(await health.json()).service!=='agent-talk')throw Error()
       step='전용 기기의 상태를 읽지 못함'
       const {endpoint,pickleDevice}=JSON.parse(readFileSync(join(process.env.APPDATA,'사례관리 비서실','비서톡','relay.json'),'utf8'))
       const own=await connect()
-      if(own.BackendState==='NeedsLogin'){step='전용 기기의 로그인이 만료됨. --login으로 다시 등록해야 함';throw Error()}
-      if(pickleDevice&&pickleDevice!==own.Self.ID){step='등록한 전용 기기와 다름';throw Error()}
+      if(own.BackendState==='NeedsLogin'){step='전용 기기의 로그인이 만료됨. --login으로 다시 등록해야 함';firm=true;throw Error()}
+      if(pickleDevice&&pickleDevice!==own.Self.ID){step='등록한 전용 기기와 다름';firm=true;throw Error()}
       const extra=read(true,'funnel','status')
       step='Tailscale 연결이나 비서톡 고정 주소가 준비되지 않음'
       const pc=read(false,'status'),config=read(false,'funnel','status')
       const now=decide(!!alive(listener),Date.now()-opened,watching=>ready(endpoint,pc,config,own,extra,watching))
-      if(now==='stop')throw Error()
+      if(now==='stop'){firm=true;throw Error()}
+      misses=0
       if(now==='online')report('online')
       else soon=true
       if(now==='open'){
@@ -132,10 +137,14 @@ async function main(){
         listener=spawn(cli,[socket,'funnel','--yes','--https=443',origin],{windowsHide:true,stdio:'ignore'})
         listener.on('error',()=>{listener=null})
       }
-    }catch{stop();report('starting',step)}
+    }catch{
+      misses++
+      if(alive(listener)&&!giveUp(firm,misses))soon=true
+      else{stop();misses=0;report('starting',step)}
+    }
     // 주소를 여는 동안은 자주 확인해 연결됨을 늦지 않게 알린다.
     await wait(soon?3000:15000)
   }
 }
-module.exports={ready,decide}
+module.exports={ready,decide,giveUp}
 if(require.main===module)main().catch(err=>{console.error('비서톡 전용 주소:',err.message.split('\n')[0]);process.exitCode=1})

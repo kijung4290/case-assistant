@@ -11,6 +11,53 @@ const el = (tag, cls, text) => {
 };
 const cleanError = (err) => String((err && err.message) || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
+// 버튼 그림 (index.html의 icon-sheet). 그림 글자(이모지)는 PC·휴대폰마다 모양이 달라 버튼에는 쓰지 않는다
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function icon(name) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'ico');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', `#i-${name}`);
+  svg.appendChild(use);
+  return svg;
+}
+
+// 잠깐 떴다 사라지는 안내. 대화에 남길 필요가 없는 말은 여기에 (대화창을 더 지저분하게 하지 않게)
+function toast(text, { tone = '', ms = 4500 } = {}) {
+  const box = $('toasts');
+  const item = el('div', `toast ${tone}`.trim(), text);
+  box.appendChild(item);
+  while (box.childElementCount > 3) box.firstElementChild.remove();
+  // 열려 있는 설정·확인 창보다 위에 보이게 맨 위 층으로 다시 올린다
+  if (box.showPopover) {
+    if (box.matches(':popover-open')) box.hidePopover();
+    box.showPopover();
+  }
+  setTimeout(() => {
+    item.remove();
+    if (!box.childElementCount && box.hidePopover && box.matches(':popover-open')) box.hidePopover();
+  }, ms);
+}
+
+/** 앱 모양의 확인 창. 확인을 누르면 true */
+function askConfirm({ title, body = '', ok = '확인', cancel = '취소' }) {
+  const d = $('confirm');
+  if (d.open) return Promise.resolve(false);
+  $('confirmTitle').textContent = title;
+  $('confirmBody').textContent = body;
+  $('confirmYes').textContent = ok;
+  $('confirmNo').textContent = cancel;
+  return new Promise((resolve) => {
+    d.returnValue = '';
+    d.addEventListener('close', () => resolve(d.returnValue === 'yes'), { once: true });
+    d.showModal();
+    $('confirmNo').focus(); // Enter를 잘못 눌러도 지워지지 않게
+  });
+}
+$('confirmYes').addEventListener('click', () => $('confirm').close('yes'));
+$('confirmNo').addEventListener('click', () => $('confirm').close(''));
+
 // agent: 지금 고른 비서(스킬 이름). 없으면 기본 비서. 화면의 도트 캐릭터가 이걸 따라 바뀐다
 const state = { busy: false, tools: new Map(), approvals: [], saved: [], skills: [], agent: null, themeMode: 'light' };
 
@@ -64,15 +111,16 @@ function setSidebar(open) {
 }
 $('toggleSidebar').addEventListener('click', () => setSidebar(document.body.classList.contains('nav-collapsed')));
 document.addEventListener('keydown', (e) => {
+  if (state.locked) return;
   if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
     e.preventDefault();
     setSidebar(document.body.classList.contains('nav-collapsed'));
   } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') {
-    if ($('settings').open || $('approval').open || state.locked) return;
+    if (document.querySelector('dialog[open]')) return;
     e.preventDefault();
     $('newChat').click();
   } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key === ',') {
-    if (window.office.isWeb || $('settings').open || $('approval').open || state.locked) return;
+    if (window.office.isWeb || document.querySelector('dialog[open]')) return;
     e.preventDefault();
     openSettings();
   }
@@ -125,10 +173,10 @@ function addMessage(role, text) {
   return node;
 }
 
-// 스킬 설명의 첫 문장만 (화면 위 역할 줄)
+// 사용 방법(HELP.md)의 첫 문장 (화면 위 역할 줄). SKILL.md 설명은 AI에게 하는 말이라 쓰지 않는다
 function roleOf(skill) {
-  const first = String(skill.description || '').split(/[.。]\s/)[0].replace(/^[^.]*비서\.\s*/, '');
-  return first.length > 70 ? `${first.slice(0, 70)}…` : first;
+  const first = parseHelp(skill.help).find((b) => b.type === 'p');
+  return first ? first.text.split(/(?<=[.。])\s/)[0] : skill.label;
 }
 
 const DEFAULT_QUICK = [
@@ -176,18 +224,21 @@ function setAgent(skill) {
   window.office.agentChanged(state.agent || ''); // 바탕화면 캐릭터도 같은 비서로
   const ch = characterFor(state.agent);
   $('agentAvatar').replaceChildren(renderSprite(state.agent, 30));
-  $('agentName').textContent = skill ? `${ch.name} (${skill.label})` : ch.name;
-  $('agentRole').textContent = skill ? roleOf(skill) : '무엇이든 물어보세요';
+  $('agentName').textContent = ch.name;
+  $('agentJob').textContent = skill ? skill.label : '';
+  $('agentJob').hidden = !skill;
+  $('agentRole').textContent = skill ? roleOf(skill) : '하고 싶은 일을 적으면 맞는 비서가 맡습니다';
+  $('agentRole').title = $('agentRole').textContent;
   $('helpToggle').hidden = !skill;
   $('heroSprite').replaceChildren(renderSprite(state.agent, 120));
   $('heroTitle').textContent = skill ? `${skill.label} 담당 ${ch.name}예요` : '무엇을 도와드릴까요?';
   $('heroSub').textContent = skill
     ? '아래 사용 방법을 보고, 채팅창에 요청을 적어 주세요.'
-    : '왼쪽에서 비서를 고르거나 아래 빠른 버튼으로 시작해 보세요.';
+    : '하고 싶은 일을 적으면 맞는 비서가 알아서 맡습니다.';
   renderHeroQuick(skill);
   $('thinkingAvatar').replaceChildren(renderSprite(state.agent, 22));
   document.documentElement.style.setProperty('--agent', ch.body);
-  document.querySelectorAll('.skill').forEach((b) => b.classList.toggle('active', b.dataset.name === state.agent));
+  markRoom();
   updateSheetBtn();
 }
 
@@ -240,7 +291,7 @@ function docAction(name) {
     try {
       await window.office.openDoc(name);
     } catch (err) {
-      addMessage('error', cleanError(err));
+      toast(cleanError(err), { tone: 'bad' });
     }
   });
   return b;
@@ -280,18 +331,23 @@ function setBusy(busy) {
   state.busy = busy;
   $('send').disabled = busy;
   $('stop').hidden = !busy;
-  $('modelQuick').disabled = busy;
+  $('modelQuick').disabled = busy || state.aiProvider !== 'subscription'; // API 연결은 설정에서만 모델을 바꾼다
   $('thinking').hidden = !busy;
   if (busy) $('thinkingText').textContent = '생각하는 중';
   if ($('agentStatusText')) $('agentStatusText').textContent = busy ? '일하는 중' : '대기 중';
   document.body.classList.toggle('busy', busy);
 }
 
+// 예시·빠른 시작을 입력창에 넣는다. 직접 적던 글이 있으면 지우지 않고 아래에 붙인다
+let lastExample = '';
 function useExample(text) {
-  $('input').value = text;
+  const ta = $('input');
+  const mine = ta.value.trim() && ta.value !== lastExample ? `${ta.value.trimEnd()}\n` : '';
+  ta.value = mine + text;
+  lastExample = mine ? '' : text;
   fitInput();
-  $('input').focus();
-  $('input').setSelectionRange(text.length, text.length);
+  ta.focus();
+  ta.setSelectionRange(ta.value.length, ta.value.length);
 }
 
 // ── 도움말 ──────────────────────────────────────────────────────
@@ -324,7 +380,7 @@ async function loadSkills() {
   all.appendChild(allIcon);
   const allText = el('span', 'skill-text');
   allText.appendChild(el('span', 'skill-label', characterFor(null).name));
-  allText.appendChild(el('span', 'skill-sub', '(전체 · 알아서 연결)'));
+  allText.appendChild(el('span', 'skill-sub', '알아서 연결'));
   all.appendChild(allText);
   all.addEventListener('click', () => goRoom(null));
   box.appendChild(all);
@@ -332,14 +388,14 @@ async function loadSkills() {
     const b = el('button', 'skill');
     b.type = 'button';
     b.dataset.name = s.name;
-    b.title = '사용 방법 보기';
+    b.title = `${s.label} 대화창 열기`;
     const icon = el('span', 'skill-icon');
     icon.appendChild(renderSprite(s.name, 26));
     b.appendChild(icon);
     const text = el('span', 'skill-text');
-    // 캐릭터 이름이 먼저, 하는 일은 괄호로 (예: 실적이 / (실적 입력))
+    // 캐릭터 이름이 먼저, 하는 일은 옆에 흐리게 (예: 실적이 실적 입력)
     text.appendChild(el('span', 'skill-label', characterFor(s.name).name));
-    text.appendChild(el('span', 'skill-sub', `(${s.label})`));
+    text.appendChild(el('span', 'skill-sub', s.label));
     if (limitedSkill(s)) {
       b.classList.add('limited');
       b.title = LIMITED_TEXT;
@@ -356,7 +412,12 @@ async function loadSkills() {
 const skillOf = (name) => state.skills.find((x) => x.name === name) || null;
 
 function markRoom() {
-  for (const b of $('skills').querySelectorAll('.skill')) b.classList.toggle('active', (b.dataset.name || null) === (state.agent || null));
+  for (const b of $('skills').querySelectorAll('.skill')) {
+    const on = (b.dataset.name || null) === (state.agent || null);
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
+  }
 }
 
 // 비서를 누르면 그 비서 대화창 (이미 그 대화창이면 사용 방법을 펼침)
@@ -367,17 +428,21 @@ async function goRoom(name) {
     return;
   }
   if (state.busy) {
-    // 진행 중에는 대화창을 바꾸지 않고 사용 방법만 보여 준다
-    const s = skillOf(name);
-    if (s) showHelp(s);
-    addMessage('system', '진행 중인 요청이 끝나면 그 비서 대화창으로 바꿀 수 있습니다.');
+    // 진행 중에는 대화창을 바꾸지 않는다. 화면의 비서만 바꾸면 다음 요청이 엉뚱한 대화로 간다
+    toast(`지금 요청이 끝나면 ${characterFor(name || null).name} 대화창으로 옮길 수 있습니다.`);
     return;
   }
   try {
     await window.office.openRoom(name || '');
+    focusInput();
   } catch (err) {
-    addMessage('error', cleanError(err));
+    toast(cleanError(err), { tone: 'bad' });
   }
+}
+
+/** 입력창으로 초점을 옮긴다. 휴대폰은 자판이 저절로 올라와 화면을 가리므로 하지 않는다 */
+function focusInput() {
+  if (!window.office.isWeb) $('input').focus();
 }
 
 // 앱 본체가 대화창을 바꿨을 때 (비서를 눌렀거나, 전체에서 요청을 보고 넘겼거나, 새 대화)
@@ -404,6 +469,19 @@ function shortTime(iso) {
     : d.toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' });
 }
 
+// 오늘·어제·지난 7일·그 전으로 묶는다
+function chatGroup(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '그 전';
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const days = Math.ceil((start - d) / 86400000);
+  return days <= 0 ? '오늘' : days === 1 ? '어제' : days <= 7 ? '지난 7일' : '그 전';
+}
+
+const CHAT_SEARCH_FROM = 8; // 대화가 이만큼 쌓이면 찾기 칸을 보여 준다
+$('chatSearch').addEventListener('input', () => refreshChatList());
+
 async function refreshChatList() {
   const box = $('chatList');
   let data;
@@ -414,6 +492,9 @@ async function refreshChatList() {
   }
   box.textContent = '';
   $('chatDeleteAll').hidden = !data.keep || !data.chats.length;
+  $('chatSearch').hidden = !data.keep || data.chats.length < CHAT_SEARCH_FROM;
+  if ($('chatSearch').hidden) $('chatSearch').value = '';
+  const query = $('chatSearch').value.trim().toLowerCase();
   if (!data.keep) {
     box.appendChild(el('p', 'muted chat-empty', data.reason === 'no-encryption' ? '이 PC에서는 암호화를 쓸 수 없어 대화를 보관하지 않습니다.' : '대화를 남기지 않는 설정입니다 (설정 → 기본 → 대화 기록).'));
     return;
@@ -422,31 +503,43 @@ async function refreshChatList() {
     box.appendChild(el('p', 'muted chat-empty', '아직 이 대화창의 대화가 없습니다.'));
     return;
   }
-  for (const c of data.chats) {
+  const found = data.chats.filter((c) => !query || c.title.toLowerCase().includes(query));
+  if (!found.length) box.appendChild(el('p', 'muted chat-empty', '맞는 대화가 없습니다.'));
+  let group = '';
+  for (const c of found) {
+    const g = chatGroup(c.updatedAt);
+    if (g !== group) {
+      group = g;
+      box.appendChild(el('p', 'chat-group', g));
+    }
     const row = el('div', 'chat-row');
     row.classList.toggle('current', c.id === data.currentId);
     const open = el('button', 'chat-open');
     open.type = 'button';
+    open.title = c.title;
+    if (c.id === data.currentId) open.setAttribute('aria-current', 'true');
     open.appendChild(el('span', 'chat-title', c.title));
     open.appendChild(el('span', 'chat-time', shortTime(c.updatedAt)));
     open.addEventListener('click', async () => {
       if (c.id === data.currentId) return;
       try {
         await window.office.openChat(c.id);
+        focusInput();
       } catch (err) {
-        addMessage('error', cleanError(err));
+        toast(cleanError(err), { tone: 'bad' });
       }
     });
-    const del = el('button', 'chat-del', '🗑');
+    const del = el('button', 'chat-del');
+    del.appendChild(icon('trash'));
     del.type = 'button';
     del.title = '이 대화 지우기';
     del.setAttribute('aria-label', `${c.title} 대화 지우기`);
     del.addEventListener('click', async () => {
-      if (!window.confirm(`'${c.title}' 대화를 지울까요? 되돌릴 수 없습니다.`)) return;
+      if (!(await askConfirm({ title: '이 대화를 지울까요?', body: `'${c.title}'\n지우면 되돌릴 수 없습니다.`, ok: '지우기' }))) return;
       try {
         await window.office.deleteChat(c.id);
       } catch (err) {
-        addMessage('error', cleanError(err));
+        toast(cleanError(err), { tone: 'bad' });
       }
     });
     row.append(open, del);
@@ -455,11 +548,11 @@ async function refreshChatList() {
 }
 
 $('chatDeleteAll').addEventListener('click', async () => {
-  if (!window.confirm('저장한 대화를 모두(모든 비서) 지울까요? 되돌릴 수 없습니다.')) return;
+  if (!(await askConfirm({ title: '저장한 대화를 모두 지울까요?', body: '모든 비서의 대화가 지워지고 되돌릴 수 없습니다.', ok: '모두 지우기' }))) return;
   try {
     await window.office.deleteAllChats();
   } catch (err) {
-    addMessage('error', cleanError(err));
+    toast(cleanError(err), { tone: 'bad' });
   }
 });
 if (window.office.onChatsChanged) window.office.onChatsChanged(() => refreshChatList());
@@ -500,9 +593,9 @@ function addFiles(list) {
   const big = files.filter((f) => f.size > ATTACH_MAX_BYTES);
   const ok = files.filter((f) => ATTACH_TYPES.includes(f.type) && f.size <= ATTACH_MAX_BYTES);
   const room = MAX_ATTACH - state.attachments.length;
-  if (bad.length) addMessage('system', `jpg·png·gif 사진만 첨부할 수 있습니다 (${bad.map((f) => f.name).join(', ')})`);
-  if (big.length) addMessage('system', '20MB가 넘는 사진은 뺐습니다.');
-  if (ok.length > room) addMessage('system', `사진은 ${MAX_ATTACH}장까지입니다. ${ok.length - Math.max(0, room)}장은 넣지 않았습니다.`);
+  if (bad.length) toast(`jpg·png·gif 사진만 첨부할 수 있습니다 (${bad.map((f) => f.name).join(', ')})`);
+  if (big.length) toast('20MB가 넘는 사진은 뺐습니다.');
+  if (ok.length > room) toast(`사진은 ${MAX_ATTACH}장까지입니다. ${ok.length - Math.max(0, room)}장은 넣지 않았습니다.`);
   for (const file of ok.slice(0, Math.max(0, room))) state.attachments.push({ file, url: URL.createObjectURL(file) });
   renderAttachments();
 }
@@ -543,8 +636,27 @@ for (const target of [$('composer'), $('attachments')]) {
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => e.preventDefault());
 
+// 큰 사진은 여기서 긴 변 1920px로 줄인다. 앱 본체의 축소는 휴대폰 사진의 방향 정보를 버려 세로 사진이 눕는다
+// (휴대폰 웹은 web-office.js가 같은 일을 한다)
+async function uprightPhoto(file) {
+  const same = async () => ({ name: file.name, type: file.type, data: new Uint8Array(await file.arrayBuffer()) });
+  if (window.office.isWeb || file.type === 'image/gif') return same();
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = 1920 / Math.max(bmp.width, bmp.height);
+    if (scale >= 1) return same();
+    const canvas = el('canvas');
+    canvas.width = Math.round(bmp.width * scale);
+    canvas.height = Math.round(bmp.height * scale);
+    canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.9));
+    return blob ? { name: `${file.name.replace(/\.\w+$/, '')}.jpg`, type: 'image/jpeg', data: new Uint8Array(await blob.arrayBuffer()) } : same();
+  } catch {
+    return same(); // 읽을 수 없는 그림은 앱 본체가 까닭을 알려 준다
+  }
+}
 async function attachmentPayload() {
-  return Promise.all(state.attachments.map(async (a) => ({ name: a.file.name, type: a.file.type, data: new Uint8Array(await a.file.arrayBuffer()) })));
+  return Promise.all(state.attachments.map((a) => uprightPhoto(a.file)));
 }
 
 async function send(text) {
@@ -571,6 +683,52 @@ async function send(text) {
     addMessage('error', cleanError(err));
     setBusy(false);
   }
+}
+
+// ── 비서가 한 일: 도구 사용·자동 허용을 한 묶음으로 접어 둔다 (눌러서 펼침) ──
+const WORK_MARK = { run: '⏳', ok: '✓', err: '⚠️', auto: '🔓', deny: '⛔', stop: '■' };
+function workBox() {
+  const last = $('messages').lastElementChild;
+  if (last && last.classList.contains('work')) return last;
+  const box = el('details', 'work');
+  box.setAttribute('aria-live', 'off'); // 한 단계마다 읽어 주면 시끄럽다
+  const sum = el('summary', 'work-sum');
+  sum.append(el('span', 'work-mark'), el('span', 'work-text'), icon('chevron'));
+  box.append(sum, el('div', 'work-list'));
+  $('messages').appendChild(box);
+  syncHero();
+  return box;
+}
+function setStep(line, kind, label) {
+  line.dataset.state = kind;
+  line.className = `activity act-${kind}`;
+  line.textContent = `${WORK_MARK[kind]} ${label}`;
+  paintWork(line.closest('.work'));
+}
+function addStep(kind, label) {
+  const sticky = isNearBottom();
+  const line = el('div', 'activity');
+  workBox().querySelector('.work-list').appendChild(line);
+  setStep(line, kind, label);
+  scrollDown(sticky);
+  return line;
+}
+function paintWork(box) {
+  const lines = [...box.querySelectorAll('.activity')];
+  const count = (kind) => lines.filter((l) => l.dataset.state === kind).length;
+  const running = lines.filter((l) => l.dataset.state === 'run').pop();
+  const steps = lines.filter((l) => l.dataset.state !== 'auto' && l.dataset.state !== 'deny').length;
+  const notes = [[count('err'), '문제'], [count('deny'), '막음'], [count('stop'), '중단']].filter(([n]) => n).map(([n, name]) => `${name} ${n}`);
+  box.classList.toggle('running', !!running);
+  box.classList.toggle('has-problem', count('err') + count('deny') > 0);
+  box.querySelector('.work-mark').textContent = running ? '' : count('err') || count('deny') ? '⚠️' : count('stop') ? '■' : '✓';
+  box.querySelector('.work-text').textContent = running
+    ? running.textContent.slice(WORK_MARK.run.length + 1)
+    : [steps ? `작업 ${steps}단계` : `자동 허용 ${count('auto')}건`, ...notes].join(' · ');
+}
+/** 끝났는데 결과를 못 받은 일은 모래시계로 두지 않는다 */
+function closeSteps() {
+  for (const t of state.tools.values()) if (t.line.dataset.state === 'run') setStep(t.line, 'stop', t.label);
 }
 
 function clearChatView() {
@@ -613,27 +771,22 @@ window.office.onEvent((ev) => {
     addDocMessage(ev);
   } else if (ev.kind === 'auto_approved' || ev.kind === 'auto_denied') {
     const isAuto = ev.kind === 'auto_approved';
-    const mark = isAuto ? '🔓 자동 허용' : '⛔ 설정에서 막음';
-    $('messages').appendChild(el('div', `activity ${isAuto ? 'act-auto' : 'act-deny'}`, `${mark}: ${ev.label || ev.toolName}`));
-    scrollDown();
+    addStep(isAuto ? 'auto' : 'deny', `${isAuto ? '자동 허용' : '설정에서 막음'}: ${ev.label || ev.toolName}`);
   } else if (ev.kind === 'text') addMessage('assistant', ev.text);
   else if (ev.kind === 'tool') {
     $('thinkingText').textContent = ev.label;
-    const line = el('div', 'activity', `⏳ ${ev.label}`);
-    state.tools.set(ev.id, { line, label: ev.label });
-    $('messages').appendChild(line);
-    scrollDown();
+    state.tools.set(ev.id, { line: addStep('run', ev.label), label: ev.label });
   } else if (ev.kind === 'tool_result') {
     const t = state.tools.get(ev.id);
-    if (t) {
-      t.line.textContent = `${ev.isError ? '⚠️' : '✓'} ${t.label}`;
-      t.line.classList.add(ev.isError ? 'act-err' : 'act-ok');
-    }
+    if (t) setStep(t.line, ev.isError ? 'err' : 'ok', t.label);
   } else if (ev.kind === 'done') {
+    closeSteps();
     if (!ev.ok) addMessage('error', ev.text || '요청을 끝내지 못했습니다.');
   } else if (ev.kind === 'idle') {
+    closeSteps();
     setBusy(false);
-    $('input').focus();
+    // 설정을 고치거나 답변을 고르는(드래그) 중이면 초점을 뺏지 않는다
+    if (document.activeElement === document.body && !String(window.getSelection())) focusInput();
   }
 });
 
@@ -671,19 +824,51 @@ $('savedOpen').addEventListener('click', () => {
 $('savedClose').addEventListener('click', () => $('saved').close());
 $('savedSheet').addEventListener('click', async () => {
   const ok = await window.office.openSheet('performance-entry');
-  if (ok === false) alert('PC 설정 → 연결 → 실적 입력 카드에 결과 시트 링크를 먼저 넣어 주세요.');
+  if (ok === false) toast('PC 설정 → 연결 → 실적 입력 카드에 결과 시트 링크를 먼저 넣어 주세요.');
 });
 
 // ── 승인 창 (삭제처럼 확인이 필요한 일만. 요청이 동시에 와도 하나씩) ──────
 window.office.onApproval((req) => {
   state.approvals.push(req);
   if (state.approvals.length === 1 && !state.locked) showApproval(req);
+  else paintApprovalFoot();
 });
 
 window.office.onApprovalCancelAll(() => {
   state.approvals = [];
   if ($('approval').open) $('approval').close();
 });
+
+function paintApprovalFoot() {
+  const more = state.approvals.length - 1;
+  $('approvalFoot').textContent = `${more > 0 ? `확인할 일이 ${more}건 더 있습니다. ` : ''}10분 안에 고르지 않으면 하지 않습니다.`;
+}
+
+// 도구에 넘기는 값의 이름 (모르는 이름은 그대로 보여 준다)
+const INPUT_LABELS = {
+  summary: '제목', title: '제목', description: '설명', location: '장소', start: '시작', end: '끝', startTime: '시작', endTime: '끝', attendees: '참석자',
+  calendarId: '캘린더', eventId: '일정 번호', command: '실행할 명령', file_path: '파일', path: '파일', content: '내용', old_string: '바꿀 글', new_string: '새 글',
+  spreadsheetId: '시트', range: '범위', values: '값', output_path: '저장할 파일', template: '양식', reason: '이유', timeZone: '시간대',
+};
+/** 실행할 내용 전체를 표로 (첫 단계 항목마다 한 줄, 빠뜨리는 값 없음). 표로 못 바꾸면 null */
+function inputTable(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !Object.keys(data).length) return null;
+  const table = el('table', 'kv');
+  for (const [key, value] of Object.entries(data)) {
+    const tr = el('tr');
+    const th = el('th', '', INPUT_LABELS[key] || key);
+    th.title = key;
+    tr.append(th, el('td', '', value && typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)));
+    table.appendChild(tr);
+  }
+  return table;
+}
 
 function showApproval(req) {
   const body = $('approvalBody');
@@ -733,12 +918,22 @@ function showApproval(req) {
     $('approvalDeny').textContent = '건너뛰기';
   } else {
     $('approvalTitle').textContent = `확인: ${req.label || '이 작업'}`;
-    body.appendChild(el('p', '', `도구: ${req.toolName}`));
-    body.appendChild(el('pre', 'code', req.summary || ''));
+    body.appendChild(el('p', 'muted', '비서가 아래 내용 그대로 실행합니다.'));
+    const table = inputTable(req.summary || '');
+    const raw = el('pre', 'code', req.summary || '');
+    if (table) {
+      const wrap = el('div', 'approval-input');
+      wrap.appendChild(table);
+      const more = el('details', 'approval-raw');
+      more.append(el('summary', '', `원문 보기 (${req.toolName})`), raw);
+      body.append(wrap, more);
+    } else body.append(el('p', '', `도구: ${req.toolName}`), raw);
     $('approvalAllow').textContent = '허용';
     $('approvalDeny').textContent = '거절';
   }
+  paintApprovalFoot();
   if (!$('approval').open) $('approval').showModal();
+  $('approvalDeny').focus(); // 적던 중에 창이 떠도 Enter로 허용되지 않게
 }
 
 if (window.office.onApprovalResolved) {
@@ -746,6 +941,7 @@ if (window.office.onApprovalResolved) {
     const i = state.approvals.findIndex((r) => r.id === id);
     if (i < 0) return;
     state.approvals.splice(i, 1);
+    paintApprovalFoot();
     if (i === 0) {
       if (state.approvals.length) showApproval(state.approvals[0]);
       else if ($('approval').open) $('approval').close();
@@ -782,17 +978,18 @@ $('modelQuick').addEventListener('change', async () => {
   try {
     await window.office.saveSettings({ model: $('modelQuick').value });
   } catch (err) {
-    addMessage('error', cleanError(err));
+    toast(cleanError(err), { tone: 'bad' });
   }
 });
 $('stop').addEventListener('click', () => window.office.stop());
 $('newChat').addEventListener('click', async () => {
+  if (state.busy && !(await askConfirm({ title: '하던 일을 멈추고 새 대화를 시작할까요?', body: '이미 저장·제출한 것은 그대로 남고, 남은 일은 하지 않습니다.', ok: '멈추고 새 대화' }))) return;
   try {
     await window.office.newChat();
   } catch (err) {
-    addMessage('error', cleanError(err));
+    toast(cleanError(err), { tone: 'bad' });
   }
-  $('input').focus();
+  focusInput();
 });
 $('openFolder').addEventListener('click', () => window.office.openOfficeFolder());
 
@@ -1223,6 +1420,20 @@ $('addSheet').addEventListener('click', () => addSheetRow());
 $('addTemplate').addEventListener('click', () => addTemplateRow());
 $('openOutput').addEventListener('click', () => window.office.openOutputFolder());
 
+let settingsSnapshot = ''; // 열었을 때의 값 (저장하지 않은 변경이 있는지 본다)
+async function closeSettings() {
+  if (JSON.stringify(collectSettings()) !== settingsSnapshot
+    && !(await askConfirm({ title: '저장하지 않고 닫을까요?', body: '바꾼 설정이 아직 저장되지 않았습니다.', ok: '저장하지 않고 닫기', cancel: '계속 고치기' }))) return;
+  $('settings').close();
+}
+
+// 저장할 때 난 오류가 어느 메뉴의 것인지
+const ERROR_TABS = [[/구글 시트|한글 양식|웹앱|결과 시트|링크/, 'tabConnect'], [/예약|요일|시각/, 'tabSchedule'], [/희망이음/, 'tabHope'], [/모델 이름|주소|API/, 'tabAi']];
+function showSettingsTab(id) {
+  const tab = document.querySelector(`#settings .tab[data-tab="${id}"]`);
+  if (tab) tab.click();
+}
+
 async function openSettings(targetTab) {
   const s = await window.office.getSettings();
   $('setModel').value = s.model || '';
@@ -1272,11 +1483,9 @@ async function openSettings(targetTab) {
   (s.schedules || []).forEach(addScheduleRow);
   $('settingsMsg').textContent = '';
   $('settings').dispatchEvent(new CustomEvent('settings:open', { detail: s }));
-  if (targetTab) {
-    const tab = document.querySelector(`#settings .tab[data-tab="${targetTab}"]`);
-    if (tab) tab.click();
-  }
+  if (targetTab) showSettingsTab(targetTab);
   $('settings').showModal();
+  settingsSnapshot = JSON.stringify(collectSettings());
 }
 $('openSettings').addEventListener('click', () => openSettings());
 $('permPill').addEventListener('click', () => openSettings('tabApprovals'));
@@ -1284,48 +1493,67 @@ $('pickOfficeDir').addEventListener('click', async () => {
   const dir = await window.office.pickOfficeDir();
   if (dir) $('setOfficeDir').value = dir;
 });
-$('settingsCancel').addEventListener('click', () => $('settings').close());
+$('settingsCancel').addEventListener('click', closeSettings);
+$('settings').addEventListener('cancel', (e) => { // Esc
+  if (e.target !== $('settings')) return;
+  e.preventDefault();
+  closeSettings();
+});
+function collectSettings() {
+  return {
+    model: $('setModel').value,
+    webapps: collectWebapps(),
+    vehicle: { driver: $('setVehicleDriver').value, car: $('setVehicleCar').value },
+    voice: typeof collectVoice === 'function' ? collectVoice() : undefined, // voice.js
+    perfHidden: $('setPerfHidden').checked,
+    autoUpdate: $('setAutoUpdate').value,
+    deskPet: $('setDeskPet').checked,
+    petTalk: { enabled: $('setPetTalk').checked, freq: $('setPetTalkFreq').value },
+    chatHistory: $('setChatHistory').value,
+    theme: $('setTheme').value,
+    lock: { enabled: $('setLockEnabled').checked },
+    autoStart: $('setAutoStart').checked,
+    autoStartHidden: $('setAutoStartHidden').checked,
+    names: collectNames(),
+    glasses: collectGlasses(),
+    ai: collectAi(),
+    remote: { enabled: $('setRemoteEnabled').checked, port: Number($('setRemotePort').value) },
+    hopePhone: $('setHopePhone').value,
+    hopeProxy: $('setHopeProxy').value,
+    hopePort: Number($('setHopePort').value),
+    gallery: { team: $('setGalleryTeam').value },
+    approvals: collectApprovals(),
+    officeDir: $('setOfficeDir').value,
+    claudePath: $('setClaudePath').value,
+    sheets: collectRows('sheetRows', ([name, id, tab, skill, purpose, access]) => (name.value.trim() || id.value.trim()
+      ? { name: name.value, id: id.value, tab: tab.value, skill: skill.value, purpose: purpose.value, access: access.value } : null)),
+    templates: collectRows('templateRows', ([name, source, skill, purpose]) => (name.value.trim() || source.value.trim()
+      ? { name: name.value, source: source.value, skill: skill.value, purpose: purpose.value } : null)),
+    schedules: collectSchedules(),
+  };
+}
 $('settingsSave').addEventListener('click', async () => {
+  const btn = $('settingsSave');
+  btn.disabled = true;
+  $('settingsMsg').textContent = '저장하는 중…';
   try {
-    const saved = await window.office.saveSettings({
-      model: $('setModel').value,
-      webapps: collectWebapps(),
-      vehicle: { driver: $('setVehicleDriver').value, car: $('setVehicleCar').value },
-      voice: typeof collectVoice === 'function' ? collectVoice() : undefined, // voice.js
-      perfHidden: $('setPerfHidden').checked,
-      autoUpdate: $('setAutoUpdate').value,
-      deskPet: $('setDeskPet').checked,
-      petTalk: { enabled: $('setPetTalk').checked, freq: $('setPetTalkFreq').value },
-      chatHistory: $('setChatHistory').value,
-      theme: $('setTheme').value,
-      lock: { enabled: $('setLockEnabled').checked },
-      autoStart: $('setAutoStart').checked,
-      autoStartHidden: $('setAutoStartHidden').checked,
-      names: collectNames(),
-      glasses: collectGlasses(),
-      ai: collectAi(),
-      remote: { enabled: $('setRemoteEnabled').checked, port: Number($('setRemotePort').value) },
-      hopePhone: $('setHopePhone').value,
-      hopeProxy: $('setHopeProxy').value,
-      hopePort: Number($('setHopePort').value),
-      gallery: { team: $('setGalleryTeam').value },
-      approvals: collectApprovals(),
-      officeDir: $('setOfficeDir').value,
-      claudePath: $('setClaudePath').value,
-      sheets: collectRows('sheetRows', ([name, id, tab, skill, purpose, access]) => (name.value.trim() || id.value.trim()
-        ? { name: name.value, id: id.value, tab: tab.value, skill: skill.value, purpose: purpose.value, access: access.value } : null)),
-      templates: collectRows('templateRows', ([name, source, skill, purpose]) => (name.value.trim() || source.value.trim()
-        ? { name: name.value, source: source.value, skill: skill.value, purpose: purpose.value } : null)),
-      schedules: collectSchedules(),
-    });
+    const next = collectSettings();
+    const saved = await window.office.saveSettings(next);
+    settingsSnapshot = JSON.stringify(next);
     await init(); // 이름·업무 목록 등 저장한 값을 화면에 바로 반영 (확인할 점이 있어도)
     if (saved.warnings && saved.warnings.length) {
       $('settingsMsg').textContent = `저장했습니다. 확인할 점: ${saved.warnings.join(' / ')}`;
       return;
     }
     $('settings').close();
+    toast('설정을 저장했습니다.', { tone: 'good', ms: 2500 });
   } catch (err) {
-    $('settingsMsg').textContent = cleanError(err);
+    const text = cleanError(err);
+    const hit = ERROR_TABS.find(([re]) => re.test(text));
+    if (hit) showSettingsTab(hit[1]);
+    $('settingsMsg').textContent = text;
+  } finally {
+    btn.disabled = false;
   }
 });
 
@@ -1565,7 +1793,7 @@ function applyTheme(mode) {
   document.body.classList.toggle('night-mode', state.themeMode === 'night');
   const btn = $('themeToggle');
   if (btn) {
-    btn.textContent = state.themeMode === 'night' ? '☀️' : '🌙';
+    btn.replaceChildren(icon(state.themeMode === 'night' ? 'sun' : 'moon'));
     btn.title = state.themeMode === 'night' ? '낮 화면(밝은 점토)으로 바꾸기' : '밤 화면(따뜻한 스탠드 조명)으로 바꾸기';
   }
 }
@@ -1620,7 +1848,7 @@ function applyNames(s) {
   setCharacterGlasses((s && s.glasses) || {});
   const appName = names.app || DEFAULT_APP_NAME;
   document.title = appName;
-  $('titlebarText').textContent = `${appName} · Agent`;
+  $('titlebarText').textContent = appName;
   // 왼쪽 위: 기본 비서 캐릭터 옆에 그 이름, 아래 작은 줄에 앱 이름
   $('brandName').textContent = characterFor(null).name;
   $('brandApp').textContent = appName;
@@ -1722,13 +1950,15 @@ state.aiProvider = 'subscription';
 const limitedSkill = (s) => s && s.requires === 'claude-subscription' && state.aiProvider !== 'subscription';
 const LIMITED_TEXT = '이 비서는 구글 캘린더·시트(claude.ai 커넥터)를 써서 지금은 Claude 구독 연결에서만 동작합니다. 설정 → AI 연결에서 "Claude 구독"으로 바꾸면 쓸 수 있습니다.';
 
+$('noticeSettings').addEventListener('click', () => openSettings('tabBasic'));
 async function init() {
   const st = await window.office.status();
   const notes = [];
   if (!st.ok) notes.push(`비서실 폴더를 찾을 수 없습니다: ${st.officeDir} (설정에서 바꿔 주세요)`);
+  if (st.node === false) notes.push('Node.js가 없어 개인정보 보호 검사와 날짜 계산이 동작하지 않습니다. nodejs.org에서 설치한 뒤 다시 켜 주세요.');
   if (!st.claude) notes.push('Claude Code를 찾을 수 없습니다. 설치·로그인 후 다시 켜 주세요.');
   $('notice').hidden = !notes.length;
-  $('notice').textContent = notes.join('\n');
+  $('noticeText').textContent = notes.join('\n');
   $('appVersion').textContent = st.version ? `버전 ${st.version}` : '';
   const s = await window.office.getSettings();
   applyModelQuick(s);
@@ -1755,11 +1985,17 @@ async function init() {
 state.locked = false;
 let initDone = false;
 
+// 잠긴 동안 뒤쪽 화면은 누르거나 Tab으로 옮겨 갈 수 없게 한다
+function setBehindLock(on) {
+  for (const n of document.querySelectorAll('.sidebar, main.chat, .app-tabs')) n.inert = on;
+}
+
 function showLock(info) {
   state.locked = true;
-  // 열려 있던 창(설정·확인 창)은 닫는다 (잠금 화면 위로 보이지 않게)
-  if ($('settings').open) $('settings').close();
-  if ($('approval').open) $('approval').close();
+  // 열려 있던 창은 모두 닫는다. dialog는 늘 맨 위 층이라 그대로 두면 잠금 화면 위로 실적 표·문서 이름이 보인다
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  setBehindLock(true);
+  if (typeof cancelVoice === 'function') cancelVoice(); // 듣고 있던 마이크도 끈다 (voice.js)
   if (info && info.glasses) setCharacterGlasses(info.glasses);
   $('lockSprite').replaceChildren(renderSprite(null, 72));
   if (info && info.appName) $('lockTitle').textContent = info.appName;
@@ -1779,10 +2015,12 @@ $('lockForm').addEventListener('submit', async (e) => {
     return;
   }
   state.locked = false;
+  setBehindLock(false);
   $('lockScreen').hidden = true;
   $('lockInput').value = '';
   if (!initDone) await startApp();
   else await init(); // 잠긴 동안 바뀐 것(대화·설정)을 다시 읽음
+  refreshVoice(); // 잠긴 채 켜지면 음성 상태를 읽지 못했으므로 다시 (voice.js)
   if (state.approvals.length) showApproval(state.approvals[0]);
   $('input').focus();
 });

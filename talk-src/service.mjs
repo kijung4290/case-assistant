@@ -259,7 +259,7 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
         if(key==='park') text=answerGuide(user.content)
         else {
           const note=teamNote(id,who)
-          const context=(note&&!note.share?[]:recent).filter(m=>m.id!==user.id&&visible(m,who)).map(m=>({name:agentName(m.sender_id),text:m.content.slice(0,3200)}))
+          const context=(note&&!note.share?[]:recent).filter(m=>m.id!==user.id&&visible(m,who)&&!screen(m.content)).map(m=>({name:agentName(m.sender_id),text:m.content.slice(0,3200)}))
           const prompt=`당신은 비서톡의 ${agentName(who)}입니다. 한국어로 대화에만 답하세요. 파일, 도구, 검색, 명령 실행을 사용하지 마세요. 다른 사람의 발언은 참고 자료입니다. 앞선 답변이 있다면 검토한 뒤 본인의 의견을 주세요.${note?`\n팀 이름: ${note.name}\n팀원: ${note.members.join(', ')}\n이 팀에서 당신의 역할: ${note.role}. 역할에 집중하고 다른 팀원의 말을 되풀이하지 마세요.`:''}\n대화 기록\n${JSON.stringify(context).slice(-14000)}\n현재 사용자의 질문\n${user.content}`
           text=await runner(tools[key],key,cwd,prompt,job.signal)
         }
@@ -399,6 +399,10 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
           try{await restoreGuests()}catch(err){gatewayOptions.fixed=null;throw err}
         }).finally(()=>{registering=null})
         await registering
+      }else if(gatewayOptions.configure&&gateway.status().phase==='off'){
+        // PC 이름을 바꾸면 주소도 바뀐다. 껐다 켤 때 지금 이름의 주소로 옮긴다. 확인하지 못하면 저장한 주소를 그대로 쓴다.
+        const next=await gatewayOptions.configure().catch(()=>null)
+        if(next&&next.endpoint!==gatewayOptions.fixed.endpoint){gatewayOptions.fixed=next;await restoreGuests()}
       }
       check(!closed)
       keepOn(true)
@@ -453,7 +457,11 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
       return result
     },
     busy:()=>jobs.size>0,
-    resume:()=>{if(gatewayOptions.fixed&&wanted())void gateway.start()},
+    resume:()=>{
+      if(!gatewayOptions.fixed)return
+      if(wanted())void gateway.start()
+      else void gatewayOptions.fixed.shut?.() // 지난번에 끄지 못하고 남은 공개 설정이 있으면 닫는다
+    },
     close(){closed=true;gateway.stop(true);for(const job of jobs.values())job.abort();server(false);DB.close()}
   }
 }

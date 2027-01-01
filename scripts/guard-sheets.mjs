@@ -3,6 +3,7 @@
 // - 등록하지 않은 시트 ID가 들어 있으면 막는다 (읽기도)
 // - 시트 ID 칸의 값을 알아볼 수 없거나, 드라이브에서 어느 파일을 읽는지 모르면 막는다
 // - 쓰기 계열 도구는 '읽기·쓰기'로 등록한 시트에만, 어느 시트인지 알 수 없으면 막는다
+// - 상담일지 시트에는 기관 확인(config/office.json의 상담일지_기관확인.완료)이 true일 때만 쓴다
 // 등록 목록은 앱이 쓰는 config/connections.json (에이전트는 고칠 수 없음). 못 읽으면 빈 목록으로 본다.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,6 +22,16 @@ export function loadSheets(root) {
     return Array.isArray(c.sheets) ? c.sheets : [];
   } catch {
     return [];
+  }
+}
+
+/** 상담일지를 시트에 써도 되는지. 못 읽으면 잠금 */
+export function noteAllowed(root) {
+  try {
+    const c = JSON.parse(fs.readFileSync(path.join(root, 'config', 'office.json'), 'utf8'));
+    return c['상담일지_기관확인']?.['완료'] === true;
+  } catch {
+    return false;
   }
 }
 
@@ -44,7 +55,7 @@ export function findIds(toolInput) {
 }
 
 /** 막을 이유를 돌려준다. 문제가 없으면 null */
-export function checkSheets(toolName, toolInput, sheets) {
+export function checkSheets(toolName, toolInput, sheets, allowNote = false) {
   const action = String(toolName || '').split('__').pop();
   const writing = WRITE_WORDS.test(action);
   const ids = findIds(toolInput);
@@ -56,6 +67,7 @@ export function checkSheets(toolName, toolInput, sheets) {
     if (!ids.length) return '어느 시트에 쓰는지 알 수 없어 막았습니다. 등록한 시트의 ID를 넣어 다시 시도하세요.';
     const readOnly = ids.map((id) => byId.get(id)).filter((s) => s.access !== 'write');
     if (readOnly.length) return `'${readOnly.map((s) => s.name).join(', ')}' 시트는 읽기 전용으로 등록되어 있어 쓰지 않았습니다.`;
+    if (!allowNote && ids.some((id) => byId.get(id).skill === 'case-note')) return '상담일지는 기관 확인(config/office.json의 상담일지_기관확인)이 끝난 뒤에만 입력할 수 있어 막았습니다.';
   }
   return null;
 }
@@ -71,7 +83,7 @@ async function main() {
     return 2;
   }
   const root = process.env.CLAUDE_PROJECT_DIR || event.cwd || process.cwd();
-  const problem = checkSheets(event.tool_name, event.tool_input, loadSheets(root));
+  const problem = checkSheets(event.tool_name, event.tool_input, loadSheets(root), noteAllowed(root));
   if (problem) {
     console.error(problem);
     return 2;
@@ -80,5 +92,9 @@ async function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = await main();
+  // 훅은 2로 끝나야 막힌다. 예상 못 한 오류도 통과시키지 않는다
+  process.exitCode = await main().catch((err) => {
+    console.error(`검사 중 오류가 나서 막았습니다: ${err.message}`);
+    return 2;
+  });
 }

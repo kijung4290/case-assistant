@@ -154,7 +154,18 @@ class PerfBrowser {
       return { ok: false, text: '설정 → 연결 → 웹앱에 실적 입력 웹앱 링크가 없습니다. 사용자에게 링크를 넣어 달라고 안내하세요.' };
     }
     const page = await this.ensurePage();
-    if (!page.url().startsWith(url)) await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    const load = () => page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    let fresh = false;
+    if (!page.url().startsWith(url)) {
+      await load();
+      fresh = true;
+    }
+    let frame = /accounts\.google\.com/.test(page.url()) ? null : await this.findFrame(fresh ? 30000 : 3000);
+    if (!frame && !fresh) {
+      // 주소는 맞는데 입력 화면이 없으면(구글 일시 오류, 오래 열어 둔 화면) 한 번 새로 읽는다
+      await load();
+      if (!/accounts\.google\.com/.test(page.url())) frame = await this.findFrame(30000);
+    }
     if (/accounts\.google\.com/.test(page.url())) {
       // 숨김 실행 중 로그인이 필요하면 창을 보이게 다시 띄워 사용자가 로그인할 수 있게 한다
       if (this.contextHidden) await this.openForLogin(url);
@@ -162,7 +173,6 @@ class PerfBrowser {
       return { ok: false, loginNeeded: true, text: '크롬 창에서 기관 구글 계정으로 로그인한 뒤 다시 요청해 주세요. (로그인은 처음 한 번만, 그 뒤로는 창 없이 처리합니다)' };
     }
     if (!this.contextHidden) await page.bringToFront();
-    const frame = await this.findFrame(30000);
     if (!frame) return { ok: false, text: '실적 입력 화면을 찾지 못했습니다. 웹앱 링크가 바뀌었을 수 있으니 설정 → 연결 → 웹앱에서 링크와 로그인 상태를 확인해 주세요.' };
     this.frame = frame;
     await frame.click(SEL.tab);
@@ -200,7 +210,14 @@ class PerfBrowser {
         manager: opts(sel.manager), counselingType: opts(sel.counselingType),
       };
     }, SEL);
-    return { ok: true, text: JSON.stringify(this.options, null, 2) };
+    const text = JSON.stringify(this.options, null, 2);
+    if (!this.options.care.length || !this.options.work.length) {
+      // 목록을 못 불러온 화면은 담아 두지 않고 다음에 새로 연다
+      this.options = null;
+      this.frame = null;
+      return { ok: false, text: '실적 웹앱이 선택 목록(보호구분·업무구분)을 아직 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.' };
+    }
+    return { ok: true, text };
   }
 
   async readForm(frame) {
@@ -217,7 +234,10 @@ class PerfBrowser {
     this.filled = null; // 채우기에 실패하면 앞 건이 남아 다시 저장되지 않게
     if (!this.opts.isAllowed()) return { ok: false, text: LOCKED_TEXT };
     const frame = await this.ensureFrame();
-    if (!this.options) await this.readOptions();
+    if (!this.options) {
+      const loaded = await this.readOptions();
+      if (!loaded.ok) return loaded;
+    }
     const checked = validateRecord(record, this.options);
     if (!checked.ok) return { ok: false, text: `채우지 않았습니다.\n- ${checked.errors.join('\n- ')}` };
     const r = checked.record;

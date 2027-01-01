@@ -85,6 +85,8 @@ function codexArgs(o) {
     if (envVars) args.push('-c', `mcp_servers.${name}.env_vars=[${envVars.map(tomlStr).join(',')}]`);
   };
   mcp('office', o.office, ['OFFICE_BRIDGE_URL', 'OFFICE_BRIDGE_TOKEN', 'ELECTRON_RUN_AS_NODE']);
+  // 로그인 기다리기(최대 10분)·확인 창(10분) 중에 Codex만 먼저 실패로 여기면 나중에 저장된 것을 또 넣게 된다
+  args.push('-c', 'mcp_servers.office.tool_timeout_sec=900');
   if (o.kordoc) mcp('kordoc', o.kordoc);
   if (o.model) args.push('-m', o.model);
   args.push('-'); // 요청은 표준 입력으로 (한글 깨짐 방지)
@@ -330,7 +332,7 @@ function deleteEngineSessions(home, ids) {
     const chats = path.join(home, '.gemini', 'tmp', proj.name, 'chats');
     let hit = false;
     walk(chats, 0, (p, name) => {
-      if (!/^session-.*\.json$/.test(name)) return;
+      if (!/^session-.*\.jsonl?$/.test(name)) return; // 최근 판은 .jsonl
       let head = '';
       try {
         head = fs.readFileSync(p, 'utf8').slice(0, 4000);

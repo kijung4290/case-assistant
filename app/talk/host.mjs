@@ -1982,22 +1982,41 @@ function assistantGateway({ changed, provision, deliver, inbox, checked, clock =
     if (id2 === pending?.id) pending = null;
     emit();
   }
+  let strangers = 0;
+  async function read(req, limit, ms) {
+    const timer = setTimeout(() => req.destroy(), ms);
+    try {
+      let length = 0;
+      const chunks = [];
+      for await (const chunk of req) {
+        length += chunk.length;
+        if (length > limit) return null;
+        chunks.push(chunk);
+      }
+      return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   async function serve(req, res) {
     const epoch = generation;
     const headers = { ...cors, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'" };
     const send = (code, data) => {
       if (res.destroyed || res.headersSent) return;
-      res.writeHead(code, { ...headers, "Content-Type": typeof data === "string" ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" });
+      res.writeHead(code, { ...headers, ...!req.complete && { Connection: "close" }, "Content-Type": typeof data === "string" ? "text/plain; charset=utf-8" : "application/json; charset=utf-8" });
       res.end(req.method === "HEAD" ? void 0 : typeof data === "string" ? data : JSON.stringify(data));
     };
     const fail2 = (code) => send(code, { error: code, message: reasons[code] });
     try {
+      const raw = req.url.split("?")[0];
+      if (raw.length > 256) return fail2(404);
+      if (req.method === "GET" && raw === "/health") return send(200, { service: "agent-talk" });
       const now2 = Math.floor(clock() / 6e4);
       if (now2 !== minute) {
         minute = now2;
         count = { known: 0, unknown: 0 };
       }
-      const route = req.url.split("?")[0].replace(/(.)\/+$/, "$1");
+      const route = raw.replace(/(.)\/+$/, "$1");
       const path = (req.method === "HEAD" ? "GET" : req.method) + " " + route;
       const connector = /^POST \/mcp(?:\/([a-zA-Z0-9_-]{32}))?$/.exec(path);
       const key2 = connector?.[1] || /^Bearer ([a-zA-Z0-9_-]{32})$/.exec(req.headers.authorization || "")?.[1];
@@ -2016,23 +2035,21 @@ function assistantGateway({ changed, provision, deliver, inbox, checked, clock =
       }
       if (!connector && !["POST /join", "GET /inbox", "POST /reply"].includes(path)) return fail2(404);
       if (phase !== "online") return fail2(503);
-      let data = {};
-      if (req.method === "POST") {
-        if (Number(req.headers["content-length"]) > 65536) return fail2(413);
-        let length = 0;
-        const chunks = [];
-        for await (const chunk of req) {
-          length += chunk.length;
-          if (length > 65536) return fail2(413);
-          chunks.push(chunk);
-        }
-        data = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        if (!data || typeof data !== "object" || Array.isArray(data) && !connector) return fail2(400);
-      }
-      if (epoch !== generation || phase !== "online") return fail2(503);
       expire();
       if (path === "POST /join") {
-        if (!pending || pending.auth || typeof data.code !== "string" || pending.hash !== digest(data.code)) return fail2(401);
+        if (Number(req.headers["content-length"]) > 1024) return fail2(413);
+        if (strangers >= 6) return fail2(429);
+        strangers++;
+        let data2;
+        try {
+          data2 = await read(req, 1024, 5e3);
+        } finally {
+          strangers--;
+        }
+        if (!data2 || typeof data2 !== "object" || Array.isArray(data2)) return fail2(400);
+        if (epoch !== generation || phase !== "online") return fail2(503);
+        expire();
+        if (!pending || pending.auth || typeof data2.code !== "string" || pending.hash !== digest(data2.code)) return fail2(401);
         const fresh = token();
         pending.proof = String(randomInt(1e5, 1e6));
         pending.auth = digest(fresh);
@@ -2057,6 +2074,13 @@ function assistantGateway({ changed, provision, deliver, inbox, checked, clock =
         return send(404, { error: 404, message: connectorReason });
       }
       const [who, agent] = pair;
+      let data = {};
+      if (req.method === "POST") {
+        if (Number(req.headers["content-length"]) > 65536) return fail2(413);
+        data = await read(req, 65536, 1e4);
+        if (!data || typeof data !== "object" || Array.isArray(data) && !connector) return fail2(400);
+        if (epoch !== generation || phase !== "online" || live.get(who) !== agent) return fail2(503);
+      }
       const answer = async (id2, text) => {
         if (typeof id2 !== "string" || !/^msg_[a-f0-9]{32}$/.test(id2) || typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > 16384) return 400;
         const lock = who + "/" + id2;
@@ -2121,8 +2145,8 @@ function assistantGateway({ changed, provision, deliver, inbox, checked, clock =
     const own = generation;
     update("starting");
     try {
-      const s = createServer({ maxHeaderSize: 8192, requestTimeout: 12e3, headersTimeout: 9e3 }, serve);
-      s.maxConnections = 24;
+      const s = createServer({ maxHeaderSize: 8192, requestTimeout: 12e3, headersTimeout: 9e3, connectionsCheckingInterval: 2e3 }, serve);
+      s.maxConnections = 64;
       s.keepAliveTimeout = 3e3;
       server = s;
       await new Promise((resolve, reject) => {
@@ -2685,7 +2709,7 @@ async function openTalk({ folder, changed = () => {
         if (key2 === "park") text = answerGuide(user.content);
         else {
           const note = teamNote(id2, who);
-          const context = (note && !note.share ? [] : recent).filter((m) => m.id !== user.id && visible2(m, who)).map((m) => ({ name: agentName(m.sender_id), text: m.content.slice(0, 3200) }));
+          const context = (note && !note.share ? [] : recent).filter((m) => m.id !== user.id && visible2(m, who) && !screen(m.content)).map((m) => ({ name: agentName(m.sender_id), text: m.content.slice(0, 3200) }));
           const prompt = `당신은 비서톡의 ${agentName(who)}입니다. 한국어로 대화에만 답하세요. 파일, 도구, 검색, 명령 실행을 사용하지 마세요. 다른 사람의 발언은 참고 자료입니다. 앞선 답변이 있다면 검토한 뒤 본인의 의견을 주세요.${note ? `
 팀 이름: ${note.name}
 팀원: ${note.members.join(", ")}
@@ -2871,6 +2895,12 @@ ${user.content}`;
           registering = null;
         });
         await registering;
+      } else if (gatewayOptions.configure && gateway.status().phase === "off") {
+        const next = await gatewayOptions.configure().catch(() => null);
+        if (next && next.endpoint !== gatewayOptions.fixed.endpoint) {
+          gatewayOptions.fixed = next;
+          await restoreGuests();
+        }
       }
       check(!closed);
       keepOn(true);
@@ -2928,7 +2958,9 @@ ${user.content}`;
     },
     busy: () => jobs.size > 0,
     resume: () => {
-      if (gatewayOptions.fixed && wanted()) void gateway.start();
+      if (!gatewayOptions.fixed) return;
+      if (wanted()) void gateway.start();
+      else void gatewayOptions.fixed.shut?.();
     },
     close() {
       closed = true;
@@ -2995,7 +3027,8 @@ async function registerFunnel(profile, run = command) {
   const now2 = JSON.parse(await run(["funnel", "status", "--json"]) || "{}");
   if (now2.TCP?.["10000"] && now2.Web?.[host2]?.Handlers?.["/"]?.Proxy !== "http://127.0.0.1:" + port) throw Error("10000번을 이미 다른 프로그램이 사용 중입니다.");
   if (old.endpoint === endpoint) return old;
-  const data = { endpoint, ...typeof old.endpoint === "string" && { previous: old.endpoint } };
+  const network = (s) => typeof s === "string" ? s.slice(s.indexOf(".")) : "";
+  const data = { endpoint, ...typeof old.endpoint === "string" && { previous: old.endpoint }, ...typeof old.pickleDevice === "string" && network(old.endpoint) === network(endpoint) && { pickleDevice: old.pickleDevice } };
   await mkdir(profile, { recursive: true });
   await writeFile(file + ".tmp", JSON.stringify(data));
   await rename(file + ".tmp", file);
@@ -3015,6 +3048,19 @@ function funnel(endpoint, { previous, pickleDevice, run = command, every = 6e4 }
     const all = JSON.parse(await run(["funnel", "status", "--json"]) || "{}");
     return { used: !!all.TCP?.["10000"], target: all.Web?.[host2]?.Handlers?.["/"]?.Proxy, open: all.AllowFunnel?.[host2] === true };
   };
+  let wanted = false, last = "http://127.0.0.1:" + port, again;
+  const shut = () => {
+    clearTimeout(again);
+    return queue(async () => {
+      if (wanted) return;
+      try {
+        if ((await settings()).target === last) await run(["funnel", "--https=10000", "off"]);
+      } catch {
+        again = setTimeout(shut, every);
+        again.unref?.();
+      }
+    });
+  };
   let pickleAddress;
   function inviteAddress(kind) {
     if (kind !== "pickle" || !pickleDevice) return endpoint;
@@ -3028,8 +3074,10 @@ function funnel(endpoint, { previous, pickleDevice, run = command, every = 6e4 }
     pickleAddress = peer && peer.DNSName === expected + "." && host2.endsWith("." + s.CurrentTailnet.MagicDNSSuffix + ":10000") ? "https://" + expected : null;
     return s.BackendState === "Running" && s.Self?.Online !== false && s.Self?.DNSName?.replace(/\.$/, "") === host2.split(":")[0];
   };
-  return { endpoint, previous, port, via: "tailscale", inviteAddress, connect({ origin, onReady, onClose }) {
-    let closed = false, mine = false, timer;
+  return { endpoint, previous, port, via: "tailscale", inviteAddress, shut, connect({ origin, onReady, onClose }) {
+    let closed = false, timer;
+    wanted = true;
+    last = origin;
     const end = () => {
       if (closed) return;
       closed = true;
@@ -3055,7 +3103,6 @@ function funnel(endpoint, { previous, pickleDevice, run = command, every = 6e4 }
       const now2 = await settings();
       if (now2.used && now2.target !== origin) throw Error("10000번을 다른 프로그램이 쓰고 있습니다.");
       if (closed) return;
-      mine = true;
       if (!now2.open || now2.target !== origin) await run(["funnel", "--bg", "--yes", "--https=10000", origin]);
       if (!await good()) throw Error("주소가 열리지 않았습니다.");
     }).then(() => {
@@ -3069,9 +3116,10 @@ function funnel(endpoint, { previous, pickleDevice, run = command, every = 6e4 }
     return { close(keep = false) {
       closed = true;
       clearTimeout(timer);
-      return queue(async () => {
-        if (mine && !keep && (await settings()).target === origin) await run(["funnel", "--https=10000", "off"]);
+      if (keep) return queue(async () => {
       });
+      wanted = false;
+      return shut();
     } };
   } };
 }

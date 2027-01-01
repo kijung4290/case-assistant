@@ -35,10 +35,15 @@ html.web.offline body::before {
   html.web .agent-role { max-width: 52vw; }
   html.web .column { padding: 14px 14px 6px; }
   html.web .dock { padding: 0 10px calc(10px + env(safe-area-inset-bottom)); }
-  html.web .composer { padding: 8px 8px 8px 14px; border-radius: 16px; }
+  html.web .composer { padding: 10px 10px 8px 14px; border-radius: 16px; }
   html.web .composer textarea { font-size: 16px; } /* 16px 미만이면 아이폰이 확대해 버린다 */
-  html.web body.empty .composer textarea { min-height: 96px; }
-  html.web body.empty .hero-sprite { width: 110px; height: 110px; }
+  html.web body.empty .composer textarea { min-height: 72px; }
+  html.web .work { margin-left: 0; }
+  html.web .agent-actions .btn { width: 38px; height: 36px; }
+  html.web .sidebar-actions .btn, html.web .skill, html.web .chat-open { min-height: 40px; } /* 손가락으로 누르기 쉽게 */
+  html.web .toasts { top: calc(108px + env(safe-area-inset-top)); }
+  html.web body.empty .hero-sprite { width: 104px; height: 104px; }
+  html.web body.empty .hero-sprite .sprite { width: 84px; height: 84px; }
   html.web body.empty .hero h2 { font-size: 22px; }
   html.web body.empty .dock { padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
   html.web .msg-row .msg, html.web .msg-wrap { max-width: calc(100vw - 74px); }

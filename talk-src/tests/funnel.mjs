@@ -2,7 +2,8 @@
 import {strict as assert} from 'node:assert'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {mkdirSync,mkdtempSync} from 'node:fs'
+import {mkdirSync,mkdtempSync,writeFileSync,readFileSync} from 'node:fs'
+import {connect as dial} from 'node:net'
 import {openTalk} from '../.build/service.mjs'
 import {funnel,funnelAddress,registerFunnel} from '../funnel-client.mjs'
 const wait=ms=>new Promise(r=>setTimeout(r,ms))
@@ -11,6 +12,7 @@ const host='pc.test.ts.net:10000',endpoint='https://'+host,others={'pc.test.ts.n
 const pc={up:true,calls:[],config:{TCP:{8443:{HTTPS:true}},Web:{...others},AllowFunnel:{'pc.test.ts.net:8443':true}}}
 const run=async args=>{
   if(args[0]==='status')return JSON.stringify({BackendState:pc.up?'Running':'Stopped',Self:{Online:pc.up,DNSName:'pc.test.ts.net.',CapMap:{'funnel-ports?ports=443,8443,10000':[]}},CurrentTailnet:{MagicDNSSuffix:'test.ts.net'},Peer:{example:{ID:'dev1',Online:true,DNSName:'office-talk.test.ts.net.'}}})
+  if(pc.broken)throw Error('Tailscale에 연결하지 못함')
   if(args[1]==='status')return JSON.stringify(pc.config)
   pc.calls.push(args.join(' '));await wait(30)
   assert(args.includes('--https=10000'),'다른 번호의 설정을 건드렸습니다: '+args)
@@ -37,6 +39,13 @@ try{
   await assert.rejects(registerFunnel(profile,occupied),/다른 프로그램/)
   await assert.rejects(registerFunnel(profile,async()=>JSON.stringify({BackendState:'Stopped'})),/먼저 켜/)
   assert.deepEqual(pc.calls,[])
+  // PC 이름만 바뀌면 새 주소로 옮기고 피클 전용 기기는 남긴다. 다른 네트워크면 남기지 않는다
+  const moved=mkdtempSync(join(tmp,'moved-')),relay=join(moved,'relay.json')
+  writeFileSync(relay,JSON.stringify({endpoint:'https://old-name.test.ts.net:10000',pickleDevice:'dev1'}))
+  assert.deepEqual(await registerFunnel(moved,run),{endpoint,previous:'https://old-name.test.ts.net:10000',pickleDevice:'dev1'})
+  assert.equal(JSON.parse(readFileSync(relay,'utf8')).endpoint,endpoint)
+  writeFileSync(relay,JSON.stringify({endpoint:'https://pc.other.ts.net:10000',pickleDevice:'dev1'}))
+  assert.equal((await registerFunnel(moved,run)).pickleDevice,undefined)
   // 예전 주소에서 승인한 비서
   let origin
   const old={endpoint:'https://previous.example.test',connect({origin:o,onReady}){origin=o;setTimeout(onReady,5);return {close:async()=>{}}}}
@@ -77,9 +86,17 @@ try{
   const shape=await fetch(local()+'/mcp/{{KEY}}',{method:'POST',body:'{}'});assert.equal(shape.status,404);assert.match((await shape.json()).message,/대체 문자열/)
   assert.equal((await call('x'.repeat(32),'check_inbox')).status,404)
   assert.equal((await fetch(local()+'/inbox')).status,401)
+  // 본문을 보내지 않고 붙잡는 연결이 몰려도 연결된 비서는 바로 쓴다
+  const port=Number(new URL(local()).port),stuck=Array.from({length:30},()=>{const s=dial(port,'127.0.0.1');s.on('error',()=>{});s.write('POST /join HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n');return s})
+  await wait(200)
+  assert.equal((await fetch(local()+'/inbox',{headers:bearer,signal:AbortSignal.timeout(1500)})).status,200,'붙잡는 연결 때문에 비서가 막혔습니다.')
+  stuck.forEach(s=>s.destroy())
+  assert.equal((await fetch(local()+'/reply',{method:'POST',headers:bearer,body:'x'.repeat(70000)})).status,413)
+  assert.equal((await fetch(local()+'/'+'/'.repeat(5000))).status,404)
   let blocked=0
   for(let i=0;i<200;i++)if((await fetch(local()+'/wp-login.php')).status===429)blocked++
   assert(blocked>0,'훑는 요청을 제한하지 않았습니다.')
+  assert.equal((await fetch(local()+'/health')).status,200,'훑는 요청 때문에 전용 주소의 상태 확인까지 막혔습니다.')
   assert.equal((await call(key,'check_inbox')).status,200,'훑는 요청 때문에 연결된 비서까지 막혔습니다.')
   console.log('통과 · 키 없는 요청 거절, 훑는 요청이 몰려도 연결된 비서는 사용')
 
@@ -92,6 +109,16 @@ try{
   await api('assistant-stop');await until(()=>!pc.config.AllowFunnel[host],'연결을 꺼도 인터넷 주소가 열려 있습니다.')
   await api('assistant-start');await api('assistant-stop');await wait(250);assert(!pc.config.AllowFunnel[host],'켜자마자 끄면 주소가 열린 채 남습니다.')
   console.log('통과 · 지워진 주소 복구, 앱 종료 때 유지, 사용자가 끄면 닫기')
+
+  // Tailscale이 끊긴 동안 꺼도, 다시 켜지면 공개 설정을 닫는다
+  await api('assistant-start');await until(async()=>await phase()==='online','다시 켜지지 않았습니다.')
+  pc.up=false;const broken=pc.broken=true;await until(async()=>await phase()==='starting','끊김을 알아채지 못했습니다.')
+  await api('assistant-stop');await wait(150);assert.equal(pc.config.AllowFunnel[host],true);assert(broken)
+  pc.up=true;pc.broken=false;await until(()=>!pc.config.AllowFunnel[host],'끊긴 동안 끄면 인터넷 주소가 열린 채 남습니다.')
+  // 그대로 앱까지 꺼졌다면 다음에 켤 때 닫는다
+  talk.close();pc.config.TCP[10000]={HTTPS:true};pc.config.Web[host]={Handlers:{'/':{Proxy:'http://127.0.0.1:19438'}}};pc.config.AllowFunnel[host]=true
+  talk=await open(funnel(endpoint,{run,every:60}));talk.resume();await until(()=>!pc.config.AllowFunnel[host],'꺼 둔 연결의 공개 설정을 시작할 때 닫지 않았습니다.')
+  console.log('통과 · 끊긴 동안 꺼도 주소를 닫음')
 
   // 다른 프로그램이 쓰는 10000번은 덮어쓰지도, 끄지도 않는다
   pc.config.TCP[10000]={HTTPS:true};pc.config.Web[host]={Handlers:{'/':{Proxy:'http://127.0.0.1:5000'}}};pc.calls.length=0

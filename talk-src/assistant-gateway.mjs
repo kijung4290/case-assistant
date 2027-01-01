@@ -119,20 +119,36 @@ export function assistantGateway({changed,provision,deliver,inbox,checked,clock=
     if(id===pending?.id)pending=null
     emit()
   }
+  // 본문을 끝까지 보내지 않는 연결이 자리를 차지하지 못하게 시간·크기와, 모르는 요청이 동시에 읽는 수를 묶는다.
+  let strangers=0
+  async function read(req,limit,ms){
+    const timer=setTimeout(()=>req.destroy(),ms)
+    try{
+      let length=0
+      const chunks=[]
+      for await(const chunk of req){length+=chunk.length;if(length>limit)return null;chunks.push(chunk)}
+      return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    }finally{clearTimeout(timer)}
+  }
   async function serve(req,res){
     const epoch=generation
     const headers={...cors,'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"}
     const send=(code,data)=>{
       if(res.destroyed||res.headersSent)return
-      res.writeHead(code,{...headers,'Content-Type':typeof data==='string'?'text/plain; charset=utf-8':'application/json; charset=utf-8'})
+      // 본문을 다 받기 전에 거절하면 이 연결은 닫는다
+      res.writeHead(code,{...headers,...(!req.complete&&{Connection:'close'}),'Content-Type':typeof data==='string'?'text/plain; charset=utf-8':'application/json; charset=utf-8'})
       res.end(req.method==='HEAD'?undefined:typeof data==='string'?data:JSON.stringify(data))
     }
     const fail=code=>send(code,{error:code,message:reasons[code]})
     try{
+      const raw=req.url.split('?')[0]
+      if(raw.length>256)return fail(404)
+      // 전용 주소 도구가 살아 있는지 보는 요청이다. 아래의 횟수 제한에 걸리면 멀쩡한 주소를 닫게 된다.
+      if(req.method==='GET'&&raw==='/health')return send(200,{service:'agent-talk'})
       const now=Math.floor(clock()/60000)
       if(now!==minute){minute=now;count={known:0,unknown:0}}
       // 승인은 일회용 코드와 Bearer 키로만 한다. 쿠키를 쓰지 않으므로 Origin·쿠키·물음표가 붙은 요청을 막을 이유가 없다.
-      const route=req.url.split('?')[0].replace(/(.)\/+$/,'$1')
+      const route=raw.replace(/(.)\/+$/,'$1')
       const path=(req.method==='HEAD'?'GET':req.method)+' '+route
       const connector=/^POST \/mcp(?:\/([a-zA-Z0-9_-]{32}))?$/.exec(path)
       const key=connector?.[1]||/^Bearer ([a-zA-Z0-9_-]{32})$/.exec(req.headers.authorization||'')?.[1]
@@ -147,18 +163,16 @@ export function assistantGateway({changed,provision,deliver,inbox,checked,clock=
       if(!connector&&/^\/mcp(?:\/|$)/.test(route)){res.writeHead(405,{...headers,Allow:'POST'});return res.end()}
       if(!connector&&!['POST /join','GET /inbox','POST /reply'].includes(path))return fail(404)
       if(phase!=='online')return fail(503)
-      let data={}
-      if(req.method==='POST'){
-        if(Number(req.headers['content-length'])>65536)return fail(413)
-        let length=0
-        const chunks=[]
-        for await(const chunk of req){length+=chunk.length;if(length>65536)return fail(413);chunks.push(chunk)}
-        data=JSON.parse(Buffer.concat(chunks).toString('utf8'))
-        if(!data || typeof data!=='object'||Array.isArray(data)&&!connector)return fail(400)
-      }
-      if(epoch!==generation||phase!=='online')return fail(503)
       expire()
       if(path==='POST /join'){
+        if(Number(req.headers['content-length'])>1024)return fail(413)
+        if(strangers>=6)return fail(429)
+        strangers++
+        let data
+        try{data=await read(req,1024,5000)}finally{strangers--}
+        if(!data||typeof data!=='object'||Array.isArray(data))return fail(400)
+        if(epoch!==generation||phase!=='online')return fail(503)
+        expire()
         if(!pending||pending.auth||typeof data.code!=='string'||pending.hash!==digest(data.code))return fail(401)
         const fresh=token()
         pending.proof=String(randomInt(100000,1000000))
@@ -181,6 +195,14 @@ export function assistantGateway({changed,provision,deliver,inbox,checked,clock=
         return send(404,{error:404,message:connectorReason})
       }
       const [who,agent]=pair
+      // 키를 확인한 비서의 본문만 읽는다
+      let data={}
+      if(req.method==='POST'){
+        if(Number(req.headers['content-length'])>65536)return fail(413)
+        data=await read(req,65536,10000)
+        if(!data||typeof data!=='object'||Array.isArray(data)&&!connector)return fail(400)
+        if(epoch!==generation||phase!=='online'||live.get(who)!==agent)return fail(503)
+      }
       const answer=async(id,text)=>{
         if(typeof id!=='string'||!/^msg_[a-f0-9]{32}$/.test(id)||typeof text!=='string'||!text.trim()||Buffer.byteLength(text)>16384)return 400
         const lock=who+'/'+id
@@ -240,8 +262,8 @@ export function assistantGateway({changed,provision,deliver,inbox,checked,clock=
     const own=generation
     update('starting')
     try{
-      const s=createServer({maxHeaderSize:8192,requestTimeout:12000,headersTimeout:9000},serve)
-      s.maxConnections=24
+      const s=createServer({maxHeaderSize:8192,requestTimeout:12000,headersTimeout:9000,connectionsCheckingInterval:2000},serve)
+      s.maxConnections=64
       s.keepAliveTimeout=3000
       server=s
       await new Promise((resolve,reject)=>{s.once('error',reject);s.listen(fixed?.port||0,'127.0.0.1',resolve)})

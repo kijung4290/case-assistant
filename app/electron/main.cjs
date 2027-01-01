@@ -2,7 +2,7 @@
 // 화면(renderer) ↔ 이 파일 ↔ Claude Code(claude -p, 비서실 폴더) ↔ MCP 서버 ↔ 로컬 다리(bridge) ↔ 이 파일
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Tray, Menu, nativeImage, safeStorage, nativeTheme, globalShortcut, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, Tray, Menu, nativeImage, safeStorage, nativeTheme, globalShortcut, session, powerMonitor } = require('electron');
 const { DeskPet } = require('./desk-pet.cjs');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -351,7 +351,7 @@ function saveSettings(next) {
 
 function officeStatus(officeDir) {
   const ok = fs.existsSync(path.join(officeDir, '.claude', 'skills'));
-  return { ok, officeDir, claude: findClaude(loadSettings().claudePath) };
+  return { ok, officeDir, claude: findClaude(loadSettings().claudePath), node: !!engines.findNode() };
 }
 
 // 비서실 설정 파일은 앱도 읽기만 한다. 못 읽으면 잠금(fail-closed)
@@ -609,11 +609,14 @@ const geminiSettingsFile = () => path.join(app.getPath('userData'), 'gemini-sett
 /** codex·gemini 실행 준비: 인자와 환경 변수 */
 function engineLaunch(kind, ai, env) {
   const office = { command: process.execPath, args: [officeMcpScript()] };
-  const kordoc = kordocSpec();
+  // Codex·Gemini는 도구마다 승인 방식을 묻지 않으므로, 막거나 확인하기로 한 일은 도구·권한을 아예 주지 않는다
+  const policy = loadSettings().approvals;
+  const kordoc = policy.doc_write === 'auto' ? kordocSpec() : null;
+  const readOnly = ['file_edit', 'command', 'cleanup'].some((k) => policy[k] !== 'auto');
   if (kind === 'codex') {
     // 다리 주소·열쇠는 환경 변수로만 (codex가 env_vars로 office 서버에 넘김)
     Object.assign(env, { OFFICE_BRIDGE_URL: bridge.url, OFFICE_BRIDGE_TOKEN: bridge.token, ELECTRON_RUN_AS_NODE: '1' });
-    return engines.codexArgs({ resumeId: sessionId, model: ai.model, office, kordoc });
+    return engines.codexArgs({ resumeId: sessionId, model: ai.model, office, kordoc, readOnly });
   }
   const p = aiProvider.providerOf(ai.provider);
   const settings = engines.geminiSettings({
@@ -725,12 +728,13 @@ function listChats(agent) {
 }
 
 /** 화면을 지금 대화로 다시 그리게 한다 (대화창을 바꿨을 때) */
-function showCurrent(empty) {
+function showCurrent(empty, { sending = false } = {}) {
   // 대화창(비서)을 먼저 알려야 다시 그리는 답변에 그 비서 얼굴이 붙는다
   broadcast('agent:event', { kind: 'cleared' });
   broadcast('agent:event', { kind: 'room', agent: currentAgent, empty: !!empty });
   for (const ev of transcript) broadcast('agent:event', ev);
-  if (!run && !starting) broadcast('agent:event', { kind: 'idle' });
+  // 이어서 바로 보낼 때(sending)는 알리지 않는다. 보내는 화면이 '끝났다'고 잘못 알아 음성 대답이 끊긴다
+  if (!sending && !run && !starting) broadcast('agent:event', { kind: 'idle' });
   if (deskPet) deskPet.set({ agent: currentAgent });
   broadcast('chats:changed', { agent: currentAgent });
 }
@@ -754,7 +758,7 @@ function closeCurrentChat() {
 }
 
 /** 비서 대화창 열기: 그 비서의 가장 최근 대화를 이어서 (없으면 빈 대화창). fresh면 늘 새 대화 */
-function openRoom(agent, { fresh = false } = {}) {
+function openRoom(agent, { fresh = false, sending = false } = {}) {
   assertIdle();
   const a = agent || null;
   closeCurrentChat();
@@ -763,7 +767,7 @@ function openRoom(agent, { fresh = false } = {}) {
   const latest = !fresh && keepHistory() ? store().list().find((c) => (c.agent || null) === a) : null;
   const rec = latest ? store().load(latest.id) : null;
   if (rec) loadRecord(rec);
-  showCurrent(!rec);
+  showCurrent(!rec, { sending });
   return listChats();
 }
 
@@ -869,9 +873,8 @@ function listDocuments() {
   return names
     .map((name) => {
       const full = outputFile(name);
-      if (!full) return null;
-      const st = fs.statSync(full);
-      return { name, size: st.size, at: st.mtime.toISOString() };
+      const st = full && fs.statSync(full, { throwIfNoEntry: false });
+      return st ? { name, size: st.size, at: st.mtime.toISOString() } : null;
     })
     .filter(Boolean)
     .sort((a, b) => (a.at < b.at ? 1 : -1))
@@ -899,8 +902,8 @@ function watchDocuments() {
       timers.set(name, setTimeout(() => {
         timers.delete(name);
         const full = outputFile(name);
-        if (!full) return;
-        const st = fs.statSync(full);
+        const st = full && fs.statSync(full, { throwIfNoEntry: false });
+        if (!st) return;
         const at = st.mtime.toISOString();
         if (docSeen.get(name) === at) return;
         docSeen.set(name, at);
@@ -1022,6 +1025,8 @@ function openMain() {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+  // 비서톡을 보다가 잠갔으면 숨은 비서톡 입력칸 대신 비밀번호 칸이 글자를 받게 한다
+  if (!talkTab || !talkTab.active) win.webContents.focus();
   if (deskPet) deskPet.hide();
 }
 
@@ -1035,7 +1040,8 @@ function quitApp() {
 let voiceKeyCache = null;
 async function voiceKey() {
   if (voiceKeyCache !== null) return voiceKeyCache;
-  const c = await credentials.readCredential(voiceMod.CREDENTIAL).catch(() => null);
+  const c = await credentials.readCredential(voiceMod.CREDENTIAL).catch(() => undefined);
+  if (c === undefined) return ''; // 읽기에 실패한 것은 '키 없음'으로 기억하지 않는다 (부팅 직후 느릴 때)
   voiceKeyCache = (c && c.password) || '';
   return voiceKeyCache;
 }
@@ -1156,7 +1162,11 @@ async function apiKeyFor(provider) {
   return key;
 }
 
+// Claude Code는 오래된 대화 기록(기본 30일)을 스스로 지운다. 보관한 대화를 이어 쓸 때 기록이 없으면 새로 시작한다
+const SESSION_LOST = /No conversation found/i;
+
 async function startChatNow(prompt, opts) {
+  const original = prompt;
   const settings = loadSettings();
   const status = officeStatus(settings.officeDir);
   if (!status.ok) throw new Error(`비서실 폴더를 찾을 수 없습니다: ${settings.officeDir}`);
@@ -1169,7 +1179,10 @@ async function startChatNow(prompt, opts) {
   if (abortStart) return false; // 키를 읽는 사이에 멈춤·새 대화
   activeKey = key;
   const providerKey = `${ai.provider}:${ai.model}:${ai.baseUrl}`;
-  if (sessionProvider !== providerKey) sessionId = null;
+  if (sessionProvider !== providerKey) {
+    if (sessionId) sendEvent({ kind: 'notice', text: 'AI 연결이 바뀌어, 지금 AI는 이 대화의 앞 내용을 기억하지 못합니다. 필요한 내용은 다시 적어 주세요.' });
+    sessionId = null;
+  }
   sessionProvider = providerKey;
   const hints = [];
   if (opts.skillHint && !sessionId) hints.push(opts.skillHint); // 새 세션에만 (화면에는 안 보임)
@@ -1188,8 +1201,16 @@ async function startChatNow(prompt, opts) {
     run = new AgentRun({ claudePath: status.claude, cwd: settings.officeDir, mcpConfigPath: mcpConfigFile(), sessionId, prompt, model, anyModel: kind !== 'subscription', env }).start();
   }
   const thisRun = run;
+  const resumed = !!sessionId;
   run.on('event', (ev) => {
-    if (thisRun.detached) return; // 새 대화로 넘어간 뒤 멈추는 중인 실행
+    if (thisRun.detached) { // 새 대화로 넘어간 뒤 멈추는 중인 실행
+      if (ev.sessionId && !usedSessions.has(ev.sessionId)) thisRun.lateSession = ev.sessionId;
+      return;
+    }
+    if (ev.kind === 'done' && !ev.ok && resumed && SESSION_LOST.test(ev.text)) {
+      thisRun.again = true; // 닫힌 뒤 새 대화 기록으로 다시 보낸다
+      return;
+    }
     if ((ev.kind === 'session' || ev.kind === 'done') && ev.sessionId) {
       sessionId = ev.sessionId;
       usedSessions.add(ev.sessionId);
@@ -1205,6 +1226,16 @@ async function startChatNow(prompt, opts) {
     } catch {
       // 무시
     }
+    if (thisRun.again && !thisRun.detached) {
+      sessionId = null;
+      sendEvent({ kind: 'notice', text: '오래된 대화라 AI가 앞 내용을 기억하지 못합니다. 이번 요청만 새로 전달했습니다. 필요한 내용은 다시 적어 주세요.' });
+      startChat(original, opts).then((ok) => { if (!ok) sendEvent({ kind: 'idle' }); }, (err) => {
+        sendEvent({ kind: 'done', ok: false, text: err.message });
+        sendEvent({ kind: 'idle' });
+      });
+      return;
+    }
+    if (thisRun.lateSession) forgetSessions([thisRun.lateSession]); // 어느 대화에도 없는 기록이라 남기지 않는다
     if (thisRun.detached) broadcast('agent:event', { kind: 'idle' }); // 화면 잠금만 풀고 새 대화에는 남기지 않음
     else sendEvent({ kind: 'idle' });
     if (deskPet) deskPet.set(deskPet.isVisible() ? { busy: false, bubble: '끝났어요! 눌러서 확인하세요', sticky: true } : { busy: false });
@@ -1277,6 +1308,7 @@ function finishScheduled(s, ok) {
 
 function stopChat() {
   if (starting) abortStart = true;
+  for (const b of [hope, gallery]) if (b) b.cancelWait(); // 로그인 기다리기도 끝낸다
   if (run) run.stop();
   for (const resolve of [...pending.values()]) resolve(false);
   pending.clear();
@@ -1346,10 +1378,11 @@ async function chatSend(text, images) {
   let prompt = String(text || '').trim();
   const count = Array.isArray(images) ? images.length : 0;
   const skills = listSkills(loadSettings().officeDir);
-  if (!currentAgent && !run && !starting && !sessionId && !chatEvents.length) {
+  // 문서·업데이트 알림만 떠 있는 대화는 아직 새 대화로 본다
+  if (!currentAgent && !run && !starting && !sessionId && !chatEvents.some((ev) => ev.kind === 'user_message')) {
     const target = routeSkill(prompt, count > 0, skills);
     if (target) {
-      openRoom(target, { fresh: true }); // 그 비서 대화창의 새 대화로 (예전 대화에 섞이지 않게)
+      openRoom(target, { fresh: true, sending: true }); // 그 비서 대화창의 새 대화로 (예전 대화에 섞이지 않게)
       broadcast('agent:event', { kind: 'routed', agent: target });
     }
   }
@@ -1372,6 +1405,7 @@ async function chatSend(text, images) {
   }
   if (!started) {
     if (savedDir) removePhotoDir(savedDir);
+    broadcast('agent:event', { kind: 'idle' }); // 시작 전에 멈췄으니 입력창을 다시 연다
     return;
   }
   // 보낸 글은 모든 화면에 보인다 (사진 경로 대신 장수만)
@@ -1477,6 +1511,8 @@ async function webCall(method, args) {
   }
 }
 
+// 여는 데 오래 걸릴 수 있어 켜기는 한 번에 하나씩. 끄기와 포트 바꾸기는 여는 중인 것을 바로 취소한다
+let remoteLine = Promise.resolve();
 async function applyRemote() {
   if (SMOKE) return { ok: false, text: '' };
   const r = loadSettings().remote;
@@ -1484,6 +1520,15 @@ async function applyRemote() {
     if (web) await web.stop();
     return { ok: true, text: '휴대폰 웹 화면이 꺼져 있습니다.' };
   }
+  if (web && web.opening && web.opening !== r.port) await web.stop();
+  const next = remoteLine.then(openRemote);
+  remoteLine = next.catch(() => {});
+  return next;
+}
+
+async function openRemote() {
+  const r = loadSettings().remote;
+  if (!r.enabled) return { ok: true, text: '휴대폰 웹 화면이 꺼져 있습니다.' };
   if (!web) {
     web = new WebRemote({
       rendererDir: path.join(__dirname, '..', 'renderer'),
@@ -1500,7 +1545,8 @@ async function applyRemote() {
   }
   if (web.running() && web.port === r.port) return { ok: true, text: '휴대폰 웹 화면이 열려 있습니다.', urls: web.urls() };
   try {
-    return await web.start(r.port);
+    const res = await web.start(r.port);
+    return res.cancelled ? { ...res, ok: true } : res; // 그사이 바꾼 설정대로 다음 차례가 연다
   } catch (err) {
     return { ok: false, text: err.message };
   }
@@ -1958,10 +2004,16 @@ function installNow() {
 
 // 받은 업데이트를 비서가 쉬고 있을 때 설치하고 다시 켠다 (진행 중인 요청·확인 창이 있으면 끝날 때까지 기다림)
 let installTimer = null;
+const INSTALL_IDLE_SEC = 120;
+/** 지금 다시 켜면 안 되는 때: 일하는 중, 확인 창을 기다리는 중, 사람이 비서실 창을 쓰는 중(적던 글이 사라지지 않게) */
+function busyForInstall() {
+  const inUse = !!win && !win.isDestroyed() && win.isFocused() && powerMonitor.getSystemIdleTime() < INSTALL_IDLE_SEC;
+  return !!(run || starting || pending.size || scheduledQueue.length || (talkTab && talkTab.busy()) || inUse);
+}
 function installWhenIdle(version) {
   if (installTimer) return;
   const tryInstall = () => {
-    if (run || starting || pending.size || scheduledQueue.length || (talkTab && talkTab.busy())) {
+    if (busyForInstall()) {
       installTimer = setTimeout(tryInstall, 30000);
       return;
     }
@@ -1969,7 +2021,11 @@ function installWhenIdle(version) {
       new Notification({ title: appName(), body: `새 버전 ${version}을 설치하고 다시 켭니다.` }).show();
     }
     sendEvent({ kind: 'notice', text: `⬆️ 새 버전 ${version}을 설치하고 곧 다시 켭니다.` });
-    setTimeout(() => {
+    installTimer = setTimeout(() => {
+      if (busyForInstall()) { // 알리는 사이에 새 요청을 보냈으면 미룬다
+        installTimer = setTimeout(tryInstall, 30000);
+        return;
+      }
       isQuitting = true; // 창 닫기를 캐릭터로 바꾸지 않게
       updater.quitAndInstall(true, true); // 조용히 설치 + 설치 후 다시 실행
     }, 4000);
@@ -1986,7 +2042,7 @@ app.whenReady().then(async () => {
         type: 'warning',
         title: DEFAULT_APP_NAME,
         message: state === 'recovered' ? '설정 파일이 깨져 있어 백업으로 되살렸습니다.' : '설정 파일이 깨졌고 백업도 없어 기본 설정으로 시작합니다.',
-        detail: '설정 → 연결과 예약이 맞는지 한 번 확인해 주세요. 깨진 파일은 settings.broken.json으로 남겨 두었습니다.',
+        detail: '설정 → 승인 방식(막기·확인), 연결, 예약이 맞는지 한 번 확인해 주세요. 깨진 파일은 settings.broken.json으로 남겨 두었습니다.',
       }).catch(() => {});
     }
   } catch (err) {
@@ -2116,7 +2172,12 @@ app.whenReady().then(async () => {
   // Tailscale이 앱보다 늦게 켜지거나 주소가 바뀌면 30초마다 확인해 다시 연다
   setInterval(() => {
     if (!loadSettings().remote.enabled) return;
-    if (web && web.running() && web.currentIpMatches()) return;
+    if (web && web.opening) return;
+    if (web && web.running() && web.currentIpMatches()) {
+      // 부팅 직후 인증서를 못 받아 http로 열렸으면 https로 다시 연다
+      web.canUpgrade().then((ok) => ok && web.stop().then(applyRemote)).catch(() => {});
+      return;
+    }
     (web && web.running() ? web.stop() : Promise.resolve()).then(applyRemote).catch(() => {});
   }, 30000);
   // 작업 스케줄러가 앱을 켰으면 화면이 뜬 뒤 그 예약을 실행한다
@@ -2127,6 +2188,7 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => app.quit());
 
 app.on('before-quit', () => {
+  if (!gotLock) return; // 두 번째로 켜진 앱은 켜져 있는 앱의 파일을 건드리지 않는다
   isQuitting = true;
   if (testRun) testRun.stop();
   if (deskPet) deskPet.destroy();

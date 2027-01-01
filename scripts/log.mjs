@@ -11,7 +11,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const logFile = () => path.join(process.env.CASE_OFFICE_LOG_DIR || path.join(ROOT, 'logs'), 'runs.jsonl');
 const configFile = () => process.env.CASE_OFFICE_CONFIG || path.join(ROOT, 'config', 'office.json');
 
-export const SKILLS = ['weekly-plan', 'case-note', 'performance', 'gallery-post', 'vehicle-log'];
+export const SKILLS = ['weekly-plan', 'case-note', 'performance', 'gallery-post', 'vehicle-log', 'form-fill', 'attendance', 'calendar-entry'];
+const SKILL_ALIASES = { 'performance-entry': 'performance' }; // 스킬 폴더 이름으로 불러도 받는다
 export const EVENTS = ['start', 'draft', 'confirmed', 'entered', 'cleaned', 'failed'];
 const FIELDS = ['skill', 'event', 'reason', 'code', 'session', 'week', 'missing', 'editRatio'];
 const DEFAULT_CODE_PATTERN = '^[A-Z]{1,3}-\\d{2,5}$';
@@ -19,6 +20,8 @@ const REASON_MAX = 80;
 export const PERF_REASONS = ['웹앱 열기 실패', '로그인 필요', '기관 확인 전', '목록에 없는 값', '저장 실패', '저장 확인 불가'];
 export const GALLERY_REASONS = ['로그인 필요', '사진 없음', '채우기 실패', '등록 실패', '등록 확인 불가'];
 export const VEHICLE_REASONS = ['웹앱 열기 실패', '주소 설정 없음', '목록에 없는 값', '빠진 칸', '제출 실패', '제출 확인 불가'];
+export const NOTE_REASONS = ['기관 확인 전', '시트 연결 승인 전', '시트 등록 없음', '상담일지 탭 없음', '쓰기 권한 없음', '입력 실패', '입력 확인 불가', '메모 파일 없음', '코드 형식 오류'];
+export const OTHER_REASONS = ['연결 실패', '로그인 필요', '양식 없음', '빠진 칸', '저장 실패', '저장 확인 불가', '설정에서 막음'];
 
 // ── 날짜 (한국 시간, 서머타임 없음) ──────────────────────────────
 const KST_MS = 9 * 3600e3;
@@ -57,12 +60,19 @@ export function buildEntry(fields, config = loadConfig(), now = new Date()) {
   const unknown = Object.keys(fields).filter((k) => !FIELDS.includes(k));
   if (unknown.length) throw new Error(`허용하지 않은 칸: ${unknown.join(', ')}`);
 
-  const { skill, event } = fields;
+  const { event } = fields;
+  const skill = SKILL_ALIASES[fields.skill] || fields.skill;
   if (!SKILLS.includes(skill)) throw new Error(`skill은 ${SKILLS.join(' | ')} 중 하나입니다`);
   if (!EVENTS.includes(event)) throw new Error(`event는 ${EVENTS.join(' | ')} 중 하나입니다`);
 
   const entry = { at: isoKst(now), skill, event };
   const failed = event === 'failed';
+
+  // 자유 글에 이름이나 상담 내용이 들어가지 않도록 정해진 사유로만 받는다
+  const reasonOneOf = (label, list) => {
+    if (!list.includes(String(fields.reason || '').trim())) throw new Error(`${label} 실패 사유는 다음 중 하나입니다: ${list.join(', ')}`);
+  };
+  if (skill === 'case-note' && failed) reasonOneOf('상담일지', NOTE_REASONS);
 
   // 실패 기록은 코드·주를 모를 때도 남길 수 있어야 한다 (예: 코드 형식 오류, 날짜 계산 실패)
   if (skill === 'case-note' && failed && fields.code === undefined && fields.session === undefined) {
@@ -79,6 +89,11 @@ export function buildEntry(fields, config = loadConfig(), now = new Date()) {
     if (!VEHICLE_REASONS.includes(String(fields.reason || '').trim())) throw new Error(`차량일지 실패 사유는 다음 중 하나입니다: ${VEHICLE_REASONS.join(', ')}`);
     if (fields.code !== undefined || fields.session !== undefined || fields.week !== undefined || fields.missing !== undefined) throw new Error('vehicle-log 기록에는 reason만 씁니다');
     entry.runId = `V_failed_${ymd(now)}`;
+  } else if (['form-fill', 'attendance', 'calendar-entry'].includes(skill)) {
+    if (!failed) throw new Error(`${skill}은 실패만 기록합니다`);
+    reasonOneOf(skill, OTHER_REASONS);
+    if (fields.code !== undefined || fields.session !== undefined || fields.week !== undefined || fields.missing !== undefined) throw new Error(`${skill} 기록에는 reason만 씁니다`);
+    entry.runId = `${{ 'form-fill': 'F', attendance: 'H', 'calendar-entry': 'D' }[skill]}_failed_${ymd(now)}`;
   } else if (skill === 'performance') {
     // 실적 입력: 저장 기록은 앱이 직접 남긴다. 여기서는 실패만, 정해진 사유로만 받는다(자유 글에 실명이 들어가지 않도록)
     if (!failed) throw new Error('실적 저장 기록은 사례관리 비서실 앱만 남깁니다');

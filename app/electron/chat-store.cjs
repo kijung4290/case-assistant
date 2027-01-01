@@ -67,16 +67,23 @@ class ChatStore {
       } else {
         // 색인이 없거나 못 읽으면 대화 파일에서 다시 만든다 (못 읽는 파일은 목록에서 빠지지만 '모두 지우기'로는 지워짐)
         this.index = [];
-        for (const f of this.chatFiles()) {
+        const files = this.chatFiles();
+        for (const f of files) {
           const rec = this.readJson(path.join(this.opts.dir, f));
           if (rec && rec.id) this.index.push({ id: rec.id, title: rec.title, agent: rec.agent || null, createdAt: rec.createdAt, updatedAt: rec.updatedAt });
         }
+        // 파일은 있는데 하나도 못 읽었으면 잠깐의 암호화 오류일 수 있다. 이 상태의 목록으로 색인을 덮어쓰지 않는다
+        this.unreadable = files.length > 0 && !this.index.length;
       }
     }
     return this.index;
   }
 
   saveIndex() {
+    if (this.unreadable) {
+      fs.rmSync(this.indexFile(), { force: true }); // 다음에 켤 때 대화 파일에서 다시 만든다 (그사이 만든 대화까지)
+      return;
+    }
     this.writeJson(this.indexFile(), this.index);
   }
 
@@ -143,6 +150,7 @@ class ChatStore {
       }
     }
     this.index = [];
+    this.unreadable = false;
     this.saveIndex();
     return ids;
   }

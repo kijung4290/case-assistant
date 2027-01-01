@@ -38,4 +38,6 @@ assert.equal(decide(true,3000,session),'online')
 assert.equal(decide(true,9e6,session),'online')
 assert.equal(decide(true,3000,{},{...cfg,AllowFunnel:{}}),'stop')
 assert.equal(decide(true,3000,foreground),'stop')
+// 상태를 한두 번 못 읽은 것으로는 닫지 않고, 조건이 어긋나면 바로 닫는다
+assert.deepEqual([tool.giveUp(false,1),tool.giveUp(false,2),tool.giveUp(false,3),tool.giveUp(true,1)],[false,false,true,true])
 console.log('통과 · 비서톡 전용 기기·계정·고정 포트 확인, 타 서비스 및 기본 기기 보호')

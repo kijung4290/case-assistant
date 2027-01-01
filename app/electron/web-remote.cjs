@@ -143,6 +143,17 @@ class WebRemote {
     this.secure = false; // https로 열었는지
     this.tlsError = ''; // https로 못 연 까닭 (화면에 보여 줌)
     this.certTimer = null;
+    this.turn = 0; // 켜기·끄기 순번. 여는 데 오래 걸리는 동안 꺼졌으면 열지 않는다
+    this.opening = 0; // 여는 중인 포트
+    this.certTried = 0;
+  }
+
+  /** http로 열렸고 쓰는 기기가 없을 때 몇 분마다 인증서를 다시 받아 본다. 받을 수 있으면 true (부르는 쪽이 다시 연다) */
+  async canUpgrade(every = 5 * 60 * 1000) {
+    if (!this.server || this.secure || this.clients.size || Date.now() - this.certTried < every) return false;
+    this.certTried = Date.now();
+    const name = await tailscaleDnsName();
+    return !!name && !(await tailscaleCert(name)).error;
   }
 
   running() {
@@ -160,24 +171,55 @@ class WebRemote {
   }
 
   async start(port) {
-    await this.stop();
+    const stopped = this.stop();
+    const { turn } = this; // 기다리기 전에 잡아야 그사이 끈 것을 알 수 있다
+    this.opening = port;
+    try {
+      await stopped;
+      return await this.open(port, () => turn !== this.turn);
+    } finally {
+      if (turn === this.turn) this.opening = 0;
+    }
+  }
+
+  async open(port, cancelled) {
+    const gone = { ok: false, cancelled: true, text: '여는 동안 설정이 바뀌어 열지 않았습니다.' };
+    if (cancelled()) return gone;
     const ip = tailscaleIp();
     if (!ip) return { ok: false, text: 'Tailscale 주소를 찾지 못했습니다. 이 PC에서 Tailscale이 켜져 있는지 확인해 주세요.' };
     this.ip = ip;
     this.port = port;
-    this.dnsName = await tailscaleDnsName();
+    const dnsName = await tailscaleDnsName();
+    if (cancelled()) return gone;
+    this.dnsName = dnsName;
     const handler = (req, res) => this.handle(req, res).catch((err) => this.send(res, 500, { error: err.message }));
     const tls = await tailscaleCert(this.dnsName);
+    if (cancelled()) return gone;
+    this.certTried = Date.now();
     this.secure = !tls.error;
     this.tlsError = tls.error || '';
     const server = this.secure ? https.createServer({ cert: tls.cert, key: tls.key }, handler) : http.createServer(handler);
     server.requestTimeout = 120000;
+    // 끌 때 모두 닫으려고 직접 센다. https에서 암호화 악수를 마치지 않은 연결(브라우저가 미리 열어 둔 것)은 closeAllConnections가 모른다
+    const sockets = new Set();
+    server.on('connection', (s) => {
+      sockets.add(s);
+      s.once('close', () => sockets.delete(s));
+    });
+    server.closeNow = () => new Promise((r) => {
+      server.close(() => r());
+      for (const s of sockets) s.destroy();
+    });
     await new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, ip, resolve); // Tailscale 주소에만 연다
     }).catch((err) => {
       throw new Error(err.code === 'EADDRINUSE' ? `포트 ${port}를 다른 프로그램이 쓰고 있습니다. 설정에서 포트를 바꿔 주세요.` : err.message);
     });
+    if (cancelled()) {
+      await server.closeNow();
+      return gone;
+    }
     this.server = server;
     this.ping = setInterval(() => this.broadcastRaw(': ping\n\n'), 25000);
     if (this.secure) {
@@ -196,14 +238,17 @@ class WebRemote {
   }
 
   async stop() {
+    this.turn += 1;
+    this.opening = 0;
     clearInterval(this.ping);
     clearInterval(this.certTimer);
     this.certTimer = null;
     this.code = null; // 끊고 다시 열면 예전 코드는 못 쓴다
     for (const c of this.clients) c.res.end();
     this.clients.clear();
-    if (this.server) await new Promise((r) => this.server.close(() => r()));
+    const { server } = this;
     this.server = null;
+    if (server) await server.closeNow();
   }
 
   /** 새 연결 코드 (10분, 틀리면 5번까지) */
@@ -304,7 +349,7 @@ class WebRemote {
       const html = webIndex(fs.readFileSync(path.join(this.opts.rendererDir, 'index.html'), 'utf8'));
       return this.send(res, 200, html, { 'content-type': 'text/html; charset=utf-8' });
     }
-    if (req.method === 'GET' && STATIC[p.slice(1)]) return this.sendFile(res, p.slice(1), STATIC[p.slice(1)]);
+    if (req.method === 'GET' && Object.hasOwn(STATIC, p.slice(1))) return this.sendFile(res, p.slice(1), STATIC[p.slice(1)]);
     if (p === '/favicon.ico') return this.send(res, 204, '');
 
     // 비서톡 화면: 승인된 기기에만 보낸다 (승인 전이면 코드 화면으로)

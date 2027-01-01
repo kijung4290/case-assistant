@@ -55,12 +55,20 @@ function savePhotos(officeDir, images, opts = {}) {
   let dir = path.join(root, base);
   for (let n = 2; fs.existsSync(dir); n++) dir = path.join(root, `${base}_${n}`);
   fs.mkdirSync(dir, { recursive: true });
-  const files = checked.items.map((item, i) => {
-    const out = opts.encode ? opts.encode(item) : item;
-    const file = path.join(dir, `${pad(i + 1)}${out.ext}`);
-    fs.writeFileSync(file, out.buffer);
-    return file;
-  });
+  const files = [];
+  try {
+    checked.items.forEach((item, i) => {
+      const out = opts.encode ? opts.encode(item) : item;
+      const file = path.join(dir, `${pad(i + 1)}${out.ext}`);
+      fs.writeFileSync(file, out.buffer);
+      files.push(file);
+    });
+  } catch (err) {
+    // 도중에 실패하면 먼저 저장한 사진도 남기지 않는다
+    for (const file of files) fs.unlinkSync(file); // fs.rmSync는 Node 23에서 한글 경로에 죽는다
+    if (!fs.readdirSync(dir).length) fs.rmdirSync(dir);
+    throw err;
+  }
   return { dir, files };
 }
 

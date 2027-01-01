@@ -155,7 +155,7 @@ function runWeekly_(opts) {
     const existing = findDocRow_(docsSheet, wk.thisWeek.from);
     if (existing) {
       if (!opts.interactive) {
-        if (existing.status === '확정') return null;
+        if (existing.status === '확정' || existing.status === '초안') return null; // 고치던 초안을 밀어내지 않는다
       } else {
         const ui = SpreadsheetApp.getUi();
         const ans = ui.alert(`이번 주 주간업무가 이미 있습니다(${existing.status}). 새 초안을 하나 더 만들까요? 이전 문서는 지우지 않고 '대체됨'으로 표시합니다.`, ui.ButtonSet.YES_NO);
@@ -215,7 +215,8 @@ function readSettings_() {
   if (sh && sh.getLastRow() > 1) {
     sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach((r) => {
       const key = String(r[0]).trim();
-      if (key) cfg[key] = String(r[1]).trim();
+      const value = String(r[1]).trim();
+      if (key) cfg[key] = value || cfg[key] || ''; // 칸을 비우면 기본값 (상담_표시가 비면 상담 제목의 이름이 그대로 나간다)
     });
   }
   return cfg;
@@ -336,8 +337,8 @@ function dayLabel_(s) {
 
 const PII_RULES = [
   { type: '주민등록번호', re: /(?<!\d)\d{6}\s?-?\s?[1-8]\d{6}(?!\d)/g },
-  { type: '휴대전화', re: /(?<!\d)01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}(?!\d)/g },
-  { type: '전화번호', re: /(?<!\d)0(?:2|[3-6][1-5]|70)[-.)\s]?\d{3,4}[-.\s]?\d{4}(?!\d)/g },
+  { type: '휴대전화', re: /(?:(?<!\d)0|\+82[-–.()\s]{0,3}0?)1[016789][-–.)\s]{0,3}\d{3,4}[-–.\s]{0,3}\d{4}(?!\d)/g },
+  { type: '전화번호', re: /(?:(?<!\d)0|\+82[-–.()\s]{0,3}0?)(?:2|[3-6][1-5]|70)[-–.)\s]{0,3}\d{3,4}[-–.\s]{0,3}\d{4}(?!\d)/g },
   { type: '이메일', re: /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g },
   { type: '주소', re: /[가-힣]+(?:시|군|구)\s+[가-힣\d]+(?:로|길)\s?\d+/g },
   { type: '도로명주소', re: /[가-힣\d]{2,}(?:로|길)\s?\d{1,4}(?:-\d{1,4})?(?=$|[\s,.)]|번길)/g },
@@ -409,7 +410,7 @@ function deferred_(lastPlan, doneRows) {
   return lastPlan
     .filter((p) => norm_(p.text))
     .filter((p) => !done.some((d) => d.indexOf(norm_(p.text)) >= 0 || norm_(p.text).indexOf(d) >= 0))
-    .map((p) => ({ plan: `${p.day ? p.day + ' ' : ''}${p.text}`, note: '이번 주 일정에 없음(확인 필요)' }));
+    .map((p) => ({ plan: maskPii_(`${p.day ? p.day + ' ' : ''}${p.text}`), note: '이번 주 일정에 없음(확인 필요)' }));
 }
 
 /** 표 값([머리글, ...줄]) → 계획 목록. 머리글: 날짜 | 시간 | 구분 | 내용 | 비고 */

@@ -154,6 +154,7 @@ class TalkTab {
     this.view.setVisible(visible);
     if (visible) {
       this.layout();
+      this.view.webContents.send('talk:changed'); // 잠긴 동안 거절된 새 글을 다시 읽게 한다
       this.view.webContents.focus();
     }
     this.set({});
@@ -185,8 +186,26 @@ class TalkTab {
     this.opts.getWindow().contentView.addChildView(view);
     this.view = view;
     this.theme();
-    await view.webContents.loadFile(path.join(talkDir, 'dist', 'index.html'));
+    view.webContents.once('render-process-gone', () => {
+      if (this.view !== view || this.closed) return;
+      this.dropView();
+      if (this.active) this.set({ phase: 'failed', message: '비서톡 화면이 멈췄습니다. 다시 열어 주세요.' });
+    });
+    try {
+      await view.webContents.loadFile(path.join(talkDir, 'dist', 'index.html'));
+    } catch (err) {
+      this.dropView(); // 남겨 두면 '다시 열기'가 빈 화면을 보여 준다
+      throw err;
+    }
     this.theme();
+  }
+
+  dropView() {
+    const { view } = this;
+    this.view = null;
+    const win = this.opts.getWindow();
+    if (view && win && !win.isDestroyed()) win.contentView.removeChildView(view);
+    if (view && !view.webContents.isDestroyed()) view.webContents.close();
   }
 
   theme() {

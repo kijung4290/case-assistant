@@ -9,7 +9,8 @@ import { findPii } from './pii-check.mjs';
 export const WEEKLY_TITLE = /^주간업무_\d{4}-\d{2}-\d{2} \(초안\)$/;
 
 export function checkUpload(input = {}) {
-  const { title = '', textContent, base64Content, content } = input;
+  const { textContent, base64Content, content } = input || {};
+  const title = String((input && input.title) ?? '');
   if (!WEEKLY_TITLE.test(title)) return `드라이브에는 '주간업무_YYYY-MM-DD (초안)' 문서만 올릴 수 있습니다 (받은 제목: ${title.slice(0, 40)})`;
   if (base64Content || content) return '주간업무 초안은 textContent로만 올립니다';
   const pii = findPii(textContent || '');
@@ -37,5 +38,9 @@ async function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = await main();
+  // 훅은 2로 끝나야 막힌다. 예상 못 한 오류도 통과시키지 않는다
+  process.exitCode = await main().catch((err) => {
+    console.error(`검사 중 오류가 나서 막았습니다: ${err.message}`);
+    return 2;
+  });
 }

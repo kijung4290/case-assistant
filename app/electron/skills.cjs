@@ -73,7 +73,7 @@ function listSkills(officeDir) {
 
 /**
  * 전체 대화창에서 보낸 요청을 맞는 비서로 보낸다 (AI 없이 낱말로 바로 판단).
- * 사진을 붙였으면 홈페이지 포토. 낱말이 가장 많이 맞는 비서, 같으면 목록 앞쪽. 아무것도 안 맞으면 null(전체에 그대로).
+ * 사진을 붙였으면 홈페이지 포토. 낱말이 가장 많이 맞는 비서, 같으면 더 긴 낱말이 맞은 비서, 그것도 같으면 목록 앞쪽. 아무것도 안 맞으면 null(전체에 그대로).
  */
 function routeSkill(text, hasImages, skills) {
   const list = Array.isArray(skills) ? skills : [];
@@ -82,7 +82,8 @@ function routeSkill(text, hasImages, skills) {
   let best = null;
   let bestScore = 0;
   for (const s of list) {
-    const score = (s.keywords || []).reduce((n, k) => n + (t.includes(k) ? 1 : 0), 0);
+    const hits = (s.keywords || []).filter((k) => t.includes(k));
+    const score = hits.length + Math.max(0, ...hits.map((k) => k.length)) / 1000;
     if (score > bestScore) {
       best = s.name;
       bestScore = score;

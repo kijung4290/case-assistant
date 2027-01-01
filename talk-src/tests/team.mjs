@@ -70,6 +70,8 @@ try{
   const next=(await tool(mcp,'check_inbox')).items;assert.deepEqual(next.map(m=>m.text),['다음 안건']);assert(!JSON.stringify(next).includes('피클에게만'))
   await tool(mcp,'send_reply',{id:next[0].id,text:'비밀번호는 시험'})
   assert(!JSON.stringify(await inbox()).includes('비밀번호는'))
+  await api('send',{id:team,text:'이어서 정리해 줘',target:codex,approved});await idle()
+  assert.match(prompts.at(-1),/이어서 정리해 줘/);assert.match(prompts.at(-1),/듀엣 검토/);assert(!prompts.at(-1).includes('비밀번호는'),'비서 답장 속 개인정보가 다른 AI로 나갔습니다.')
   // 대화 모드: 기다리는 동안 보낸 질문은 바로 받고, 없으면 정한 시간 뒤 빈손으로 돌아온다
   await tool(mcp,'send_reply',{id:(await tool(mcp,'check_inbox')).items[0]?.id||'',text:'정리'})
   let t0=Date.now();assert.equal((await tool(mcp,'check_inbox',{wait_seconds:2})).items.length,0);assert(Date.now()-t0>1800&&Date.now()-t0<6000)

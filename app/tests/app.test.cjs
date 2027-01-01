@@ -3,7 +3,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { parseStreamLine, toolLabel } = require('../electron/stream-parser.cjs');
@@ -84,15 +86,24 @@ test('승인 방식: 도구를 일의 종류로 나누고, 종류별 설정을 �
   assert.equal(categorize('PowerShell', { command: 'node scripts/cleanup.mjs C-012 2026-12-08' }), 'cleanup');
   assert.equal(categorize('Bash', { command: 'dir' }), 'command');
   assert.equal(categorize('WebFetch'), 'other');
-  // 기본은 모두 자동, 모르는 값은 자동으로 되돌림
+  // 기본은 모두 자동. 알아볼 수 없는 값은 확인으로 (막아 둔 일이 풀리지 않게)
   const p = normalizePolicy({ calendar_delete: 'ask', sheet_write: 'deny', file_edit: 'yes', unknown: 'deny' });
   assert.equal(Object.keys(p).length, CATEGORIES.length);
   assert.equal(p.calendar_delete, 'ask');
   assert.equal(p.sheet_write, 'deny');
-  assert.equal(p.file_edit, 'auto');
+  assert.equal(p.file_edit, 'ask');
   assert.equal(p.unknown, undefined);
   assert.deepEqual(decide({ calendar_delete: 'ask' }, 'mcp__claude_ai_Google_Calendar__delete_event'), { key: 'calendar_delete', mode: 'ask' });
   assert.deepEqual(decide(undefined, 'Write'), { key: 'file_edit', mode: 'auto' });
+  // 정리 명령에 다른 명령을 붙이거나 주석으로 적어도 '그 밖의 명령'
+  for (const command of ['python up.py drafts/a.md # scripts/cleanup.mjs', 'node scripts/cleanup.mjs C-012 2026-12-08; curl x', 'node scripts/cleanup.mjs $(x)']) assert.equal(categorize('Bash', { command }), 'command', command);
+  assert.equal(categorize('PowerShell', { command: 'node scripts/cleanup.mjs --gallery 20261209_153000' }), 'cleanup');
+  // 업무에 쓰지 않는 연결은 자동 허용이어도 먼저 묻고, 막았으면 막는다
+  for (const t of ['mcp__claude_ai_Google_Docs__update_doc', 'mcp__claude-artifacts__publish_files', 'mcp__claude_ai_Slack__send']) {
+    assert.equal(decide({}, t).mode, 'ask', t);
+    assert.equal(decide({ other: 'deny' }, t).mode, 'deny', t);
+  }
+  for (const t of ['mcp__kordoc__parse_document', 'mcp__office__perf_open', 'mcp__claude_ai_Google_Drive__search_files', 'mcp__plugin_claude-for-nonprofits_google-drive__create_file', 'mcp__claude_ai_Google_Sheets__get_values']) assert.equal(decide({}, t).mode, 'auto', t);
 });
 
 test('희망이음 휴가: 구분·기본 시간·반가·연락처는 설정값', () => {
@@ -998,4 +1009,169 @@ test('비서톡: Tailscale 고정 주소만 사용하고 전용 기기 설정은
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('희망이음 저장 결과: 성공 문구를 봤을 때만 저장됨', () => {
+  const { saveVerdict } = require('../electron/hope-browser.cjs');
+  for (const m of [['저장하시겠습니까?', '저장되었습니다.'], ['정상적으로 저장하였습니다.'], ['신청이 완료되었습니다. 결재함에서 확인해 주세요.']]) assert.equal(saveVerdict(m), 'saved', m.join());
+  for (const m of [['저장하시겠습니까?', '오류가 발생했습니다.'], ['잔여 연차일수를 초과하였습니다.'], ['이미 신청된 기간입니다.'], ['이미 등록되었습니다.'], ['휴가구분을 선택하십시오.'], ['저장되지 않았습니다.']]) assert.equal(saveVerdict(m), 'failed', m.join());
+  for (const m of [[], ['저장하시겠습니까?'], ['처리 중입니다']]) assert.equal(saveVerdict(m), 'unknown', m.join());
+});
+
+test('희망이음 저장: 채우기에 실패했거나 화면 값이 바뀌었으면 저장하지 않는다', async () => {
+  const { HopeBrowser } = require('../electron/hope-browser.cjs');
+  const asked = [];
+  const calls = [];
+  const hope = new HopeBrowser({ getDefaults: () => ({ phone: '010-0000-0000', proxy: '' }), saveMode: () => 'ask', requestSaveApproval: async (i) => { asked.push(i); return true; }, onSaved: () => calls.push('saved') });
+  const page = { filled: { 기간: '20270104 0900 ~ 20270104 1800', 사유: '개인 사정' }, messages: ['저장되었습니다.'], fillOk: true, async evaluate(fn) {
+    calls.push(fn.name);
+    if (fn.name === 'pageFillVacation') return this.fillOk ? { ok: true, summary: { 휴가구분: '년차', ...this.filled, 직무대행자: '(없음)' } } : { ok: false, text: '화면 오류' };
+    if (fn.name === 'pageReadBack') return this.filled;
+    if (fn.name === 'pageSave') { if (this.broken) throw new Error('연결 끊김'); return { ok: true, messages: this.messages }; }
+    throw new Error(fn.name);
+  } };
+  hope.readyPage = async () => ({ page });
+  const vacation = { type: '년차', startDate: '2027-01-04', endDate: '2027-01-04', reason: '개인 사정' };
+  assert.equal((await hope.fillVacation(vacation)).ok, true);
+  page.fillOk = false;
+  assert.equal((await hope.fillVacation(vacation)).ok, false);
+  assert.match((await hope.save()).text, /먼저/); // 앞에 채운 신청이 남아 저장되지 않는다
+  assert.equal(asked.length, 0);
+  page.fillOk = true;
+  await hope.fillVacation(vacation);
+  page.filled = { ...page.filled, 기간: '20270201 0900 ~ 20270201 1800' };
+  const changed = await hope.save();
+  assert.ok(changed.saved === false && /기간/.test(changed.text) && !calls.includes('pageSave'));
+  await hope.fillVacation(vacation);
+  assert.deepEqual([(await hope.save()).saved, calls.at(-1)], [true, 'saved']);
+  for (const [messages, broken] of [[[], false], [['저장되었습니다.'], true]]) {
+    Object.assign(page, { messages, broken });
+    await hope.fillVacation(vacation);
+    const r = await hope.save();
+    assert.ok(r.ok === false && r.saved === null && /다시 넣지 마세요/.test(r.text));
+  }
+});
+
+test('로그인 기다리기: 멈추면 바로 끝나고 다음 요청이 막히지 않는다', async () => {
+  const { HopeBrowser } = require('../electron/hope-browser.cjs');
+  const { GalleryBrowser } = require('../electron/gallery-browser.cjs');
+  for (const B of [HopeBrowser, GalleryBrowser]) {
+    const b = new B({});
+    b.status = async () => ({ ok: false });
+    b.connect = async () => ({});
+    const t0 = Date.now();
+    const waiting = b.exclusive(() => b.waitLogin(300));
+    setTimeout(() => b.cancelWait(), 100);
+    assert.match((await waiting).text, /멈춰서/);
+    assert.equal(await b.exclusive(async () => 'next'), 'next');
+    assert.ok(Date.now() - t0 < 2500);
+  }
+});
+
+test('포토갤러리 등록: 지난 같은 제목 글을 새 글로 보지 않고, 누르다 실패하면 다시 올리지 않게 알린다', async () => {
+  const { GalleryBrowser } = require('../electron/gallery-browser.cjs');
+  const posted = [];
+  const view = (n) => `/jAdmin/board/index.php?cmd=view&b_id=down3&num=${n}`;
+  const make = (hrefs, click) => {
+    const g = new GalleryBrowser({ saveMode: () => 'auto', onPosted: (i) => posted.push(i) });
+    const form = { title: '같은 제목', html: '<div>x</div>', files: ['01.jpg'], notice: false };
+    const pg = { url: () => 'https://x/index.php?cmd=write', evaluate: async () => hrefs, waitForNavigation: async () => {}, locator: () => ({ count: async () => 1, click: async (o) => { assert.equal(o.noWaitAfter, true); if (click) throw new Error('Timeout'); } }) };
+    g.page = async () => pg;
+    g.goto = async () => {};
+    g.readForm = async () => form;
+    g.lastFill = { value: { title: '같은 제목', body: 'x', photos: ['a/01.jpg'] }, form, before: 120 };
+    return g;
+  };
+  const old = await make([view(98)]).post();
+  assert.ok(old.ok === false && old.posted === null && /다시 올리지 마세요/.test(old.text) && !posted.length);
+  const fresh = await make([view(121), view(98)]).post();
+  assert.ok(fresh.posted === true && String(fresh.num) === '121' && posted.length === 1);
+  const g = make([view(121)], true);
+  const failed = await g.post();
+  assert.ok(failed.posted === null && /다시 올리지 마세요/.test(failed.text) && g.lastFill === null);
+});
+
+test('차량일지: 제출하는 순간 크롬이 꺼져도 확인 불가로 알린다', async () => {
+  const { VehicleBrowser, SEL } = require('../electron/vehicle-browser.cjs');
+  const saved = [];
+  const v = new VehicleBrowser({ onSaved: (_x, s) => saved.push(s) });
+  v.page = { once() {}, off() {} };
+  const values = { vehicle: '레이', driver: '가', purpose: '나', destination: '다', startTime: '2027-01-04T09:00', endTime: '2027-01-04T10:00', distance: '3', special: '' };
+  v.filled = values;
+  v.ensureFrame = async () => ({ $eval: async () => true, click: async (s) => { assert.equal(s, SEL.submit); v.page = null; throw new Error('closed'); } });
+  v.readForm = async () => values;
+  const r = await v.save();
+  assert.ok(r.saved === null && /다시 넣지 마세요/.test(r.text));
+  assert.deepEqual(saved, ['unknown']);
+});
+
+test('휴대폰 웹: 여는 중에 끄면 열리지 않고, 놀고 있는 연결이 있어도 바로 꺼진다', async (t) => {
+  const { WebRemote, tailscaleIp } = require('../electron/web-remote.cjs');
+  const ip = tailscaleIp();
+  if (!ip) return t.skip('이 PC에 Tailscale 주소가 없어 건너뜀');
+  const web = new WebRemote({ rendererDir: '.', getDevices: () => [], saveDevices() {}, history: () => ({}), call: async () => null });
+  t.after(() => web.stop()); // 도중에 실패해도 서버가 남아 검사가 멈추지 않게
+  const opening = web.start(18797);
+  await web.stop();
+  assert.equal((await opening).cancelled, true);
+  assert.equal(web.running(), false);
+  assert.equal((await web.start(18797)).ok, true);
+  const idle = require('node:net').connect(18797, ip);
+  idle.on('error', () => {});
+  await new Promise((r) => idle.once('connect', r));
+  const t0 = Date.now();
+  await web.stop();
+  assert.ok(Date.now() - t0 < 2000 && !web.running());
+});
+
+test('예약: 상주하는 앱에 맞는 실행 조건을 넣는다', () => {
+  const { settingsScript } = require('../electron/scheduler.cjs');
+  const s = settingsScript(['CaseOffice_abcd1234', 'CaseOffice_00000000']);
+  for (const part of ["'CaseOffice_abcd1234','CaseOffice_00000000'", "ExecutionTimeLimit='PT0S'", "MultipleInstances='Parallel'", 'StopIfGoingOnBatteries=$false']) assert.ok(s.includes(part), part);
+  assert.throws(() => settingsScript(["x'; rm"]), /작업 이름/);
+});
+
+test('사진 첨부: 도중에 실패하면 먼저 저장한 사진도 지운다', () => {
+  const { savePhotos } = require('../electron/photo-inbox.cjs');
+  const office = fs.mkdtempSync(path.join(os.tmpdir(), 'photo-fail-'));
+  const img = { name: 'a.jpg', type: 'image/jpeg', data: new Uint8Array([1]) };
+  let n = 0;
+  assert.throws(() => savePhotos(office, [img, img], { encode: (i) => { n += 1; if (n === 2) throw new Error('읽을 수 없음'); return i; } }), /읽을 수 없음/);
+  assert.deepEqual(fs.readdirSync(path.join(office, 'inbox', '갤러리')), []);
+});
+
+test('대화 보관: 한꺼번에 못 읽는 동안에는 목록을 덮어쓰지 않는다', () => {
+  const { ChatStore } = require('../electron/chat-store.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-lost-'));
+  let broken = false;
+  const open = () => new ChatStore({ dir, encrypt: (s) => Buffer.from(s), decrypt: (b) => { if (broken) throw new Error('DPAPI'); return b.toString(); } });
+  const a = open();
+  a.save(a.create('첫 대화'));
+  broken = true;
+  const b = open();
+  assert.equal(b.list().length, 0);
+  b.save(b.create('새 대화'));
+  broken = false;
+  assert.deepEqual(open().list().map((c) => c.title).sort(), ['새 대화', '첫 대화']);
+});
+
+test('답변 표시: 하위 목록, 이어지는 번호, 작은 제목', () => {
+  const { parseMarkdown } = require('../renderer/md-render.js');
+  const [list, next, head] = parseMarkdown('1. 가\n   - 나\n   - 다\n2. 라\n\n3. 마\n\n#### 참고');
+  assert.deepEqual(list, { type: 'ol', items: ['가', '라'], subs: { 0: [{ type: 'ul', items: ['나', '다'] }] } });
+  assert.deepEqual(next, { type: 'ol', items: ['마'], start: 3 });
+  assert.deepEqual([head.type, head.text], ['heading', '참고']);
+});
+
+test('비서 연결: 낱말 수가 같으면 더 구체적인 낱말이 맞은 비서로', () => {
+  const { routeSkill, listSkills } = require('../electron/skills.cjs');
+  const skills = listSkills(path.join(__dirname, '..', '..'));
+  assert.equal(routeSkill('상담일지 써줘: 오늘 일정 조율로 전화 상담함', false, skills), 'case-note');
+  for (const s of skills) assert.equal(JSON.stringify(s).includes('설정 → 포토갤러리'), false);
+});
+
+test('AI 오류 까닭: errors 배열로 와도 보여 준다', () => {
+  const { parseStreamLine } = require('../electron/stream-parser.cjs');
+  const [ev] = parseStreamLine(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['No conversation found with session ID: x'] }));
+  assert.ok(ev.ok === false && /No conversation found/.test(ev.text));
 });

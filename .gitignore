@@ -13,6 +13,7 @@ templates/*
 config/connections.json
 # 내 설정(잠금 해제값 등)은 올리지 않는다. 저장소에는 예시만(config/office.example.json)
 config/office.json
+.claude/settings.local.json
 # 앱 빌드 산출물
 node_modules/
 app/node_modules/

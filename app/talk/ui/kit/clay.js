@@ -5,5 +5,5 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2000);
+  toastTimer = setTimeout(() => el.classList.remove('show'), Math.min(8000, Math.max(2000, msg.length * 90))); // 긴 안내는 읽을 만큼
 }

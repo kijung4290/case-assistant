@@ -74,7 +74,8 @@ function parseStreamLine(line) {
       return [{
         kind: 'done',
         ok: j.subtype === 'success' && !j.is_error,
-        text: typeof j.result === 'string' ? j.result : '',
+        // 오류 까닭은 result 대신 errors에 담겨 오기도 한다
+        text: typeof j.result === 'string' && j.result ? j.result : (Array.isArray(j.errors) ? j.errors.filter((e) => typeof e === 'string').join(' / ') : ''),
         sessionId: j.session_id || null,
         subtype: j.subtype || '',
       }];

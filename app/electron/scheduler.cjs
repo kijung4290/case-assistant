@@ -46,10 +46,35 @@ function createArgs(s, launch) {
 
 function run(args) {
   return new Promise((resolve, reject) => {
-    execFile('schtasks', args, { windowsHide: true, encoding: 'utf8' }, (err, stdout, stderr) => {
-      if (err) reject(new Error((stderr || err.message).trim()));
-      else resolve(stdout);
+    execFile('schtasks', args, { windowsHide: true, encoding: 'buffer' }, (err, stdout, stderr) => {
+      const text = (buf) => new TextDecoder('euc-kr').decode(buf); // schtasks는 한글을 CP949로 쓴다
+      if (err) reject(new Error((stderr && stderr.length ? text(stderr) : err.message).trim()));
+      else resolve(text(stdout));
     });
+  });
+}
+
+/**
+ * 작업 스케줄러 기본값은 앱이 상주하는 데 맞지 않아 바꾼다.
+ * 기본: 이미 실행 중이면 새로 시작 안 함(다음 예약을 건너뜀), 3일 뒤 강제 종료(앱이 꺼짐), 배터리면 시작 안 함·중지
+ */
+function settingsScript(names) {
+  if (!names.every((n) => /^[A-Za-z]+_[a-z0-9]{8}$/.test(n))) throw new Error('작업 이름이 올바르지 않습니다');
+  return [
+    "$ErrorActionPreference='Stop'",
+    `foreach($n in ${names.map((n) => `'${n}'`).join(',')}){`,
+    '$t=Get-ScheduledTask -TaskName $n',
+    "$t.Settings.ExecutionTimeLimit='PT0S'",
+    "$t.Settings.MultipleInstances='Parallel'",
+    '$t.Settings.DisallowStartIfOnBatteries=$false',
+    '$t.Settings.StopIfGoingOnBatteries=$false',
+    '$null=Set-ScheduledTask -InputObject $t}',
+  ].join(';').replace('{;', '{');
+}
+
+function applySettings(names) {
+  return new Promise((resolve, reject) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', settingsScript(names)], { windowsHide: true, timeout: 60000 }, (err) => (err ? reject(err) : resolve()));
   });
 }
 
@@ -72,11 +97,20 @@ async function listTasks() {
 async function syncTasks(schedules, launch) {
   const warnings = [];
   const wanted = new Set(schedules.filter((s) => s.enabled).map((s) => TASK_PREFIX + s.id));
+  const made = [];
   for (const s of schedules.filter((x) => x.enabled)) {
     try {
       await run(createArgs(s, launch));
+      made.push(TASK_PREFIX + s.id);
     } catch (err) {
       warnings.push(`예약 '${s.name}'을 등록하지 못했습니다: ${err.message}`);
+    }
+  }
+  if (made.length) {
+    try {
+      await applySettings(made);
+    } catch {
+      warnings.push('예약은 등록했지만 실행 조건을 바꾸지 못했습니다. PC를 며칠 켜 두면 예약이 건너뛰어질 수 있으니 예약을 다시 저장해 주세요');
     }
   }
   for (const name of await listTasks()) {
@@ -90,4 +124,4 @@ async function syncTasks(schedules, launch) {
   return warnings;
 }
 
-module.exports = { normalizeSchedules, describeSchedule, createArgs, syncTasks, listTasks, DAYS, TASK_PREFIX };
+module.exports = { normalizeSchedules, describeSchedule, createArgs, settingsScript, applySettings, syncTasks, listTasks, DAYS, TASK_PREFIX };

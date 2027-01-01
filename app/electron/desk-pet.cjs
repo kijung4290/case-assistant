@@ -184,6 +184,7 @@ class DeskPet {
     const cursor = screen.getCursorScreenPoint();
     const [wx, wy] = this.win.getPosition();
     this.drag = { start: cursor, offset: { x: cursor.x - wx, y: cursor.y - wy }, moved: 0 };
+    clearInterval(this.dragTimer); // '놓기'를 못 받은 채 다시 끌면 앞 타이머가 남는다
     this.dragTimer = setInterval(() => {
       if (!this.drag || !this.win) return;
       const c = screen.getCursorScreenPoint();
