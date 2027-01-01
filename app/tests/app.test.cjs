@@ -977,3 +977,25 @@ test('비서톡: 개인용 에이전트톡과 이름·저장 위치·포트를 �
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.cjs'), 'utf8'), /getPath\('userData'\), '비서톡'\)/);
   assert.ok(!/office|비서실 대화/.test(fs.readFileSync(path.join(dir, 'preload.cjs'), 'utf8').replace(/^\/\/.*$/gm, '')));
 });
+
+test('비서톡: 고정 중계는 정해진 주소와 키가 모두 맞을 때만 쓴다', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const { savedRelay } = require('../electron/talk-tab.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'talk-relay-'));
+  const key = 'k'.repeat(43);
+  const write = (endpoint) => fs.writeFileSync(path.join(dir, 'relay.json'), JSON.stringify({ endpoint }));
+  try {
+    assert.equal(await savedRelay(dir, async () => key), null); // 등록 전에는 임시 주소
+    for (const bad of ['http://office-talk-bridge.a.workers.dev', 'https://office-talk-bridge.a.workers.dev.evil.com', 'https://agent-talk-pc-bridge.a.workers.dev']) {
+      write(bad);
+      assert.equal(await savedRelay(dir, async () => key), null, bad);
+    }
+    write('https://office-talk-bridge.example.workers.dev');
+    assert.deepEqual(await savedRelay(dir, async () => key), { endpoint: 'https://office-talk-bridge.example.workers.dev', key });
+    await assert.rejects(savedRelay(dir, async () => undefined), /키를 읽지 못했습니다/);
+    await assert.rejects(savedRelay(dir, async () => { throw new Error('x'); }), /키를 읽지 못했습니다/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

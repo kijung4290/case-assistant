@@ -2566,6 +2566,8 @@
     pickle: ["#ecfb97", "#9acb35", "#598c24"],
     muse: ["#ffbcdf", "#ea6bb0", "#a24fa7"],
     other: ["#ffdd91", "#efa443", "#c56721"],
+    duet: ["#ffd9c7", "#dd8467", "#9c4c34"],
+    dots: ["#d9dfe8", "#8692a6", "#454f61"],
     codex: ["#a8d9ff", "#458df7", "#2154bd"],
     claude: ["#ffd4ab", "#fa8a59", "#c44c30"],
     agy: ["#b3f8dc", "#31be95", "#148866"],
@@ -5167,11 +5169,11 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     const _assertNotInTrustedTypesPolicy = function _assertNotInTrustedTypesPolicy2() {
       if (IN_TRUSTED_TYPES_POLICY > 0) throw typeErrorCreate('A configured TRUSTED_TYPES_POLICY callback (createHTML or createScriptURL) must not call DOMPurify.sanitize, as that causes infinite recursion. Do not pass a policy whose callbacks wrap DOMPurify as TRUSTED_TYPES_POLICY; see the "DOMPurify and Trusted Types" section of the README.');
     };
-    const _callTrustedTypesPolicy = function _callTrustedTypesPolicy2(method, value) {
+    const _callTrustedTypesPolicy = function _callTrustedTypesPolicy2(method2, value) {
       _assertNotInTrustedTypesPolicy();
       IN_TRUSTED_TYPES_POLICY++;
       try {
-        return trustedTypesPolicy[method](value);
+        return trustedTypesPolicy[method2](value);
       } finally {
         IN_TRUSTED_TYPES_POLICY--;
       }
@@ -6264,6 +6266,14 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         { target: "@title", event: "input", text: "그룹 이름을 입력하세요. 예를 들어 ‘아이디어 회의’로 지어 보세요." },
         { target: "@create", text: "누르면 실제 그룹이 만들어져요. 한 명을 지정할 때는 @이름 뒤에 질문을 쓰세요.", until: "@created" }
       ] },
+      { title: "AI 팀 만들기", keywords: ["팀", "역할", "협업", "듀엣", "닷츠"], steps: [
+        { target: "@agents", text: "에이전트 탭으로 이동하세요." },
+        { target: "@team", text: "팀 만들기를 누르세요." },
+        { target: "@team-name", event: "input", text: "팀 이름을 입력하세요. 예를 들어 ‘기획팀’이라고 적어 보세요." },
+        { target: "@team-pick", text: "첫 번째 팀원을 고르세요. 고르면 역할을 정할 수 있어요." },
+        { target: "@team-pick", text: "두 번째 팀원을 고르세요." },
+        { target: "@team-create", text: "누르면 실제 팀 대화방이 만들어져요. 질문은 메시지를 보낼 때 전달돼요.", until: "@created" }
+      ] },
       { title: "설치된 에이전트 확인하기", keywords: ["설치", "확인", "연결"], steps: [
         { target: "@agents", text: "에이전트 탭을 열어 주세요." },
         { target: "@rescan", text: "다시 찾기를 눌러 이 PC의 설치 상태를 확인하세요. 로그인 상태는 첫 답변에서 확인할 수 있어요." },
@@ -6309,6 +6319,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   var dialog = $2("dialog");
   var drafts = /* @__PURE__ */ new Map();
   var approved = /* @__PURE__ */ new Set();
+  var sharedTeams = /* @__PURE__ */ new Set();
   var compact = matchMedia("(max-width: 720px)");
   var phone = !!window.talk.phone;
   var office = true;
@@ -6369,7 +6380,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     if (!p.active) return "연결 해제됨";
     if (p.code === "park") return phone ? "PC에서 실행 중" : "이 PC에서 실행 중";
     if (p.assistant) {
-      if (!p.ready) return "다시 연결 필요";
+      if (!p.ready) return state.assistants.fixed && state.assistants.phase === "starting" ? "다시 잇는 중" : "다시 연결 필요";
       if (!p.seen) return "승인됨 · 첫 확인 대기";
       return "수신함 확인 " + when(p.seen) + (p.replied ? " · 답장 수신" : "");
     }
@@ -6393,14 +6404,14 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     } else {
       out = state.people.filter((p) => p.id !== state.me && p.active && matches(p.name)).map((p) => `<button class="line" data-guide="${p.id === state.park ? "offline" : "agent"}" data-agent="${p.id}">
        ${face(p)}<span class="detail"><strong>${escape(p.name)}</strong><small>${status(p)}</small></span>${icon("ChevronRight", 16)}</button>`).join("") || hint("일치하는 에이전트가 없어요.");
-      out = button("assist-list", twins({ code: "pickle" }, { code: "muse" }) + "<span>비서 앱 연결<small>피클 · 뮤즈 · 기타 비서</small></span>" + icon("Plus", 19), "", "assist-link btn btn-weak") + out;
+      out = button("assist-list", twins({ code: "pickle" }, { code: "muse" }) + "<span>비서 앱 연결<small>피클 · 뮤즈 · 듀엣 · 닷츠</small></span>" + icon("Plus", 19), "", "assist-link btn btn-weak") + button("team", twins({ code: "codex" }, { code: "duet" }) + "<span>팀 만들기<small>연결된 AI를 골라 역할 나누기</small></span>" + icon("Plus", 19), "", "assist-link btn btn-weak") + out;
       out += `<div class="list-tools">${button("rescan", "다시 찾기", "RefreshCw", "minor")}${phone ? "" : button("api", "API 연결", "Plug", "minor")}</div>`;
     }
     $2("#list").innerHTML = out;
   }
   function renderHeader() {
     const t = room(), group = t.kind === "group", p = peer(t);
-    const line = t.observer ? "관찰 중 · 읽기 전용" : group ? t.peers.map((i) => person(i).name).join(" · ") : status(p);
+    const line = t.observer ? "관찰 중 · 읽기 전용" : t.team ? "팀 · " + t.peers.map((i) => person(i).name + (t.team.roles[i] ? "(" + t.team.roles[i] + ")" : "")).join(" · ") : group ? t.peers.map((i) => person(i).name).join(" · ") : status(p);
     $2("#room").innerHTML = portrait(t) + `<div class="detail"><h2>${escape(title(t))}</h2><small>${!group && !t.observer ? '<i class="lamp ' + (p.ready ? "on" : "") + '"></i>' : ""}${escape(line)}</small></div>`;
     const to = recipient.value;
     recipient.hidden = !group;
@@ -6411,7 +6422,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     $2("#write").hidden = t.observer || !t.peers.some((i) => person(i).active);
     field.placeholder = guide(t) ? "박주임에게 사용법을 물어보세요" : group ? "@이름 질문으로 한 명에게 보내기" : p.name + "에게 메시지 보내기";
     $2("#privacy").innerHTML = guide(t) ? icon("LockKeyhole", 13) + "이 대화는 PC 안에서만 처리돼요" : t.peers.some((id) => person(id).code !== "api") ? icon("ShieldCheck", 14) + "AI 서비스에 전송 · 개인정보 입력 금지" : icon("Plug", 14) + "연결된 프로그램의 받은 편지함으로 전달해요";
-    $2("#feedback").innerHTML = (t.busy ? `<div class="waiting"><i></i>${escape(person(t.busy).name)} 답변 중…</div>` : "") + t.errors.map((e) => `<div>${icon("TriangleAlert", 15)}${escape(person(e.agent).name)} · ${escape(e.message)}</div>`).join("");
+    const replied = rows.some((m) => m.sender_id !== state.me);
+    $2("#feedback").innerHTML = (t.team && !t.busy && replied && !search ? button("team-sum", "팀 의견 정리하기", "ArrowRight", "minor") : "") + (t.busy ? `<div class="waiting"><i></i>${escape(person(t.busy).name)} 답변 중…</div>` : "") + t.errors.map((e) => `<div>${icon("TriangleAlert", 15)}${escape(person(e.agent).name)} · ${escape(e.message)}</div>`).join("");
     g("send").innerHTML = icon(t.busy ? "StopCircle" : "SendHorizontal", 22);
     g("send").title = t.busy ? "답변 중단" : "보내기";
     g("send").setAttribute("aria-label", g("send").title);
@@ -6423,7 +6435,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     <p>에이전트를 골라 대화를 시작하거나<br>저에게 비서톡 사용법을 물어보세요.</p>
     <div class="prompts">
       ${promptBtn("start", "1:1 대화하기", "icon-chat")}
-      ${promptBtn("group", "그룹 만들기", "icon-people")}
+      ${promptBtn("team", "팀 만들기", "icon-people")}
       ${button("assistants", twins({ code: "pickle" }, { code: "muse" }) + "비서 앱 연결", "", "btn btn-secondary prompt pair-prompt")}
       ${promptBtn("save", "기록 저장 위치", "icon-folder")}
     </div></div>`;
@@ -6432,7 +6444,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     if (!list.some((p) => p.active)) return hint("등록이 해제된 대화방이에요. 기존 기록은 계속 볼 수 있어요.");
     if (list.some((p) => p.assistant)) {
       const off = list.some((p) => p.active && p.assistant && !p.ready);
-      const detail = off ? "연결이 끝난 비서가 있어요. 같은 이름으로 다시 연결하면 이 대화가 이어져요." : "비서 앱에 “비서톡 수신함을 확인해 줘”라고 보내세요.<br>자동 확인 주기는 지원하는 비서 앱에서 설정하세요.";
+      const detail = t.team && !off ? "질문을 보내면 PC의 AI가 차례로 답하고, 비서 앱은 수신함을 확인할 때 답해요." + (t.team.share ? "<br>팀원은 서로의 앞선 답을 함께 봐요." : "") : off ? "연결이 끝난 비서가 있어요. 같은 이름으로 다시 연결하면 이 대화가 이어져요." : "비서 앱에 “비서톡 수신함을 확인해 줘”라고 보내세요.<br>자동 확인 주기는 지원하는 비서 앱에서 설정하세요.";
       return `<div class="welcome"><div class="ensemble">${list.slice(0, 4).map((p) => face(p, "big")).join("")}</div>
       <h2>${escape(title(t))}</h2><p>${detail}</p>${button("assistants", off ? "비서 다시 연결" : "연결 상태 보기", "Plug", "btn btn-weak")}</div>`;
     }
@@ -6553,16 +6565,18 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     const missing = ai.filter((p) => !p.ready);
     if (missing.some((p) => p.assistant)) return assistantPanel();
     if (missing.length) return notice("도구 설치 후 에이전트 탭에서 다시 찾아 주세요.");
-    if (ai.some((p) => !approved.has(p.id))) {
+    const sharing = !!t.team?.share && ai.some((p) => p.assistant) && !sharedTeams.has(t.id);
+    if (sharing || ai.some((p) => !approved.has(p.id))) {
       return modal(
         "AI에게 보낼까요?",
         `<div class="ensemble">${ai.map((p) => face(p)).join("")}</div>
-      ${ai.some((p) => p.assistant) ? "<p>" + ai.filter((p) => p.assistant).map((p) => escape(p.name)).join(", ") + " 비서에게는 Cloudflare를 통해 이번 질문을 보내요. 이전 기록은 전달하지 않아요. 비서가 수신함을 확인해야 답변이 와요.</p>" : ""}
+      ${ai.some((p) => p.assistant) ? "<p>" + ai.filter((p) => p.assistant).map((p) => escape(p.name)).join(", ") + " 비서에게는 Cloudflare를 통해 이번 질문을 보내요. " + (t.team?.share ? "이 팀에서는 앞선 팀 대화(최대 8개)도 함께 전달해요." : "이전 기록은 전달하지 않아요.") + " 비서가 수신함을 확인해야 답변이 와요.</p>" : ""}
       ${ai.some((p) => !p.assistant) ? "<p>" + ai.filter((p) => !p.assistant).map((p) => escape(p.name)).join(", ") + " 서비스에 질문과 최근 대화 최대 12개를 보내요. 사용량이나 요금이 발생할 수 있어요.</p>" : ""}
       <p>이용자의 이름, 연락처, 상담 내용은 보내지 마세요. 앱을 닫을 때까지 선택한 AI에 다시 묻지 않아요.</p>`,
         confirmBtn("approve", "확인하고 전송", "SendHorizontal"),
         () => {
           ai.forEach((p) => approved.add(p.id));
+          sharedTeams.add(t.id);
           closeModal();
           return send();
         }
@@ -6654,6 +6668,61 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     };
     update();
   }
+  var teamRoles = ["", "아이디어 내기", "자료 조사", "초안 쓰기", "검토하기", "정리하기"];
+  var rolePick = (key, value = "") => `<select data-guide="${key}" class="clay-input" aria-label="역할">${[.../* @__PURE__ */ new Set([...teamRoles, value])].map((r) => `<option value="${escape(r)}" ${r === value ? "selected" : ""}>${escape(r || "역할 없이")}</option>`).join("")}</select>`;
+  var shareBox = (on) => `<label class="check"><input type="checkbox" data-guide="team-share" ${on ? "checked" : ""}>팀원끼리 앞선 답 함께 보기</label>`;
+  function createTeam() {
+    const all = state.people.filter((p) => p.active && p.id !== state.me && p.id !== state.park && p.code !== "api").sort((a, b) => b.ready - a.ready || !!b.assistant - !!a.assistant);
+    const picked = [];
+    const waiting = all.filter((p) => !p.ready);
+    modal(
+      "팀 만들기",
+      input("team-name", "팀 이름") + '<div class="choices">' + all.filter((p) => p.ready).map((p) => `<div class="teammate"><button class="line" data-guide="team-pick" data-pick="${p.id}" aria-pressed="false">${face(p)}<span class="detail"><strong>${escape(p.name)}</strong><small>${status(p)}</small></span><b></b></button></div>`).join("") + "</div>" + (all.some((p) => p.ready) ? "" : hint("연결된 AI가 없어요. ‘비서 앱 연결’이나 ‘다시 찾기’를 먼저 이용하세요.")) + (waiting.length ? hint("연결하면 고를 수 있어요: " + waiting.map((p) => escape(p.name)).join(", ")) : "") + shareBox(true) + hint("켜면 팀원이 서로의 답을 보고 이어서 의견을 내요. 비서 앱에는 앞선 팀 대화가 Cloudflare를 거쳐 함께 전달돼요."),
+      confirmBtn("team-create", "팀 만들기", "ArrowRight"),
+      async () => {
+        const name = g("team-name").value.trim();
+        if (!name) {
+          g("team-name").focus();
+          return notice("팀 이름을 입력해 주세요.");
+        }
+        if (picked.length < 2) return notice("팀원을 두 명 이상 골라 주세요.");
+        const members = picked.map((id2) => ({ id: id2, role: dialog.querySelector('[data-role="' + id2 + '"] select').value }));
+        const id = await api("team-create", { name, members, share: g("team-share").checked });
+        closeModal();
+        setTab("chats");
+        await openRoom(id);
+        signal("created");
+      }
+    );
+    for (const b of dialog.querySelectorAll("[data-pick]")) b.onclick = () => {
+      const id = b.dataset.pick, at2 = picked.indexOf(id);
+      if (at2 >= 0) {
+        picked.splice(at2, 1);
+        b.parentElement.querySelector("[data-role]").remove();
+      } else {
+        picked.push(id);
+        const d = document.createElement("div");
+        d.dataset.role = id;
+        d.innerHTML = rolePick("team-role");
+        b.after(d);
+      }
+      dialog.querySelectorAll("[data-pick]").forEach((x2) => {
+        const i = picked.indexOf(x2.dataset.pick);
+        x2.setAttribute("aria-pressed", String(i >= 0));
+        x2.querySelector(":scope > b").textContent = i >= 0 ? i + 1 : "";
+        x2.dataset.guide = i >= 0 ? "team-picked" : "team-pick";
+      });
+    };
+  }
+  function summarize() {
+    const t = room(), ready = t.peers.filter((id) => person(id).active && person(id).ready);
+    const who = ready.find((id) => /정리/.test(t.team.roles[id] || "")) || ready.find((id) => !person(id).assistant) || ready[0];
+    if (!who) return notice("지금 답할 수 있는 팀원이 없어요.");
+    recipient.value = who;
+    field.value = "지금까지 나온 팀 의견을 공통점, 다른 점, 다음에 할 일로 나눠 정리해 줘.";
+    fit();
+    field.focus();
+  }
   var updateState;
   function updateStatus(value) {
     const { phase, version, latest, percent } = value;
@@ -6694,7 +6763,14 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       }
     );
   }
-  var assistants = { pickle: "피클", muse: "뮤즈", other: "기타" };
+  var assistants = { pickle: "피클", muse: "뮤즈", duet: "클로드 듀엣", dots: "닷츠", other: "기타" };
+  var byConnector = (id) => ["duet", "dots"].includes(id);
+  var connectorHelp = {
+    duet: "Claude 설정의 ‘커넥터’에서 사용자 지정 커넥터를 추가하고, 주소를 붙여 넣은 뒤 로그인은 ‘없음’으로 고르세요.",
+    dots: "ChatGPT 설정에서 사용자 지정 커넥터(MCP)를 추가하고 주소를 붙여 넣으세요. 개발자 모드를 켜야 보일 수 있어요. 닷츠 설정에서 이 커넥터를 쓸 수 있는지 확인하세요.",
+    muse: "뮤즈에게 ‘이 MCP 서버를 사용자 지정 커넥터로 추가해 줘’라고 보내고 주소를 붙여 넣으세요."
+  };
+  var method = "text";
   var kind = "pickle";
   var nickname = "";
   var panelKey = "";
@@ -6703,6 +6779,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   function assistantPanel() {
     kind = "pickle";
     nickname = assistants[kind];
+    method = "text";
     panelKey = "";
     modal("비서 앱 연결", '<section id="assistant-panel"></section>');
     showAssistants();
@@ -6710,10 +6787,10 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   function showAssistants() {
     const panel = $2("#assistant-panel");
     if (!panel || !dialog.open) return;
-    const { phase, invite, fixed } = state.assistants;
+    const { phase, invite, fixed, trouble } = state.assistants;
     const online = phase === "online", starting = phase === "starting";
     const guests = state.people.filter((p) => p.assistant && p.active);
-    const key = JSON.stringify([phase, invite, guests.map((p) => [p.id, p.ready, !!p.seen, !!p.replied])]);
+    const key = JSON.stringify([phase, trouble, invite, guests.map((p) => [p.id, p.ready, !!p.seen, !!p.replied])]);
     if (key === panelKey) return;
     panelKey = key;
     clearTimeout(expiration);
@@ -6747,7 +6824,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         }
       }, Math.max(300, remaining + 200));
       const name2 = escape(invite.name);
-      panel.innerHTML = `<div class="status"><strong>${name2} · ${invite.claimed ? "승인 대기" : phone ? "문구 준비 완료" : "문구 복사 완료"}</strong><span>${clock(invite.expires)}까지</span></div>` + (invite.claimed ? hint(name2 + " 앱이 알려 준 확인 숫자를 입력하세요. 직접 요청한 경우에만 승인하세요.") + input("assistant-proof", "확인 숫자 6자리", "", 6) + confirmBtn("assistant-approve", "승인하고 대화 열기", "ShieldCheck") : `<p>${name2} 앱의 <strong>개인 대화창</strong>에 붙여 넣고 보내세요. 비서가 요청하면 여기에 확인 숫자 입력란이 열려요.</p>` + (phone && letter ? `<textarea class="letter" data-guide="assistant-letter" data-guide-private readonly rows="4" aria-label="연결 문구">${escape(letter)}</textarea>` + confirmBtn("assistant-copy", "문구 복사", "Copy") : "") + hint("문구는 10분간 한 번만 쓸 수 있어요. HTTP 요청을 실행하고 인증 키를 안전하게 보관할 수 있는 비서가 필요해요.")) + btn("assistant-cancel", "초대 취소");
+      if (invite.connector) panel.innerHTML = `<div class="status"><strong>${name2} · 주소 ${phone ? "준비" : "복사"} 완료</strong><span>${clock(invite.expires)}까지</span></div>` + (phone && letter ? `<textarea class="letter" data-guide="assistant-letter" data-guide-private readonly rows="3" aria-label="커넥터 주소">${escape(letter)}</textarea>` + confirmBtn("assistant-copy", "주소 복사", "Copy") : "") + `<p>${connectorHelp[invite.kind] || "비서 앱의 사용자 지정 커넥터(MCP) 추가 화면에 주소를 붙여 넣으세요. 로그인은 없음으로 고르세요."}</p>` + hint("비서 앱이 이 주소로 들어오면 여기에 바로 연결됨으로 표시돼요. <strong>주소가 곧 열쇠</strong>이니 채팅이나 메모에 올리지 마세요.") + btn("assistant-cancel", "초대 취소");
+      else panel.innerHTML = `<div class="status"><strong>${name2} · ${invite.claimed ? "승인 대기" : phone ? "문구 준비 완료" : "문구 복사 완료"}</strong><span>${clock(invite.expires)}까지</span></div>` + (invite.claimed ? hint(name2 + " 앱이 알려 준 확인 숫자를 입력하세요. 직접 요청한 경우에만 승인하세요.") + input("assistant-proof", "확인 숫자 6자리", "", 6) + confirmBtn("assistant-approve", "승인하고 대화 열기", "ShieldCheck") : `<p>${name2} 앱의 <strong>개인 대화창</strong>에 붙여 넣고 보내세요. 비서가 요청하면 여기에 확인 숫자 입력란이 열려요.</p>` + (phone && letter ? `<textarea class="letter" data-guide="assistant-letter" data-guide-private readonly rows="4" aria-label="연결 문구">${escape(letter)}</textarea>` + confirmBtn("assistant-copy", "문구 복사", "Copy") : "") + hint("문구는 10분간 한 번만 쓸 수 있어요. HTTP 요청을 실행하고 인증 키를 안전하게 보관할 수 있는 비서가 필요해요.")) + btn("assistant-cancel", "초대 취소");
       bind("assistant-cancel", () => api("assistant-cancel"));
       const copy = panel.querySelector('[data-guide="assistant-copy"]');
       if (copy) copy.onclick = () => navigator.clipboard.writeText(letter).then(() => {
@@ -6775,7 +6853,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       return;
     }
     const pick = Object.entries(assistants).map(([id, name2]) => `<button class="pair-choice" data-guide="pick-${id}" aria-pressed="${kind === id}">${face({ code: id })}${name2}</button>`).join("");
-    panel.innerHTML = `<div class="pair-choices">${pick}</div>` + input("assistant-name", "비서 이름", nickname, 28) + (starting ? `<div class="status"><div class="waiting"><i></i>비서 연결 준비 중…</div>${stop}</div>` : online ? confirmBtn("assistant-invite", phone ? "연결 문구 만들기" : "연결 문구 복사", "Copy") : confirmBtn("assistant-start", phase === "failed" ? "다시 시도" : fixed ? "고정 연결 켜기" : "임시 연결 켜기", "Plug")) + (phase === "failed" ? hint("주소를 열지 못했어요. 인터넷과 Cloudflare 접속을 확인하세요.") : "") + (online ? hint("문구를 비서 앱에 보내고 확인 숫자를 입력하세요. 자동 답장에는 비서 앱의 예약 확인 기능이 필요해요.") : hint(fixed ? "이 PC 전용 Cloudflare 주소로 비서에게 지정한 질문만 전달해요. 앱을 다시 열고 고정 연결을 켜면 기존 승인이 복원돼요." : "Cloudflare 임시 주소로 선택한 비서에게 새 질문만 전달해요. 앱을 종료하면 연결이 끊겨요. 다시 열면 기존 비서에 새 문구로 연결하세요." + (office ? " 처음 한 번은 연결 프로그램(약 50MB)을 받아서 시간이 걸려요." : ""))) + guests.map((p, i) => `<div class="paired">${face(p, "small")}<div><strong>${escape(p.name)}</strong><small>${status(p)}</small></div>
+    panel.innerHTML = `<div class="pair-choices">${pick}</div>` + input("assistant-name", "비서 이름", nickname, 28) + (fixed ? `<div class="ways" role="group" aria-label="연결 방식">${[["text", "문구로 연결", "대화창에 붙여 넣기"], ["connector", "커넥터 주소로 연결", "앱 설정에 붙여 넣기"]].map(([id, a, b]) => `<button type="button" data-guide="way-${id}" aria-pressed="${method === id}"><strong>${a}</strong><small>${b}</small></button>`).join("")}</div>` : byConnector(kind) ? hint(assistants[kind] + "은 커넥터 주소로 연결하는 앱이에요. 커넥터 주소는 고정 연결을 등록한 PC에서 만들 수 있어요.") : "") + (starting ? `<div class="status"><div class="waiting"><i></i>비서 연결 준비 중…</div>${stop}</div>` : online ? confirmBtn("assistant-invite", (method === "connector" && fixed ? "커넥터 주소 " : "연결 문구 ") + (phone ? "만들기" : "복사"), "Copy") : confirmBtn("assistant-start", phase === "failed" ? "다시 시도" : fixed ? "고정 연결 켜기" : "임시 연결 켜기", "Plug")) + (trouble ? hint("연결이 되지 않아 계속 다시 시도하고 있어요. 인터넷 연결을 확인해 주세요.") : "") + (phase === "failed" ? hint("주소를 열지 못했어요. 인터넷과 Cloudflare 접속을 확인하세요.") : "") + (online ? hint(method === "connector" && fixed ? "비서 앱의 사용자 지정 커넥터(MCP) 설정에 주소를 한 번 넣으면 계속 이어져요. 자동 답장에는 비서 앱의 예약 확인 기능이 필요해요." : "문구를 비서 앱에 보내고 확인 숫자를 입력하세요. 자동 답장에는 비서 앱의 예약 확인 기능이 필요해요.") : hint(fixed ? "이 PC 전용 Cloudflare 주소로 비서에게 지정한 질문만 전달해요. 한 번 승인한 비서는 앱이나 PC를 다시 켜도 저절로 이어져요." : "Cloudflare 임시 주소로 선택한 비서에게 새 질문만 전달해요. 앱을 종료하면 연결이 끊겨요. 다시 열면 기존 비서에 새 문구로 연결하세요." + (office ? " 처음 한 번은 연결 프로그램(약 50MB)을 받아서 시간이 걸려요." : ""))) + guests.map((p, i) => `<div class="paired">${face(p, "small")}<div><strong>${escape(p.name)}</strong><small>${status(p)}</small></div>
       ${p.ready ? btn("visit-" + i, "대화") + (fixed ? btn("reset-" + i, "재발급") : "") : online ? btn("rejoin-" + i, "다시 연결") : ""}
       <button data-guide="unpair-${i}" class="remove" aria-label="${escape(p.name)} 등록 해제" title="등록 해제">${icon("X", 16)}</button></div>`).join("") + (online ? `<div class="status"><span><i class="lamp on"></i>${fixed ? "고정" : "임시"} 주소 사용 중</span>${stop}</div>` : "");
     const name = g("assistant-name");
@@ -6786,20 +6864,28 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       kind = id;
       for (const k2 of Object.keys(assistants)) g("pick-" + k2).setAttribute("aria-pressed", String(k2 === id));
       name.value = nickname = id === "other" ? "" : assistants[id];
-      if (!nickname) name.focus();
+      method = byConnector(id) ? "connector" : "text";
+      panelKey = "";
+      showAssistants();
+      if (!nickname) g("assistant-name").focus();
+    };
+    for (const id of ["text", "connector"]) if (g("way-" + id)) g("way-" + id).onclick = () => {
+      method = id;
+      panelKey = "";
+      showAssistants();
     };
     const invited = async (params) => {
       const text2 = await api("assistant-invite", params);
       letter = phone ? text2 : "";
       return text2;
     };
-    const inviteById = (id) => invited({ id });
+    const inviteById = (id) => invited({ id, method: fixed && byConnector(person(id).code) ? "connector" : "text" });
     bind("assistant-start", () => api("assistant-start"));
     bind("assistant-stop", async () => {
       if (!guests.some((p) => p.ready)) return api("assistant-stop");
       modal(
         "모든 비서 연결을 끌까요?",
-        hint(fixed ? "모든 비서와의 연결을 일시 중지해요. 고정 연결을 켜면 다시 이어져요. 영구 해제하려면 이름 옆 ×를 누르세요." : "대화는 남지만 아직 받지 못한 답장은 더 이상 도착하지 않아요. 다시 켜면 각 비서에게 새 문구를 보내야 해요."),
+        hint(fixed ? "모든 비서와의 연결을 일시 중지해요. 앱을 다시 열어도 꺼진 채로 있고, 고정 연결을 켜면 다시 이어져요. 영구 해제하려면 이름 옆 ×를 누르세요." : "대화는 남지만 아직 받지 못한 답장은 더 이상 도착하지 않아요. 다시 켜면 각 비서에게 새 문구를 보내야 해요."),
         confirmBtn("stop-all", "연결 끄기", "Plug"),
         async () => {
           await api("assistant-stop");
@@ -6812,7 +6898,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       const existing = guests.find((p) => p.name.toLowerCase() === nickname.trim().toLowerCase());
       if (existing) return notice("아래 등록된 비서에서 대화 또는 다시 연결을 선택하세요.");
       if (!nickname.trim()) return notice("비서 이름을 입력하세요.");
-      return invited({ kind, name: nickname.trim() });
+      return invited({ kind, name: nickname.trim(), method: fixed ? method : "text" });
     });
     guests.forEach((p, i) => {
       bind("visit-" + i, async () => {
@@ -6914,11 +7000,16 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   }
   function info() {
     const t = room();
+    const names = t.peers.map((id) => "<div>" + face(person(id), "small") + escape(person(id).name) + (t.team ? rolePick("team-role", t.team.roles[id] || "") : "") + "</div>").join("");
     modal(
-      "대화방 정보",
-      `<div class="members">${t.peers.map((id) => "<div>" + face(person(id), "small") + escape(person(id).name) + "</div>").join("")}</div>` + (t.kind === "group" && !t.observer ? input("rename", "그룹 이름", t.title) : "") + '<div class="stack">' + button("pin", t.pinned ? "상단 고정 해제" : "상단에 고정", t.pinned ? "PinOff" : "Pin", "option") + (phone ? "" : button("export", "대화 내용 저장 (.txt)", "Download", "option")) + (guide(t) ? "" : button("hide", t.hidden ? "목록에 다시 표시" : "대화 숨기기", t.hidden ? "Eye" : "EyeOff", "option")) + "</div>" + hint(guide(t) ? "박주임 도우미는 정해진 사용 질문에 PC 안에서 답해요." : "확인 표시 한 개는 보냄, 두 개는 모든 수신자의 처리 확인을 뜻해요."),
-      t.kind === "group" && !t.observer ? confirmBtn("rename-room", "이름 저장", "Check") : "",
+      t.team ? "팀 정보" : "대화방 정보",
+      `<div class="members ${t.team ? "team" : ""}">${names}</div>` + (t.team ? shareBox(t.team.share) : "") + (t.kind === "group" && !t.observer ? input("rename", t.team ? "팀 이름" : "그룹 이름", t.title) : "") + '<div class="stack">' + button("pin", t.pinned ? "상단 고정 해제" : "상단에 고정", t.pinned ? "PinOff" : "Pin", "option") + (phone ? "" : button("export", "대화 내용 저장 (.txt)", "Download", "option")) + (guide(t) ? "" : button("hide", t.hidden ? "목록에 다시 표시" : "대화 숨기기", t.hidden ? "Eye" : "EyeOff", "option")) + "</div>" + hint(guide(t) ? "박주임 도우미는 정해진 사용 질문에 PC 안에서 답해요." : "확인 표시 한 개는 보냄, 두 개는 모든 수신자의 처리 확인을 뜻해요."),
+      t.kind === "group" && !t.observer ? confirmBtn("rename-room", t.team ? "저장" : "이름 저장", "Check") : "",
       t.kind === "group" && !t.observer ? async () => {
+        if (t.team) {
+          const picks = dialog.querySelectorAll(".members select");
+          await api("team-update", { id: t.id, members: t.peers.map((id, i) => ({ id, role: picks[i].value })), share: g("team-share").checked });
+        }
         await api("rename", { id: t.id, name: g("rename").value });
         closeModal();
         await refresh();
@@ -6939,7 +7030,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   async function act(b) {
     const key = b.dataset.guide;
     if (key === "new") create2();
-    if (key === "group") create2(true);
+    if (key === "team") createTeam();
+    if (key === "team-sum") summarize();
     if (key === "start") create2();
     if (key === "save") {
       field.value = "대화 기록은 어디에 저장되나요?";
@@ -7108,7 +7200,10 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     window.talk.onChange(() => {
       clearTimeout(timer);
       timer = setTimeout(async () => {
+        const waiting = state.assistants.invite;
         await refresh();
+        const joined = waiting?.connector && !state.assistants.invite && state.people.find((p) => p.assistant && p.active && p.ready && (p.id === waiting.id || p.name === waiting.name));
+        if (joined) notice(joined.name + " 연결됐어요. 비서 앱에 “커넥터로 새 질문을 확인하고 답해 줘. 매시간 확인해 줘”라고 보내세요.");
         if (dialog.open && $2("#assistant-panel")) await showAssistants();
         else if (state.assistants.invite?.claimed) notice("비서 앱에서 요청이 왔어요. 비서 앱 연결을 열어 승인해 주세요.");
       }, 85);

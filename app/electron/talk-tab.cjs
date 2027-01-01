@@ -4,6 +4,7 @@
 // - 본체(talk/host.mjs)는 에이전트톡/desktop에서 만든 묶음이다. 탭을 처음 열 때 켠다.
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { WebContentsView, session } = require('electron');
@@ -26,6 +27,29 @@ function screenWith(findPii) {
     const types = [...new Set(findPii(text).map((f) => f.type))];
     return types.length ? `개인정보로 보이는 내용(${types.join(', ')})이 있어 외부 AI로 보내지 않았어요. 지우고 다시 보내 주세요.` : '';
   };
+}
+
+/**
+ * 이 PC에 등록된 고정 중계 (없으면 null → 임시 주소를 쓴다).
+ * 주소는 비서톡/relay.json, 장치 키는 자격 증명 관리자에 있다.
+ */
+async function savedRelay(profile, readKey) {
+  let endpoint;
+  try {
+    endpoint = JSON.parse(fs.readFileSync(path.join(profile, 'relay.json'), 'utf8')).endpoint;
+  } catch {
+    return null;
+  }
+  if (!/^https:\/\/office-talk-bridge\.[a-z0-9-]+\.workers\.dev$/.test(endpoint)) return null;
+  let key;
+  try {
+    key = await readKey();
+  } catch (err) {
+    console.error('비서톡 고정 연결 키:', err.message);
+  }
+  // 조용히 임시 주소로 바꾸면 승인해 둔 비서가 사라진 것처럼 보이므로 알린다
+  if (!/^[\w-]{43}$/.test(key || '')) throw new Error('비서 고정 연결에 쓰는 키를 읽지 못했습니다. 다시 눌러 주세요.');
+  return { endpoint, key };
 }
 
 class TalkTab {
@@ -59,12 +83,17 @@ class TalkTab {
   }
 
   async boot() {
-    const [{ openHost }, findPii] = await Promise.all([import(pathToFileURL(path.join(talkDir, 'host.mjs')).href), this.opts.findPii()]);
+    const [{ openHost }, findPii, fixed] = await Promise.all([
+      import(pathToFileURL(path.join(talkDir, 'host.mjs')).href),
+      this.opts.findPii(),
+      savedRelay(this.opts.profile, this.opts.relayKey),
+    ]);
     const host = await openHost({
       profile: this.opts.profile,
       version: this.opts.version,
       parent: this.opts.getWindow,
       screen: screenWith(findPii),
+      fixed,
       emit: () => this.changed(),
     });
     if (this.closed) {
@@ -72,7 +101,15 @@ class TalkTab {
       throw new Error('앱을 끝내는 중입니다');
     }
     this.host = host;
+    host.resume(); // 켜 둔 고정 연결을 저절로 잇는다
     return host;
+  }
+
+  /** 앱을 켤 때: 고정 중계를 등록한 PC면 탭을 열지 않아도 비서 연결을 잇는다 */
+  async autoStart() {
+    if (!fs.existsSync(path.join(this.opts.profile, 'relay.json')) || !fs.existsSync(path.join(this.opts.profile, '기록', 'talk.sqlite'))) return false;
+    await this.start();
+    return true;
   }
 
   changed() {
@@ -175,4 +212,4 @@ class TalkTab {
   }
 }
 
-module.exports = { TalkTab, talkWebFile, screenWith, BAR_HEIGHT };
+module.exports = { TalkTab, savedRelay, talkWebFile, screenWith, BAR_HEIGHT };
