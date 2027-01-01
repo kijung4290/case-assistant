@@ -36,7 +36,7 @@ try{
   assert.equal((await api('assistant-status')).invite?.connector,true,'다시 이어지면서 초대가 사라졌습니다.')
   // 앱이 동시에 두 번 들어와도 한 번만 등록된다
   const [hello]=await Promise.all([rpc(mcp,'initialize',{protocolVersion:'2025-06-18'}),rpc(mcp,'tools/list')])
-  assert.equal(hello.status,200);assert.equal(hello.body.result.protocolVersion,'2025-06-18');assert.match(hello.body.result.instructions,/check_inbox/)
+  assert.equal(hello.status,200);assert.equal(hello.body.result.protocolVersion,'2025-06-18');assert.match(hello.body.result.instructions,/check_inbox[\s\S]*비서톡 화면만/)
   assert.equal((await post(mcp,{jsonrpc:'2.0',method:'notifications/initialized'})).status,202)
   assert.deepEqual((await rpc(mcp,'tools/list')).body.result.tools.map(t=>t.name),['check_inbox','send_reply'])
   assert.equal((await fetch(mcp)).status,405)
