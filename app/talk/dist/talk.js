@@ -6266,6 +6266,12 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         { target: "@title", event: "input", text: "그룹 이름을 입력하세요. 예를 들어 ‘아이디어 회의’로 지어 보세요." },
         { target: "@create", text: "누르면 실제 그룹이 만들어져요. 한 명을 지정할 때는 @이름 뒤에 질문을 쓰세요.", until: "@created" }
       ] },
+      { title: "비서가 답하지 않을 때", keywords: ["답장", "응답", "부르기", "대화 모드"], steps: [
+        { target: "@agents", text: "에이전트 탭을 누르세요." },
+        { target: "@offline", text: "박주임 도우미를 누르세요." },
+        { target: "@message", event: "input", text: "‘비서 답장이 없어요’라고 적어 보세요. 비서 앱은 불러야 보러 와서 답해요." },
+        { target: "@send", text: "보내기를 누르면 부르는 방법을 알려 드려요. 비서가 있는 대화방에서는 입력칸 위의 ‘부르기’를 누르면 돼요.", until: "@sent" }
+      ] },
       { title: "AI 팀 만들기", keywords: ["팀", "역할", "협업", "듀엣", "닷츠"], steps: [
         { target: "@agents", text: "에이전트 탭으로 이동하세요." },
         { target: "@team", text: "팀 만들기를 누르세요." },
@@ -6283,7 +6289,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         { target: "@agents", text: "에이전트 탭으로 이동하세요." },
         { target: "@assist-list", text: "비서 앱 연결을 누르세요. 피클이나 뮤즈 외에 HTTP 요청이 가능한 다른 비서도 연결할 수 있어요." },
         { target: "@pick-muse", text: "예시로 뮤즈를 골라 보세요. 이 단계에서는 아직 외부에 연결하지 않아요." },
-        { target: "@close", text: "실제로 연결할 때는 연결을 켜고 문구를 복사해 비서에게 보내세요. 받은 숫자 6자리로 승인하면 돼요. 지금은 닫기를 눌러요." }
+        { target: "@close", text: "실제로 연결할 때는 연결을 켜고 문구를 복사해 비서에게 보내세요. 받은 숫자 6자리로 승인하면 돼요. 문구로 안 되면 ‘커넥터 주소로 연결’(MCP)을 고르세요. 지금은 닫기를 눌러요." }
       ] },
       { title: "휴대폰에서 쓰기 준비하기", pc: true, own: true, keywords: ["휴대폰", "핸드폰", "아이폰", "모바일", "QR"], steps: [
         { target: "@settings", text: "톱니바퀴를 눌러 설정을 여세요." },
@@ -6381,6 +6387,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     if (p.code === "park") return phone ? "PC에서 실행 중" : "이 PC에서 실행 중";
     if (p.assistant) {
       if (!p.ready) return state.assistants.fixed && state.assistants.phase === "starting" ? "다시 잇는 중" : "다시 연결 필요";
+      if (p.listening) return "대화 모드 · 바로 답할 수 있어요";
       if (!p.seen) return "승인됨 · 첫 확인 대기";
       return "수신함 확인 " + when(p.seen) + (p.replied ? " · 답장 수신" : "");
     }
@@ -6423,7 +6430,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     field.placeholder = guide(t) ? "박주임에게 사용법을 물어보세요" : group ? "@이름 질문으로 한 명에게 보내기" : p.name + "에게 메시지 보내기";
     $2("#privacy").innerHTML = guide(t) ? icon("LockKeyhole", 13) + "이 대화는 PC 안에서만 처리돼요" : t.peers.some((id) => person(id).code !== "api") ? icon("ShieldCheck", 14) + "AI 서비스에 전송 · 개인정보 입력 금지" : icon("Plug", 14) + "연결된 프로그램의 받은 편지함으로 전달해요";
     const replied = rows.some((m) => m.sender_id !== state.me);
-    $2("#feedback").innerHTML = (t.team && !t.busy && replied && !search ? button("team-sum", "팀 의견 정리하기", "ArrowRight", "minor") : "") + (t.busy ? `<div class="waiting"><i></i>${escape(person(t.busy).name)} 답변 중…</div>` : "") + t.errors.map((e) => `<div>${icon("TriangleAlert", 15)}${escape(person(e.agent).name)} · ${escape(e.message)}</div>`).join("");
+    const slow = t.waiting.filter((w) => !person(w.id).listening);
+    $2("#feedback").innerHTML = (slow.length ? `<div class="late"><span>${slow.map((w) => "<strong>" + escape(person(w.id).name) + "</strong>").join(", ")} · ${when(slow[0].since)}에 보낸 질문을 아직 확인하지 않았어요. 비서 앱은 불러야 보러 와요.</span>${button("call-assistants", "부르기", "ArrowRight", "btn btn-weak btn-sm")}</div>` : "") + (t.team && !t.busy && replied && !search ? button("team-sum", "팀 의견 정리하기", "ArrowRight", "minor") : "") + (t.busy ? `<div class="waiting"><i></i>${escape(person(t.busy).name)} 답변 중…</div>` : "") + t.errors.map((e) => `<div>${icon("TriangleAlert", 15)}${escape(person(e.agent).name)} · ${escape(e.message)}</div>`).join("");
     g("send").innerHTML = icon(t.busy ? "StopCircle" : "SendHorizontal", 22);
     g("send").title = t.busy ? "답변 중단" : "보내기";
     g("send").setAttribute("aria-label", g("send").title);
@@ -6636,7 +6644,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     const selected = [];
     modal(
       group ? "그룹 만들기" : "새 대화",
-      hint("한 명을 고르면 1:1 대화가 열려요. 여러 명을 고르면 그룹을 만들 수 있어요.") + '<div class="choices">' + available.map((p) => `<button class="line" data-guide="choose" data-pick="${p.id}" aria-pressed="false">${face(p)}<span class="detail"><strong>${escape(p.name)}</strong><small>${status(p)}</small></span><b></b></button>`).join("") + '</div><div id="group-title" hidden>' + input("title", "그룹 이름") + "</div>",
+      hint("한 명을 고르면 1:1 대화가 열려요. 여러 명을 고르면 그룹을 만들 수 있어요. PC의 AI는 바로 답하고, 비서 앱은 불러야 보러 와서 답해요.") + '<div class="choices">' + available.map((p) => `<button class="line" data-guide="choose" data-pick="${p.id}" aria-pressed="false">${face(p)}<span class="detail"><strong>${escape(p.name)}</strong><small>${status(p)}</small></span><b></b></button>`).join("") + '</div><div id="group-title" hidden>' + input("title", "그룹 이름") + "</div>",
       confirmBtn("create", "대화 열기", "ArrowRight"),
       async () => {
         if (!selected.length) return notice("대화할 에이전트를 골라 주세요.");
@@ -6723,6 +6731,16 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     fit();
     field.focus();
   }
+  var callOnce = "비서톡에서 새 질문을 확인하고 바로 답장해 줘.";
+  var callTalk = "지금부터 10분 동안 비서톡 대화 모드로 있어 줘. 새 질문 확인(check_inbox 또는 GET /inbox)을 25초 기다리기로 계속 반복하고, 질문이 오면 바로 답장한 뒤 다시 기다려 줘. 10분이 지나거나 내가 그만하라고 하면 멈춰 줘.";
+  function callAssistants() {
+    const t = room(), names = t.peers.map(person).filter((p) => p.active && p.assistant).map((p) => p.name);
+    modal("비서 부르기", `<div class="ensemble">${t.peers.map(person).filter((p) => p.assistant).map((p) => face(p)).join("")}</div>
+    <p>${escape(names.join(", "))} 앱의 대화창에 아래 문구를 하나씩 붙여 넣으세요.</p>
+    <div class="callbox"><strong>대화 모드 (10분)</strong><p>새 글이 오면 바로 답해요. 여러 비서와 이야기할 때 쓰세요. 비서 앱의 사용량이 들어요.</p>${button("copy-call-talk", "대화 모드 문구 복사", "Copy", "btn btn-primary btn-sm")}</div>
+    <div class="callbox"><strong>한 번만 확인</strong><p>지금 밀린 질문에만 답해요.</p>${button("copy-call-once", "한 번 확인 문구 복사", "Copy", "btn btn-secondary btn-sm")}</div>` + hint("비서 앱이 예약 확인을 지원하면 주기를 정해 둘 수도 있어요. PC의 Codex, Claude Code 등은 부르지 않아도 바로 답해요."));
+    for (const [key, text2] of [["copy-call-talk", callTalk], ["copy-call-once", callOnce]]) g(key).onclick = () => navigator.clipboard.writeText(text2).then(() => notice("복사했어요. 비서 앱 대화창에 붙여 넣으세요."), () => notice("복사하지 못했어요. 비서 앱에 “" + text2 + "”라고 보내세요."));
+  }
   var updateState;
   function updateStatus(value) {
     const { phase, version, latest, percent } = value;
@@ -6776,6 +6794,11 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   var panelKey = "";
   var expiration;
   var letter = "";
+  async function invited(params) {
+    const text2 = await api("assistant-invite", params);
+    letter = phone ? text2 : "";
+    return text2;
+  }
   function assistantPanel() {
     kind = "pickle";
     nickname = assistants[kind];
@@ -6825,8 +6848,13 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       }, Math.max(300, remaining + 200));
       const name2 = escape(invite.name);
       if (invite.connector) panel.innerHTML = `<div class="status"><strong>${name2} · 주소 ${phone ? "준비" : "복사"} 완료</strong><span>${clock(invite.expires)}까지</span></div>` + (phone && letter ? `<textarea class="letter" data-guide="assistant-letter" data-guide-private readonly rows="3" aria-label="커넥터 주소">${escape(letter)}</textarea>` + confirmBtn("assistant-copy", "주소 복사", "Copy") : "") + `<p>${connectorHelp[invite.kind] || "비서 앱의 사용자 지정 커넥터(MCP) 추가 화면에 주소를 붙여 넣으세요. 로그인은 없음으로 고르세요."}</p>` + (invite.knock ? '<p class="alert">비서 앱이 접속했지만 키가 달랐어요. 아래 ‘키만 복사’로 API 키 칸을 다시 채워 보고, 안 되면 초대를 취소하고 새로 만드세요.</p>' : "") + `<div class="keyrow"><span>API 키 칸이 따로 있으면 주소는 <strong>/mcp</strong>까지만 넣으세요.</span>${btn("assistant-key", "키만 복사")}</div>` + hint("비서 앱이 이 주소로 들어오면 여기에 바로 연결됨으로 표시돼요. <strong>주소가 곧 열쇠</strong>이니 채팅이나 메모에 올리지 마세요.") + btn("assistant-cancel", "초대 취소");
-      else panel.innerHTML = `<div class="status"><strong>${name2} · ${invite.claimed ? "승인 대기" : phone ? "문구 준비 완료" : "문구 복사 완료"}</strong><span>${clock(invite.expires)}까지</span></div>` + (invite.claimed ? hint(name2 + " 앱이 알려 준 확인 숫자를 입력하세요. 직접 요청한 경우에만 승인하세요.") + input("assistant-proof", "확인 숫자 6자리", "", 6) + confirmBtn("assistant-approve", "승인하고 대화 열기", "ShieldCheck") : `<p>${name2} 앱의 <strong>개인 대화창</strong>에 붙여 넣고 보내세요. 비서가 요청하면 여기에 확인 숫자 입력란이 열려요.</p>` + (phone && letter ? `<textarea class="letter" data-guide="assistant-letter" data-guide-private readonly rows="4" aria-label="연결 문구">${escape(letter)}</textarea>` + confirmBtn("assistant-copy", "문구 복사", "Copy") : "") + hint("문구는 10분간 한 번만 쓸 수 있어요. HTTP 요청을 실행하고 인증 키를 안전하게 보관할 수 있는 비서가 필요해요.")) + btn("assistant-cancel", "초대 취소");
+      else panel.innerHTML = `<div class="status"><strong>${name2} · ${invite.claimed ? "승인 대기" : phone ? "문구 준비 완료" : "문구 복사 완료"}</strong><span>${clock(invite.expires)}까지</span></div>` + (invite.claimed ? hint(name2 + " 앱이 알려 준 확인 숫자를 입력하세요. 직접 요청한 경우에만 승인하세요.") + input("assistant-proof", "확인 숫자 6자리", "", 6) + confirmBtn("assistant-approve", "승인하고 대화 열기", "ShieldCheck") : `<p>${name2} 앱의 <strong>개인 대화창</strong>에 붙여 넣고 보내세요. 비서가 요청하면 여기에 확인 숫자 입력란이 열려요.</p>` + (phone && letter ? `<textarea class="letter" data-guide="assistant-letter" data-guide-private readonly rows="4" aria-label="연결 문구">${escape(letter)}</textarea>` + confirmBtn("assistant-copy", "문구 복사", "Copy") : "") + hint("문구는 10분간 한 번만 쓸 수 있어요. HTTP 요청을 실행하고 인증 키를 안전하게 보관할 수 있는 비서가 필요해요.") + (fixed ? `<div class="keyrow"><span><strong>문구로 안 되나요?</strong> 비서가 403 오류가 난다고 하거나 숫자를 알려 주지 못하면 커넥터 주소(MCP)로 연결하세요.</span>${btn("assistant-switch", "커넥터로 바꾸기")}</div>` : hint("문구로 안 되는 비서는 커넥터 주소(MCP)가 필요해요. 커넥터 주소는 고정 연결을 등록한 PC에서 만들 수 있어요."))) + btn("assistant-cancel", "초대 취소");
       bind("assistant-cancel", () => api("assistant-cancel"));
+      bind("assistant-switch", async () => {
+        const { id, kind: code, name: who } = invite;
+        await api("assistant-cancel");
+        await invited({ ...id ? { id } : { kind: code, name: who }, method: "connector" });
+      });
       const only = panel.querySelector('[data-guide="assistant-key"]');
       if (only) only.onclick = async () => {
         if (phone && !letter) return notice("키를 다시 보여 줄 수 없어요. 초대를 취소하고 새로 만드세요.");
@@ -6859,7 +6887,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       return;
     }
     const pick = Object.entries(assistants).map(([id, name2]) => `<button class="pair-choice" data-guide="pick-${id}" aria-pressed="${kind === id}">${face({ code: id })}${name2}</button>`).join("");
-    panel.innerHTML = `<div class="pair-choices">${pick}</div>` + input("assistant-name", "비서 이름", nickname, 28) + (fixed ? `<div class="ways" role="group" aria-label="연결 방식">${[["text", "문구로 연결", "대화창에 붙여 넣기"], ["connector", "커넥터 주소로 연결", "앱 설정에 붙여 넣기"]].map(([id, a, b]) => `<button type="button" data-guide="way-${id}" aria-pressed="${method === id}"><strong>${a}</strong><small>${b}</small></button>`).join("")}</div>` : byConnector(kind) ? hint(assistants[kind] + "은 커넥터 주소로 연결하는 앱이에요. 커넥터 주소는 고정 연결을 등록한 PC에서 만들 수 있어요.") : "") + (starting ? `<div class="status"><div class="waiting"><i></i>비서 연결 준비 중…</div>${stop}</div>` : online ? confirmBtn("assistant-invite", (method === "connector" && fixed ? "커넥터 주소 " : "연결 문구 ") + (phone ? "만들기" : "복사"), "Copy") : confirmBtn("assistant-start", phase === "failed" ? "다시 시도" : fixed ? "고정 연결 켜기" : "임시 연결 켜기", "Plug")) + (trouble ? hint("연결이 되지 않아 계속 다시 시도하고 있어요. 인터넷 연결을 확인해 주세요.") : "") + (phase === "failed" ? hint("주소를 열지 못했어요. 인터넷과 Cloudflare 접속을 확인하세요.") : "") + (online ? hint(method === "connector" && fixed ? "비서 앱의 사용자 지정 커넥터(MCP) 설정에 주소를 한 번 넣으면 계속 이어져요. 자동 답장에는 비서 앱의 예약 확인 기능이 필요해요." : "문구를 비서 앱에 보내고 확인 숫자를 입력하세요. 자동 답장에는 비서 앱의 예약 확인 기능이 필요해요.") : hint(fixed ? "이 PC 전용 Cloudflare 주소로 비서에게 지정한 질문만 전달해요. 한 번 승인한 비서는 앱이나 PC를 다시 켜도 저절로 이어져요." : "Cloudflare 임시 주소로 선택한 비서에게 새 질문만 전달해요. 앱을 종료하면 연결이 끊겨요. 다시 열면 기존 비서에 새 문구로 연결하세요." + (office ? " 처음 한 번은 연결 프로그램(약 50MB)을 받아서 시간이 걸려요." : ""))) + guests.map((p, i) => `<div class="paired">${face(p, "small")}<div><strong>${escape(p.name)}</strong><small>${status(p)}</small></div>
+    panel.innerHTML = `<div class="pair-choices">${pick}</div>` + input("assistant-name", "비서 이름", nickname, 28) + (fixed ? `<div class="ways" role="group" aria-label="연결 방식">${[["text", "문구로 연결", "대화창에 붙여 넣기"], ["connector", "커넥터 주소로 연결", "앱 설정에 붙여 넣기"]].map(([id, a, b]) => `<button type="button" data-guide="way-${id}" aria-pressed="${method === id}"><strong>${a}</strong><small>${b}</small></button>`).join("")}</div>` : byConnector(kind) ? hint(assistants[kind] + "은 커넥터 주소로 연결하는 앱이에요. 커넥터 주소는 고정 연결을 등록한 PC에서 만들 수 있어요.") : "") + (starting ? `<div class="status"><div class="waiting"><i></i>비서 연결 준비 중…</div>${stop}</div>` : online ? confirmBtn("assistant-invite", (method === "connector" && fixed ? "커넥터 주소 " : "연결 문구 ") + (phone ? "만들기" : "복사"), "Copy") : confirmBtn("assistant-start", phase === "failed" ? "다시 시도" : fixed ? "고정 연결 켜기" : "임시 연결 켜기", "Plug")) + (trouble ? hint("연결이 되지 않아 계속 다시 시도하고 있어요. 인터넷 연결을 확인해 주세요.") : "") + (phase === "failed" ? hint("주소를 열지 못했어요. 인터넷과 Cloudflare 접속을 확인하세요.") : "") + (online ? hint(method === "connector" && fixed ? "비서 앱의 사용자 지정 커넥터(MCP) 설정에 주소를 한 번 넣으면 계속 이어져요. 자동 답장에는 비서 앱의 예약 확인 기능이 필요해요." : "문구를 비서 앱에 보내고 확인 숫자를 입력하세요. " + (fixed ? "<strong>문구로 안 되면 ‘커넥터 주소로 연결’(MCP)을 쓰세요.</strong> " : "") + "자동 답장에는 비서 앱의 예약 확인 기능이 필요해요.") : hint(fixed ? "이 PC 전용 Cloudflare 주소로 비서에게 지정한 질문만 전달해요. 한 번 승인한 비서는 앱이나 PC를 다시 켜도 저절로 이어져요." : "Cloudflare 임시 주소로 선택한 비서에게 새 질문만 전달해요. 앱을 종료하면 연결이 끊겨요. 다시 열면 기존 비서에 새 문구로 연결하세요." + (office ? " 처음 한 번은 연결 프로그램(약 50MB)을 받아서 시간이 걸려요." : ""))) + guests.map((p, i) => `<div class="paired">${face(p, "small")}<div><strong>${escape(p.name)}</strong><small>${status(p)}</small></div>
       ${p.ready ? btn("visit-" + i, "대화") + (fixed ? btn("reset-" + i, "재발급") : "") : online ? btn("rejoin-" + i, "다시 연결") : ""}
       <button data-guide="unpair-${i}" class="remove" aria-label="${escape(p.name)} 등록 해제" title="등록 해제">${icon("X", 16)}</button></div>`).join("") + (online ? `<div class="status"><span><i class="lamp on"></i>${fixed ? "고정" : "임시"} 주소 사용 중</span>${stop}</div>` : "");
     const name = g("assistant-name");
@@ -6879,11 +6907,6 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       method = id;
       panelKey = "";
       showAssistants();
-    };
-    const invited = async (params) => {
-      const text2 = await api("assistant-invite", params);
-      letter = phone ? text2 : "";
-      return text2;
     };
     const inviteById = (id) => invited({ id, method: fixed && byConnector(person(id).code) ? "connector" : "text" });
     bind("assistant-start", () => api("assistant-start"));
@@ -7037,6 +7060,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     const key = b.dataset.guide;
     if (key === "new") create2();
     if (key === "team") createTeam();
+    if (key === "call-assistants") callAssistants();
     if (key === "team-sum") summarize();
     if (key === "start") create2();
     if (key === "save") {

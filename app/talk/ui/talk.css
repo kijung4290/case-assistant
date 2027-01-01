@@ -298,6 +298,10 @@ body.offline::after{content:'PC와 다시 연결하는 중…';position:fixed;z-
 @media(max-width:480px){.pair-choices{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .keyrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border-radius:14px;background:var(--surface-sub);font-size:13.5px;line-height:1.5}
 .keyrow button{flex-shrink:0}
+#feedback .late{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 13px;margin-bottom:6px;border-radius:14px;background:var(--clay-yellow-soft,var(--surface-sub));color:var(--ink-primary);line-height:1.5}
+#feedback .late button{flex-shrink:0}
+.callbox{display:grid;gap:7px;justify-items:start;padding:13px 15px;border-radius:16px;background:var(--surface-sub)}
+.callbox p{color:var(--ink-secondary);font-size:14px}
 
 /* 비서실 휴대폰 화면의 탭 */
 .office-tabs{position:fixed;z-index:9;inset:0 0 auto 0;height:calc(48px + env(safe-area-inset-top));padding:calc(6px + env(safe-area-inset-top)) 12px 4px;display:flex;gap:6px;background:var(--bg-canvas)}
