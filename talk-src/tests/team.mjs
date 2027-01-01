@@ -95,7 +95,28 @@ try{
   await assert.rejects(api('team-update',{id:team,members:members.slice(1),share:true}))
   console.log('통과 · 팀 역할, 앞선 답 공유, 한 명에게 한 말 숨김, 공유 끄기')
 
+  // 뮤즈처럼 주소와 Bearer 키를 따로 쓰는 비서가 앱이 다시 켜져도 두 방의 미답변을 모두 받는다.
+  const museUrl=await api('assistant-invite',{kind:'muse',name:'뮤즈',method:'connector'})
+  const museCall=async(name,args={})=>{
+    const r=await post(url+'/mcp',{jsonrpc:'2.0',id:5,method:'tools/call',params:{name,arguments:args}},{authorization:'Bearer '+museUrl.split('/').pop()})
+    assert.equal(r.status,200)
+    assert.equal(r.body.result.isError,false)
+    return r.body.result.content[0].text
+  }
+  assert.equal(await museCall('check_inbox'),'새 질문이 없습니다.')
+  const muse=(await api('state')).people.find(p=>p.code==='muse')
+  const direct=await api('start',{members:[muse.id]}),group=await api('start',{members:[muse.id,pickle],title:'재시작 검사'})
+  await api('send',{id:group,text:'재시작 전 질문',target:muse.id,approved:[muse.id]})
   talk.close();talk=await open();talk.resume();await online()
+  const back=(await api('state')).people.find(p=>p.id===muse.id)
+  assert(back.ready&&back.seen&&!back.listening,'수신함 확인 시각을 잃었거나 대화 모드가 잘못 복원됐습니다.')
+  await api('send',{id:direct,text:'재시작 후 질문',approved:[muse.id]})
+  const missedItems=JSON.parse(await museCall('check_inbox')).items
+  assert.deepEqual(missedItems.map(m=>[m.room,m.chat,m.text]),[['단체방',group,'재시작 전 질문'],['1:1 방',direct,'재시작 후 질문']])
+  for(const item of missedItems)await museCall('send_reply',{id:item.id,text:'확인 완료'})
+  assert.equal(await museCall('check_inbox'),'새 질문이 없습니다.')
+  for(const id of [direct,group])assert.equal((await api('history',{id})).items.at(-1).sender_id,muse.id)
+  console.log('통과 · 기존 뮤즈 키로 재시작 전 단체방과 재시작 후 1:1 질문 처리')
   assert.equal((await tool(mcp,'check_inbox')).items.length,1)
   assert.equal((await api('state')).rooms.find(r=>r.id===team).team.roles[duet],'정리하기')
   await api('assistant-revoke',{id:duet});assert.equal((await rpc(mcp,'ping',{})).status,404)

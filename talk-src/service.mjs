@@ -1,6 +1,7 @@
 import worker from './engine/src/index.ts'
 import { assistantGateway } from './assistant-gateway.mjs'
 import { mintToken, secret } from './engine/src/security.ts'
+import { recordInboxCheck } from './engine/src/receiving.ts'
 import { SQLiteDatabase } from './engine/server/sqlite.mjs'
 import { catalog, answerGuide, discover, runAgent } from './runners.mjs'
 import { join } from 'node:path'
@@ -94,7 +95,15 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
   // 한 명에게만 보낸 질문과 그 답은 다른 팀원에게 보여 주지 않는다.
   const visible=(m,who)=>(!m.target||m.target===who)&&(!m.original_target||m.original_target===who)
   const guests=new Map(sql.prepare('SELECT principal,kind FROM talk_assistants').all().map(p=>[p.principal,p.kind]))
-  const saved=()=>sql.prepare('SELECT principal AS id,hash FROM talk_devices WHERE endpoint=?').all(gatewayOptions.fixed.endpoint).filter(p=>guests.has(p.id)&&active(p.id))
+  // 재부팅 뒤에도 마지막 실제 확인과 답장 시각을 표시한다. 대화 모드 대기는 복원하지 않는다.
+  const saved=()=>sql.prepare(`SELECT d.principal AS id,d.hash,r.last_checked_at,
+    (SELECT m.created_at FROM messages m WHERE m.sender_id=d.principal AND m.seq>a.since AND m.reply_to IS NOT NULL ORDER BY m.seq DESC LIMIT 1) AS last_reply
+    FROM talk_devices d JOIN talk_assistants a ON a.principal=d.principal
+    LEFT JOIN agent_receiving_activity r ON r.principal_id=d.principal WHERE d.endpoint=?`)
+    .all(gatewayOptions.fixed.endpoint).filter(p=>guests.has(p.id)&&active(p.id))
+    .map(p=>({id:p.id,hash:p.hash,seen:Date.parse(p.last_checked_at)||null,replied:Date.parse(p.last_reply)||null}))
+  // 고정 주소를 옮기면 승인해 둔 비서의 키도 새 주소에서 그대로 쓴다. 비서 앱에는 바뀐 주소만 알려 주면 된다.
+  if(gatewayOptions.fixed?.previous)sql.prepare('UPDATE talk_devices SET endpoint=? WHERE endpoint=?').run(gatewayOptions.fixed.endpoint,gatewayOptions.fixed.previous)
   if(gatewayOptions.fixed)for(const {id} of saved())await login(id)
   // 고정 연결을 켜 두었으면 앱을 다시 열 때 저절로 잇는다. 끄면 꺼진 채로 둔다.
   const keepOn=on=>{if(gatewayOptions.fixed)sql.prepare('INSERT OR REPLACE INTO talk_settings VALUES(?,?)').run('assistants',on?'on':'off')}
@@ -103,7 +112,11 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
   const existsName=name=>sql.prepare('SELECT 1 FROM principals WHERE active=1 AND lower(name)=lower(?)').get(name.trim())
   const gateway=assistantGateway({
     folder,changed:()=>{if(!closed)changed()},...gatewayOptions,saved,
-    forget:id=>sql.prepare('DELETE FROM talk_devices WHERE principal=?').run(id),
+    checked:id=>recordInboxCheck(env,id),
+    forget:id=>{
+      sql.prepare('DELETE FROM talk_devices WHERE principal=?').run(id)
+      sql.prepare('DELETE FROM agent_receiving_activity WHERE principal_id=?').run(id)
+    },
     remember:(id,hash)=>sql.prepare('INSERT OR REPLACE INTO talk_devices VALUES(?,?,?)').run(id,hash,gatewayOptions.fixed.endpoint),
     provision:async ({id,kind,name})=>{
       if(!id){

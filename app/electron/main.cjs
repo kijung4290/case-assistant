@@ -2100,7 +2100,7 @@ app.whenReady().then(async () => {
   createWindow({ hidden: quietStart });
   applyVoiceHotkey();
   if (quietStart) deskPet.show();
-  setTimeout(() => talkTab.autoStart().catch((err) => console.error('비서톡 자동 연결:', err.message)), 3000);
+  talkTab.scheduleAutoStart();
   applyRemote().then((r) => { if (!r.ok && r.text) console.error('휴대폰 웹 화면:', r.text); });
   // Tailscale이 앱보다 늦게 켜지거나 주소가 바뀌면 30초마다 확인해 다시 연다
   setInterval(() => {

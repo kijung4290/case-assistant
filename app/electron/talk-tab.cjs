@@ -31,15 +31,17 @@ function screenWith(findPii) {
 
 /**
  * 이 PC에 등록된 고정 중계 (없으면 null → 임시 주소를 쓴다).
- * 주소는 비서톡/relay.json, 장치 키는 자격 증명 관리자에 있다.
+ * 주소는 비서톡/relay.json에 있다. Tailscale 주소는 키가 필요 없고, Cloudflare 중계의 장치 키는 자격 증명 관리자에 있다.
  */
 async function savedRelay(profile, readKey) {
-  let endpoint;
+  let endpoint, previous;
   try {
-    endpoint = JSON.parse(fs.readFileSync(path.join(profile, 'relay.json'), 'utf8')).endpoint;
-  } catch {
+    ({ endpoint, previous } = JSON.parse(fs.readFileSync(path.join(profile, 'relay.json'), 'utf8')));
+  } catch (err) {
+    if (err.code && err.code !== 'ENOENT') throw new Error('비서톡 고정 연결 설정을 읽지 못했습니다.');
     return null;
   }
+  if (/^https:\/\/(?:[a-z0-9-]+\.)+ts\.net:10000$/.test(endpoint)) return { endpoint, ...(typeof previous === 'string' && { previous }) };
   if (!/^https:\/\/office-talk-bridge\.[a-z0-9-]+\.workers\.dev$/.test(endpoint)) return null;
   let key;
   try {
@@ -59,6 +61,7 @@ class TalkTab {
     this.host = null;
     this.view = null;
     this.starting = null;
+    this.autoTimer = null;
     this.active = false;
     this.phase = 'idle';
     this.message = '';
@@ -84,7 +87,7 @@ class TalkTab {
 
   async boot() {
     const [{ openHost }, findPii, fixed] = await Promise.all([
-      import(pathToFileURL(path.join(talkDir, 'host.mjs')).href),
+      this.opts.load ? this.opts.load() : import(pathToFileURL(path.join(talkDir, 'host.mjs')).href),
       this.opts.findPii(),
       savedRelay(this.opts.profile, this.opts.relayKey),
     ]);
@@ -100,16 +103,36 @@ class TalkTab {
       host.close();
       throw new Error('앱을 끝내는 중입니다');
     }
+    try {
+      host.resume(); // 켜 둔 고정 연결만 잇는다
+    } catch (err) {
+      host.close();
+      throw err;
+    }
+    clearTimeout(this.autoTimer);
+    this.autoTimer = null;
     this.host = host;
-    host.resume(); // 켜 둔 고정 연결을 저절로 잇는다
     return host;
   }
 
-  /** 앱을 켤 때: 고정 중계를 등록한 PC면 탭을 열지 않아도 비서 연결을 잇는다 */
-  async autoStart() {
-    if (!fs.existsSync(path.join(this.opts.profile, 'relay.json')) || !fs.existsSync(path.join(this.opts.profile, '기록', 'talk.sqlite'))) return false;
-    await this.start();
-    return true;
+  /** 로그인 직후 자격 증명 관리자가 늦게 준비돼도 탭을 열 필요 없이 다시 시도한다. */
+  scheduleAutoStart(delay = 3000) {
+    if (this.closed || this.host || this.autoTimer) return;
+    this.autoTimer = setTimeout(async () => {
+      this.autoTimer = null;
+      if (this.closed || this.host) return;
+      try {
+        // 등록 전이면 끝내고, 파일이 잠시 잠겨 있으면 다음 시도 때 다시 확인한다.
+        for (const file of ['relay.json', path.join('기록', 'talk.sqlite')]) {
+          if (!fs.statSync(path.join(this.opts.profile, file), { throwIfNoEntry: false })?.isFile()) return;
+        }
+        await this.start();
+      } catch (err) {
+        if (this.closed) return;
+        console.error('비서톡 자동 연결:', err.message);
+        this.scheduleAutoStart(Math.min(60000, delay * 2));
+      }
+    }, delay);
   }
 
   changed() {
@@ -206,6 +229,7 @@ class TalkTab {
 
   close() {
     this.closed = true;
+    clearTimeout(this.autoTimer);
     clearTimeout(this.countTimer);
     if (this.host) this.host.close();
     this.host = null;

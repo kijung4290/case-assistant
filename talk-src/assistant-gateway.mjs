@@ -16,7 +16,7 @@ const kinds=['pickle','muse','duet','dots','other']
 const labels={pickle:'피클',muse:'뮤즈',duet:'클로드 듀엣',dots:'닷츠',other:'비서'}
 const guide=`# 비서톡 비서 연결
 이 페이지의 주소에서 마지막 /guide를 뺀 HTTPS 주소가 BASE입니다. 이 주소만 사용하세요.
-1. 사용자가 개인 대화에서 준 일회용 코드를 JSON {"code":"코드"}로 POST BASE/join 하세요. Content-Type: application/json. 다른 곳에 공개하지 마세요. 모든 요청에 User-Agent 머리글(예: Mozilla/5.0)을 넣으세요. 비어 있거나 Python-urllib이면 Cloudflare가 403(error code: 1010)으로 막습니다.
+1. 사용자가 개인 대화에서 준 일회용 코드를 JSON {"code":"코드"}로 POST BASE/join 하세요. Content-Type: application/json. 다른 곳에 공개하지 마세요. 모든 요청에 User-Agent 머리글(예: Mozilla/5.0)을 넣으세요. 비어 있거나 Python-urllib이면 중간에서 403으로 막힐 수 있습니다.
 2. 성공하면 token은 대화에 출력하지 말고 안전한 비밀 저장소에만 보관하세요. verify 여섯 자리만 사용자에게 알려 비서톡의 '비서 앱 연결'에 입력하도록 하세요. 승인 전에는 연결 완료라고 하지 마세요.
 3. 이후 모든 요청은 Authorization: Bearer <token> 헤더를 사용하세요. URL에 토큰을 넣지 마세요. GET BASE/inbox 에서 202면 승인 대기, 401이면 연결 해제입니다. 200이면 연결되었고 items가 새 질문입니다. items가 비면 메시지를 보내지 마세요.
 4. 각 항목의 text를 사용자 질문으로 읽고, POST BASE/reply 로 JSON {"id":"해당 id","text":"한국어 답변"}을 보내세요. 한 답변은 UTF-8 16KB 이내입니다. 성공 시 자동 처리 완료되며 id당 한 번만 기록됩니다. 1:1 방과 단체방(room) 질문이 섞여 옵니다. 할 수 없는 일도 건너뛰지 말고 할 수 없다고 답하고, 응답의 left가 0이 될 때까지 남은 질문에 답하세요. 전송 실패 시 같은 id와 답변으로 재시도하세요. 사용자는 비서톡 화면만 봅니다. 범위를 되묻거나 허락이 필요하거나 오래 걸리면 이 앱의 대화창에서만 묻지 말고 되물을 내용을 답장으로 보내세요. 사용자의 대답은 새 질문으로 도착합니다.
@@ -36,9 +36,10 @@ const reasons={
   503:'PC의 연결이 준비되지 않았습니다. 잠시 뒤 다시 시도하세요.'
 }
 const connectorReason='커넥터 키가 맞지 않습니다. MCP 경로는 정상입니다. 키가 취소됐거나 30분 안에 등록하지 않았거나, 키 대신 대체 문자열이 들어갔을 수 있습니다. 주소는 /mcp 로 두고 키 32자리를 Authorization: Bearer 머리글로 보내 보세요. 그래도 안 되면 사용자에게 새 커넥터 주소를 요청하세요.'
+const keyShape='커넥터 키의 모양이 맞지 않습니다. 키는 32자리입니다. 키 대신 대체 문자열이 들어갔을 수 있으니, 주소는 /mcp 로 두고 키를 Authorization: Bearer 머리글로 보내세요.'
 const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type','Access-Control-Max-Age':'600'}
 
-export function assistantGateway({folder,changed,provision,deliver,inbox,tunnel=startQuickTunnel,binary,clock=Date.now,pingEndpoint=fetch,delay=n=>Math.min(60000,1000*2**n),fixed,saved,remember,forget}){
+export function assistantGateway({folder,changed,provision,deliver,inbox,checked,tunnel=startQuickTunnel,binary,clock=Date.now,pingEndpoint=fetch,delay=n=>Math.min(60000,1000*2**n),fixed,saved,remember,forget}){
   let attempts=0
   let joining=null
   let handle,server,tunnelProcess,base='',phase='off',pending=null,generation=0,timeout,retry
@@ -51,8 +52,12 @@ export function assistantGateway({folder,changed,provision,deliver,inbox,tunnel=
     agent.seen=clock();emit()
     try{
       for(;;){
+        if(own!==generation||res.destroyed||live.get(who)!==agent)return []
         const items=inbox(who)
-        if(items.length||Date.now()>=end||own!==generation||res.destroyed||live.get(who)!==agent)return items
+        if(items.length||Date.now()>=end){
+          if(fixed)void checked?.(who)
+          return items
+        }
         await new Promise(resolve=>{
           const done=()=>{clearTimeout(timer);waiters.delete(done);res.off('close',done);resolve()}
           const timer=setTimeout(done,end-Date.now())
@@ -61,7 +66,7 @@ export function assistantGateway({folder,changed,provision,deliver,inbox,tunnel=
       }
     }finally{if(talking)agent.talked=Date.now();agent.seen=clock();emit()}
   }
-  let minute=0,count=0
+  let minute=0,count={known:0,unknown:0}
   const emit=()=>{if(phase!=='closed')changed()}
   const update=(step,address='')=>{phase=step;base=address;emit()}
   const find=id=>live.get(id)
@@ -71,7 +76,7 @@ export function assistantGateway({folder,changed,provision,deliver,inbox,tunnel=
   function status(){
     expire()
     const invite=pending?{id:pending.id,kind:pending.kind,name:pending.name,expires:pending.expires,claimed:!!pending.proof,connector:!!pending.connector,knock:!!pending.knock}:null
-    return {phase,invite,fixed:!!fixed,trouble:phase==='starting'&&attempts>=3,connected:[...live].map(([id,p])=>({id,seen:p.seen,replied:p.replied}))}
+    return {phase,invite,fixed:!!fixed,via:fixed?.via||'cloudflare',trouble:phase==='starting'&&attempts>=3,connected:[...live].map(([id,p])=>({id,seen:p.seen,replied:p.replied}))}
   }
   function invite({kind,name,id,method}){
     expire()
@@ -129,15 +134,21 @@ export function assistantGateway({folder,changed,provision,deliver,inbox,tunnel=
     const fail=code=>send(code,{error:code,message:reasons[code]})
     try{
       const now=Math.floor(clock()/60000)
-      if(now!==minute){minute=now;count=0}
-      if(++count>180)return fail(429)
+      if(now!==minute){minute=now;count={known:0,unknown:0}}
       // 승인은 일회용 코드와 Bearer 키로만 한다. 쿠키를 쓰지 않으므로 Origin·쿠키·물음표가 붙은 요청을 막을 이유가 없다.
       const route=req.url.split('?')[0].replace(/(.)\/+$/,'$1')
       const path=(req.method==='HEAD'?'GET':req.method)+' '+route
+      const connector=/^POST \/mcp(?:\/([a-zA-Z0-9_-]{32}))?$/.exec(path)
+      const key=connector?.[1]||/^Bearer ([a-zA-Z0-9_-]{32})$/.exec(req.headers.authorization||'')?.[1]
+      const hash=key&&digest(key)
+      // 공개 주소를 훑는 요청이 몰려도 연결된 비서는 막히지 않게 따로 센다.
+      if(++count[hash&&[...live.values()].some(p=>p.hash===hash)?'known':'unknown']>180)return fail(429)
       if(req.method==='OPTIONS'){res.writeHead(204,headers);return res.end()}
       if(path==='GET /health')return send(200,{service:'agent-talk'})
       if(path==='GET /guide'||path==='GET /')return send(200,guide)
-      const connector=/^POST \/mcp(?:\/([a-zA-Z0-9_-]{32}))?$/.exec(path)
+      if(route.startsWith('/mcp/')&&!/^\/mcp\/[\w-]{32}$/.test(route))return send(404,{error:404,message:keyShape})
+      // 커넥터는 GET으로 알림 통로를 열어 보려 한다. 405로 답해야 없다는 뜻으로 알아듣고 POST만 쓴다.
+      if(!connector&&/^\/mcp(?:\/|$)/.test(route)){res.writeHead(405,{...headers,Allow:'POST'});return res.end()}
       if(!connector&&!['POST /join','GET /inbox','POST /reply'].includes(path))return fail(404)
       if(phase!=='online')return fail(503)
       let data={}
@@ -153,15 +164,13 @@ export function assistantGateway({folder,changed,provision,deliver,inbox,tunnel=
       expire()
       if(path==='POST /join'){
         if(!pending||pending.auth||typeof data.code!=='string'||pending.hash!==digest(data.code))return fail(401)
-        const key=token()
+        const fresh=token()
         pending.proof=String(randomInt(100000,1000000))
-        pending.auth=digest(key)
+        pending.auth=digest(fresh)
         emit()
-        return send(200,{verify:pending.proof,token:key,status:'awaiting_approval'})
+        return send(200,{verify:pending.proof,token:fresh,status:'awaiting_approval'})
       }
-      const key=connector?.[1]||/^Bearer ([a-zA-Z0-9_-]{32})$/.exec(req.headers.authorization||'')?.[1]
       if(!key)return fail(401)
-      const hash=digest(key)
       if(connector){
         if(pending?.connector&&pending.auth===hash)joining={hash,done:activate().finally(()=>{joining=null})}
         if(joining?.hash===hash)await joining.done
@@ -217,11 +226,21 @@ export function assistantGateway({folder,changed,provision,deliver,inbox,tunnel=
     tunnelProcess=null
     const old=handle
     handle=null
-    void old?.close().catch(()=>{})
+    void old?.close(closing).catch(()=>{})
     update(closing?'closed':'off')
+  }
+  // 등록된 중계는 최초 실행과 재연결에서 같은 간격으로 복구한다. 사용자가 끄면 stop이 타이머를 해제한다.
+  function retryFixed(next){
+    attempts=Math.min(attempts+1,6)
+    retry=setTimeout(next,delay(attempts))
+    update('starting')
   }
   async function start(){
     if(phase==='online'||phase==='starting')return status()
+    attempts=0
+    return listen()
+  }
+  async function listen(){
     stop()
     const own=generation
     update('starting')
@@ -230,28 +249,34 @@ export function assistantGateway({folder,changed,provision,deliver,inbox,tunnel=
       s.maxConnections=24
       s.keepAliveTimeout=3000
       server=s
-      await new Promise((resolve,reject)=>{s.once('error',reject);s.listen(0,'127.0.0.1',resolve)})
+      await new Promise((resolve,reject)=>{s.once('error',reject);s.listen(fixed?.port||0,'127.0.0.1',resolve)})
       if(own!==generation){s.close();return status()}
       const origin='http://127.0.0.1:'+s.address().port
       const fail=()=>{if(own===generation){stop();update('failed')}}
       if(fixed){
-        attempts=0
         const connect=()=>{
           if(own!==generation)return
-          handle=fixed.connect({origin,onReady:()=>{
-            if(own!==generation)return
-            attempts=0
-            for(const {id,hash} of saved())live.set(id,{hash,seen:null,replied:null})
-            update('online',fixed.endpoint)
-          },onClose:()=>{
+          const onClose=()=>{
             if(own!==generation)return
             // 주소가 그대로이므로 등록을 기다리는 초대는 남겨 둔다.
             live.clear()
-            // 고정 주소는 사용자가 끌 때까지 포기하지 않는다. 절전이나 인터넷 끊김 뒤에도 저절로 이어진다.
-            attempts=Math.min(attempts+1,6)
-            update('starting')
-            retry=setTimeout(connect,delay(attempts))
-          }})
+            wake()
+            retryFixed(connect)
+          }
+          const onReady=()=>{
+            if(own!==generation)return
+            let devices
+            try{devices=saved()}catch{
+              void handle?.close(true).catch(()=>{})
+              onClose()
+              return
+            }
+            attempts=0
+            for(const {id,hash,seen=null,replied=null} of devices)live.set(id,{hash,seen,replied})
+            update('online',fixed.endpoint)
+          }
+          try{handle=fixed.connect({origin,onReady,onClose})}
+          catch{onClose()}
         }
         connect()
         return status()
@@ -292,7 +317,13 @@ export function assistantGateway({folder,changed,provision,deliver,inbox,tunnel=
         onUnavailable:async()=>{if(own===generation&&phase==='online')fail()}
       })
       return status()
-    }catch{stop();update('failed');return status()}
+    }catch{
+      if(own!==generation)return status()
+      stop()
+      if(fixed)retryFixed(listen)
+      else update('failed')
+      return status()
+    }
   }
   return {start,stop,status,wake,invite,approve,revoke,find,cancel:()=>{pending=null;emit()}}
 }

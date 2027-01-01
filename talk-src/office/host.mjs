@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { openTalk } from '../service.mjs'
 import { allowed } from '../allowed.mjs'
 import { relay } from '../relay-client.mjs'
+import { funnel } from '../funnel-client.mjs'
 
 // 사례관리 비서실 안에서 쓰는 비서톡 본체. 개인용 비서톡과 대화·연결·포트를 나누어 쓴다.
 const tunnel={url:'https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-windows-amd64.exe',hash:'6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264'}
@@ -28,7 +29,7 @@ export async function openHost({profile,version,parent,emit,screen,fixed=null,fe
     await writeFile(program+'.tmp',bytes);await rename(program+'.tmp',program)
     return program
   }
-  const talk=await openTalk({folder,port:19437,screen,gatewayOptions:{binary:program,...(fixed?{fixed:relay(fixed.endpoint,fixed.key)}:{})},changed:()=>{if(!closed)emit()}})
+  const talk=await openTalk({folder,port:19437,screen,gatewayOptions:{binary:program,...(fixed?{fixed:fixed.key?relay(fixed.endpoint,fixed.key):funnel(fixed.endpoint,{previous:fixed.previous})}:{})},changed:()=>{if(!closed)emit()}})
   function forgetKey(){
     if(lastKey&&clipboard.readText()===lastKey)clipboard.clear()
     lastKey=''

@@ -114,6 +114,8 @@ try{
       talk.resume()
       for(let i=0;i<60&&(await api('assistant-status')).phase!=='online';i++)await wait(250)
       assert.equal((await api('assistant-status')).phase,'online','켜 둔 연결이 저절로 이어지지 않았습니다.')
+      const restored=(await api('state')).people.find(p=>p.id===a.id)
+      assert(restored.seen&&restored.replied&&!restored.listening)
       assert.equal((await request('inbox',a.token)).items.length,2)
       await request('inbox',b.token,null,401)
       await api('assistant-reset',{id:a.id})
@@ -122,6 +124,8 @@ try{
     }
     const re=await pair('pickle','피클',a.id)
     assert.equal(re.thread,a.thread)
+    const fresh=(await api('state')).people.find(p=>p.id===a.id)
+    assert(!fresh.seen&&!fresh.replied,'새 연결에 이전 키의 확인 기록이 남았습니다.')
     await request('inbox',a.token,null,401)
     assert.equal((await request('inbox',re.token)).items.length,0)
     assert.equal((await api('history',{id:a.thread})).items.length,2)

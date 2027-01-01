@@ -994,6 +994,14 @@ test('비서톡: 고정 중계는 정해진 주소와 키가 모두 맞을 때�
     write('https://office-talk-bridge.example.workers.dev');
     assert.deepEqual(await savedRelay(dir, async () => key), { endpoint: 'https://office-talk-bridge.example.workers.dev', key });
     await assert.rejects(savedRelay(dir, async () => undefined), /키를 읽지 못했습니다/);
+    // Tailscale 주소는 키를 읽지 않으므로 로그인 직후 자격 증명 관리자가 늦어도 바로 켜진다
+    write('https://pc.example.ts.net:10000');
+    assert.deepEqual(await savedRelay(dir, async () => { throw new Error('키를 읽으면 안 됨'); }), { endpoint: 'https://pc.example.ts.net:10000' });
+    for (const bad of ['https://pc.example.ts.net', 'https://pc.example.ts.net:8443', 'https://pc.example.ts.net.evil.com:10000']) {
+      write(bad);
+      assert.equal(await savedRelay(dir, async () => key), null, bad);
+    }
+    write('https://office-talk-bridge.example.workers.dev');
     await assert.rejects(savedRelay(dir, async () => { throw new Error('x'); }), /키를 읽지 못했습니다/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

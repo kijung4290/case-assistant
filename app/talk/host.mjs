@@ -6006,7 +6006,7 @@ var kinds = ["pickle", "muse", "duet", "dots", "other"];
 var labels = { pickle: "피클", muse: "뮤즈", duet: "클로드 듀엣", dots: "닷츠", other: "비서" };
 var guide = `# 비서톡 비서 연결
 이 페이지의 주소에서 마지막 /guide를 뺀 HTTPS 주소가 BASE입니다. 이 주소만 사용하세요.
-1. 사용자가 개인 대화에서 준 일회용 코드를 JSON {"code":"코드"}로 POST BASE/join 하세요. Content-Type: application/json. 다른 곳에 공개하지 마세요. 모든 요청에 User-Agent 머리글(예: Mozilla/5.0)을 넣으세요. 비어 있거나 Python-urllib이면 Cloudflare가 403(error code: 1010)으로 막습니다.
+1. 사용자가 개인 대화에서 준 일회용 코드를 JSON {"code":"코드"}로 POST BASE/join 하세요. Content-Type: application/json. 다른 곳에 공개하지 마세요. 모든 요청에 User-Agent 머리글(예: Mozilla/5.0)을 넣으세요. 비어 있거나 Python-urllib이면 중간에서 403으로 막힐 수 있습니다.
 2. 성공하면 token은 대화에 출력하지 말고 안전한 비밀 저장소에만 보관하세요. verify 여섯 자리만 사용자에게 알려 비서톡의 '비서 앱 연결'에 입력하도록 하세요. 승인 전에는 연결 완료라고 하지 마세요.
 3. 이후 모든 요청은 Authorization: Bearer <token> 헤더를 사용하세요. URL에 토큰을 넣지 마세요. GET BASE/inbox 에서 202면 승인 대기, 401이면 연결 해제입니다. 200이면 연결되었고 items가 새 질문입니다. items가 비면 메시지를 보내지 마세요.
 4. 각 항목의 text를 사용자 질문으로 읽고, POST BASE/reply 로 JSON {"id":"해당 id","text":"한국어 답변"}을 보내세요. 한 답변은 UTF-8 16KB 이내입니다. 성공 시 자동 처리 완료되며 id당 한 번만 기록됩니다. 1:1 방과 단체방(room) 질문이 섞여 옵니다. 할 수 없는 일도 건너뛰지 말고 할 수 없다고 답하고, 응답의 left가 0이 될 때까지 남은 질문에 답하세요. 전송 실패 시 같은 id와 답변으로 재시도하세요. 사용자는 비서톡 화면만 봅니다. 범위를 되묻거나 허락이 필요하거나 오래 걸리면 이 앱의 대화창에서만 묻지 말고 되물을 내용을 답장으로 보내세요. 사용자의 대답은 새 질문으로 도착합니다.
@@ -6024,8 +6024,9 @@ var reasons = {
   503: "PC의 연결이 준비되지 않았습니다. 잠시 뒤 다시 시도하세요."
 };
 var connectorReason = "커넥터 키가 맞지 않습니다. MCP 경로는 정상입니다. 키가 취소됐거나 30분 안에 등록하지 않았거나, 키 대신 대체 문자열이 들어갔을 수 있습니다. 주소는 /mcp 로 두고 키 32자리를 Authorization: Bearer 머리글로 보내 보세요. 그래도 안 되면 사용자에게 새 커넥터 주소를 요청하세요.";
+var keyShape = "커넥터 키의 모양이 맞지 않습니다. 키는 32자리입니다. 키 대신 대체 문자열이 들어갔을 수 있으니, 주소는 /mcp 로 두고 키를 Authorization: Bearer 머리글로 보내세요.";
 var cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "600" };
-function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: tunnel2 = startQuickTunnel, binary, clock = Date.now, pingEndpoint = fetch, delay = (n) => Math.min(6e4, 1e3 * 2 ** n), fixed, saved, remember, forget }) {
+function assistantGateway({ folder, changed, provision, deliver, inbox, checked, tunnel: tunnel2 = startQuickTunnel, binary, clock = Date.now, pingEndpoint = fetch, delay = (n) => Math.min(6e4, 1e3 * 2 ** n), fixed, saved, remember, forget }) {
   let attempts = 0;
   let joining = null;
   let handle, server, tunnelProcess, base = "", phase = "off", pending = null, generation = 0, timeout, retry;
@@ -6041,8 +6042,12 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
     emit();
     try {
       for (; ; ) {
+        if (own !== generation || res.destroyed || live.get(who) !== agent) return [];
         const items = inbox(who);
-        if (items.length || Date.now() >= end || own !== generation || res.destroyed || live.get(who) !== agent) return items;
+        if (items.length || Date.now() >= end) {
+          if (fixed) void checked?.(who);
+          return items;
+        }
         await new Promise((resolve) => {
           const done = () => {
             clearTimeout(timer);
@@ -6061,7 +6066,7 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
       emit();
     }
   }
-  let minute = 0, count = 0;
+  let minute = 0, count = { known: 0, unknown: 0 };
   const emit = () => {
     if (phase !== "closed") changed();
   };
@@ -6077,7 +6082,7 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
   function status() {
     expire();
     const invite2 = pending ? { id: pending.id, kind: pending.kind, name: pending.name, expires: pending.expires, claimed: !!pending.proof, connector: !!pending.connector, knock: !!pending.knock } : null;
-    return { phase, invite: invite2, fixed: !!fixed, trouble: phase === "starting" && attempts >= 3, connected: [...live].map(([id2, p]) => ({ id: id2, seen: p.seen, replied: p.replied })) };
+    return { phase, invite: invite2, fixed: !!fixed, via: fixed?.via || "cloudflare", trouble: phase === "starting" && attempts >= 3, connected: [...live].map(([id2, p]) => ({ id: id2, seen: p.seen, replied: p.replied })) };
   }
   function invite({ kind, name, id: id2, method }) {
     expire();
@@ -6140,18 +6145,25 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
       const now2 = Math.floor(clock() / 6e4);
       if (now2 !== minute) {
         minute = now2;
-        count = 0;
+        count = { known: 0, unknown: 0 };
       }
-      if (++count > 180) return fail2(429);
       const route = req.url.split("?")[0].replace(/(.)\/+$/, "$1");
       const path = (req.method === "HEAD" ? "GET" : req.method) + " " + route;
+      const connector = /^POST \/mcp(?:\/([a-zA-Z0-9_-]{32}))?$/.exec(path);
+      const key2 = connector?.[1] || /^Bearer ([a-zA-Z0-9_-]{32})$/.exec(req.headers.authorization || "")?.[1];
+      const hash2 = key2 && digest(key2);
+      if (++count[hash2 && [...live.values()].some((p) => p.hash === hash2) ? "known" : "unknown"] > 180) return fail2(429);
       if (req.method === "OPTIONS") {
         res.writeHead(204, headers);
         return res.end();
       }
       if (path === "GET /health") return send(200, { service: "agent-talk" });
       if (path === "GET /guide" || path === "GET /") return send(200, guide);
-      const connector = /^POST \/mcp(?:\/([a-zA-Z0-9_-]{32}))?$/.exec(path);
+      if (route.startsWith("/mcp/") && !/^\/mcp\/[\w-]{32}$/.test(route)) return send(404, { error: 404, message: keyShape });
+      if (!connector && /^\/mcp(?:\/|$)/.test(route)) {
+        res.writeHead(405, { ...headers, Allow: "POST" });
+        return res.end();
+      }
       if (!connector && !["POST /join", "GET /inbox", "POST /reply"].includes(path)) return fail2(404);
       if (phase !== "online") return fail2(503);
       let data = {};
@@ -6171,15 +6183,13 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
       expire();
       if (path === "POST /join") {
         if (!pending || pending.auth || typeof data.code !== "string" || pending.hash !== digest(data.code)) return fail2(401);
-        const key3 = token();
+        const fresh = token();
         pending.proof = String(randomInt(1e5, 1e6));
-        pending.auth = digest(key3);
+        pending.auth = digest(fresh);
         emit();
-        return send(200, { verify: pending.proof, token: key3, status: "awaiting_approval" });
+        return send(200, { verify: pending.proof, token: fresh, status: "awaiting_approval" });
       }
-      const key2 = connector?.[1] || /^Bearer ([a-zA-Z0-9_-]{32})$/.exec(req.headers.authorization || "")?.[1];
       if (!key2) return fail2(401);
-      const hash2 = digest(key2);
       if (connector) {
         if (pending?.connector && pending.auth === hash2) joining = { hash: hash2, done: activate().finally(() => {
           joining = null;
@@ -6243,12 +6253,21 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
     tunnelProcess = null;
     const old = handle;
     handle = null;
-    void old?.close().catch(() => {
+    void old?.close(closing).catch(() => {
     });
     update(closing ? "closed" : "off");
   }
+  function retryFixed(next) {
+    attempts = Math.min(attempts + 1, 6);
+    retry = setTimeout(next, delay(attempts));
+    update("starting");
+  }
   async function start() {
     if (phase === "online" || phase === "starting") return status();
+    attempts = 0;
+    return listen();
+  }
+  async function listen() {
     stop();
     const own = generation;
     update("starting");
@@ -6259,7 +6278,7 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
       server = s;
       await new Promise((resolve, reject) => {
         s.once("error", reject);
-        s.listen(0, "127.0.0.1", resolve);
+        s.listen(fixed?.port || 0, "127.0.0.1", resolve);
       });
       if (own !== generation) {
         s.close();
@@ -6273,21 +6292,34 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
         }
       };
       if (fixed) {
-        attempts = 0;
         const connect = () => {
           if (own !== generation) return;
-          handle = fixed.connect({ origin, onReady: () => {
-            if (own !== generation) return;
-            attempts = 0;
-            for (const { id: id2, hash: hash2 } of saved()) live.set(id2, { hash: hash2, seen: null, replied: null });
-            update("online", fixed.endpoint);
-          }, onClose: () => {
+          const onClose = () => {
             if (own !== generation) return;
             live.clear();
-            attempts = Math.min(attempts + 1, 6);
-            update("starting");
-            retry = setTimeout(connect, delay(attempts));
-          } });
+            wake();
+            retryFixed(connect);
+          };
+          const onReady = () => {
+            if (own !== generation) return;
+            let devices;
+            try {
+              devices = saved();
+            } catch {
+              void handle?.close(true).catch(() => {
+              });
+              onClose();
+              return;
+            }
+            attempts = 0;
+            for (const { id: id2, hash: hash2, seen = null, replied = null } of devices) live.set(id2, { hash: hash2, seen, replied });
+            update("online", fixed.endpoint);
+          };
+          try {
+            handle = fixed.connect({ origin, onReady, onClose });
+          } catch {
+            onClose();
+          }
         };
         connect();
         return status();
@@ -6337,8 +6369,10 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
       });
       return status();
     } catch {
+      if (own !== generation) return status();
       stop();
-      update("failed");
+      if (fixed) retryFixed(listen);
+      else update("failed");
       return status();
     }
   }
@@ -6596,7 +6630,7 @@ function parts(s) {
   return result;
 }
 async function openTalk({ folder, changed = () => {
-}, runner = runAgent, port = 19427, gatewayOptions = {}, screen = () => "" }) {
+}, runner = runAgent, port: port2 = 19427, gatewayOptions = {}, screen = () => "" }) {
   mkdirSync2(folder, { recursive: true });
   const cwd = join5(folder, "대화실");
   let tools2 = discover(cwd);
@@ -6670,7 +6704,11 @@ async function openTalk({ folder, changed = () => {
   };
   const visible2 = (m, who) => (!m.target || m.target === who) && (!m.original_target || m.original_target === who);
   const guests = new Map(sql.prepare("SELECT principal,kind FROM talk_assistants").all().map((p) => [p.principal, p.kind]));
-  const saved = () => sql.prepare("SELECT principal AS id,hash FROM talk_devices WHERE endpoint=?").all(gatewayOptions.fixed.endpoint).filter((p) => guests.has(p.id) && active(p.id));
+  const saved = () => sql.prepare(`SELECT d.principal AS id,d.hash,r.last_checked_at,
+    (SELECT m.created_at FROM messages m WHERE m.sender_id=d.principal AND m.seq>a.since AND m.reply_to IS NOT NULL ORDER BY m.seq DESC LIMIT 1) AS last_reply
+    FROM talk_devices d JOIN talk_assistants a ON a.principal=d.principal
+    LEFT JOIN agent_receiving_activity r ON r.principal_id=d.principal WHERE d.endpoint=?`).all(gatewayOptions.fixed.endpoint).filter((p) => guests.has(p.id) && active(p.id)).map((p) => ({ id: p.id, hash: p.hash, seen: Date.parse(p.last_checked_at) || null, replied: Date.parse(p.last_reply) || null }));
+  if (gatewayOptions.fixed?.previous) sql.prepare("UPDATE talk_devices SET endpoint=? WHERE endpoint=?").run(gatewayOptions.fixed.endpoint, gatewayOptions.fixed.previous);
   if (gatewayOptions.fixed) for (const { id: id2 } of saved()) await login(id2);
   const keepOn = (on) => {
     if (gatewayOptions.fixed) sql.prepare("INSERT OR REPLACE INTO talk_settings VALUES(?,?)").run("assistants", on ? "on" : "off");
@@ -6688,7 +6726,11 @@ async function openTalk({ folder, changed = () => {
     },
     ...gatewayOptions,
     saved,
-    forget: (id2) => sql.prepare("DELETE FROM talk_devices WHERE principal=?").run(id2),
+    checked: (id2) => recordInboxCheck(env, id2),
+    forget: (id2) => {
+      sql.prepare("DELETE FROM talk_devices WHERE principal=?").run(id2);
+      sql.prepare("DELETE FROM agent_receiving_activity WHERE principal_id=?").run(id2);
+    },
     remember: (id2, hash2) => sql.prepare("INSERT OR REPLACE INTO talk_devices VALUES(?,?,?)").run(id2, hash2, gatewayOptions.fixed.endpoint),
     provision: async ({ id: id2, kind, name }) => {
       if (!id2) {
@@ -6946,7 +6988,7 @@ ${user.content}`;
     s.requestTimeout = 15e3;
     await new Promise((resolve, reject) => {
       s.once("error", () => reject(Error("로컬 API 포트를 열 수 없어요. 다른 앱의 사용 여부를 확인해 주세요.")));
-      s.listen(port, host, resolve);
+      s.listen(port2, host, resolve);
     });
     bridge = s;
   }
@@ -7174,16 +7216,92 @@ function relay(endpoint, key2) {
   } };
 }
 
+// funnel-client.mjs
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+var funnelAddress = /^https:\/\/(?:[a-z0-9-]+\.)+ts\.net:10000$/;
+var port = 19438;
+var program = "C:\\Program Files\\Tailscale\\tailscale.exe";
+var command = (args) => new Promise((resolve, reject) => {
+  const child = execFile(existsSync(program) ? program : "tailscale", args, { windowsHide: true, timeout: 3e4, maxBuffer: 4 * 1024 * 1024 }, (err, out) => err ? reject(err) : resolve(out));
+  child.stdin?.end();
+});
+function funnel(endpoint, { previous, run = command, every = 6e4 } = {}) {
+  if (!funnelAddress.test(endpoint)) throw Error("Tailscale 주소를 확인하세요.");
+  const host2 = new URL(endpoint).host;
+  let line = Promise.resolve();
+  const queue = (job) => {
+    const next = line.then(job);
+    line = next.catch(() => {
+    });
+    return next;
+  };
+  const settings = async () => {
+    const all = JSON.parse(await run(["funnel", "status", "--json"]) || "{}");
+    return { used: !!all.TCP?.["10000"], target: all.Web?.[host2]?.Handlers?.["/"]?.Proxy, open: all.AllowFunnel?.[host2] === true };
+  };
+  const running = async () => {
+    const s = JSON.parse(await run(["status", "--json"]));
+    return s.BackendState === "Running" && s.Self?.Online !== false && s.Self?.DNSName?.replace(/\.$/, "") === host2.split(":")[0];
+  };
+  return { endpoint, previous, port, via: "tailscale", connect({ origin, onReady, onClose }) {
+    let closed = false, mine = false, timer;
+    const end = () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(timer);
+      onClose();
+    };
+    const good = async () => {
+      if (!await running()) return false;
+      const now2 = await settings();
+      return now2.open && now2.target === origin;
+    };
+    const watch = () => {
+      timer = setTimeout(async () => {
+        const ok = await good().catch(() => false);
+        if (closed) return;
+        if (ok) watch();
+        else end();
+      }, every);
+    };
+    void queue(async () => {
+      if (closed) return;
+      if (!await running()) throw Error("Tailscale이 꺼져 있습니다.");
+      const now2 = await settings();
+      if (now2.used && now2.target !== origin) throw Error("10000번을 다른 프로그램이 쓰고 있습니다.");
+      if (closed) return;
+      mine = true;
+      if (!now2.open || now2.target !== origin) await run(["funnel", "--bg", "--yes", "--https=10000", origin]);
+      if (!await good()) throw Error("주소가 열리지 않았습니다.");
+    }).then(() => {
+      if (closed) return;
+      onReady();
+      if (!closed) watch();
+    }, (err) => {
+      if (!closed) console.error("비서톡 Tailscale 연결:", err.message.split("\n")[0]);
+      end();
+    });
+    return { close(keep = false) {
+      closed = true;
+      clearTimeout(timer);
+      return queue(async () => {
+        if (mine && !keep && (await settings()).target === origin) await run(["funnel", "--https=10000", "off"]);
+      });
+    } };
+  } };
+}
+
 // office/host.mjs
 var tunnel = { url: "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-windows-amd64.exe", hash: "6957105acaf646bd45a85f651057bde93738a7124dc41d6324f8abfe530a7264" };
 var known = (message) => /^[^A-Za-z]*[가-힣]|^(?:AI 서비스|PC)/.test(message) ? message : "작업을 마치지 못했어요. 저장 폴더와 권한을 확인해 주세요.";
 async function openHost({ profile, version, parent, emit, screen, fixed = null, fetchImpl = fetch }) {
   if (typeof screen !== "function") throw Error("개인정보 검사를 준비하지 못했어요.");
-  const folder = join6(profile, "기록"), program = join6(profile, "도구", "cloudflared.exe");
+  const folder = join6(profile, "기록"), program2 = join6(profile, "도구", "cloudflared.exe");
   let lastKey = "", closed = false;
   async function connector() {
     const good = (data) => createHash3("sha256").update(data).digest("hex") === tunnel.hash;
-    if (good(await readFile4(program).catch(() => ""))) return program;
+    if (good(await readFile4(program2).catch(() => ""))) return program2;
     let bytes;
     try {
       const response = await fetchImpl(tunnel.url, { signal: AbortSignal.timeout(18e4) });
@@ -7194,11 +7312,11 @@ async function openHost({ profile, version, parent, emit, screen, fixed = null, 
     }
     if (!good(bytes)) throw Error("받은 연결 프로그램이 원본과 달라 사용하지 않았어요.");
     await mkdir2(join6(profile, "도구"), { recursive: true });
-    await writeFile2(program + ".tmp", bytes);
-    await rename2(program + ".tmp", program);
-    return program;
+    await writeFile2(program2 + ".tmp", bytes);
+    await rename2(program2 + ".tmp", program2);
+    return program2;
   }
-  const talk = await openTalk({ folder, port: 19437, screen, gatewayOptions: { binary: program, ...fixed ? { fixed: relay(fixed.endpoint, fixed.key) } : {} }, changed: () => {
+  const talk = await openTalk({ folder, port: 19437, screen, gatewayOptions: { binary: program2, ...fixed ? { fixed: fixed.key ? relay(fixed.endpoint, fixed.key) : funnel(fixed.endpoint, { previous: fixed.previous }) } : {} }, changed: () => {
     if (!closed) emit();
   } });
   function forgetKey() {

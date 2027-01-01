@@ -1,0 +1,84 @@
+// Tailscale 고정 주소를 가짜 tailscale로 검사한다. 실제 설정은 건드리지 않고 밖으로도 나가지 않는다.
+import {strict as assert} from 'node:assert'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {mkdirSync,mkdtempSync} from 'node:fs'
+import {openTalk} from '../.build/service.mjs'
+import {funnel,funnelAddress} from '../funnel-client.mjs'
+const wait=ms=>new Promise(r=>setTimeout(r,ms))
+const until=async(f,why)=>{for(let i=0;i<300;i++){if(await f())return;await wait(20)}assert.fail(why)}
+const host='pc.test.ts.net:10000',endpoint='https://'+host,others={'pc.test.ts.net:8443':{Handlers:{'/':{Proxy:'http://127.0.0.1:8799'}}}}
+const pc={up:true,calls:[],config:{TCP:{8443:{HTTPS:true}},Web:{...others},AllowFunnel:{'pc.test.ts.net:8443':true}}}
+const run=async args=>{
+  if(args[0]==='status')return JSON.stringify({BackendState:pc.up?'Running':'Stopped',Self:{Online:pc.up,DNSName:'pc.test.ts.net.'}})
+  if(args[1]==='status')return JSON.stringify(pc.config)
+  pc.calls.push(args.join(' '));await wait(30)
+  assert(args.includes('--https=10000'),'다른 번호의 설정을 건드렸습니다: '+args)
+  if(args.at(-1)==='off'){delete pc.config.TCP[10000];delete pc.config.Web[host];delete pc.config.AllowFunnel[host]}
+  else{pc.config.TCP[10000]={HTTPS:true};pc.config.Web[host]={Handlers:{'/':{Proxy:args.at(-1)}}};pc.config.AllowFunnel[host]=true}
+  return ''
+}
+for(const bad of ['http://pc.test.ts.net:10000','https://pc.test.ts.net','https://pc.test.ts.net:8443','https://pc.test.ts.net.evil.com:10000','https://ts.net.evil:10000'])assert(!funnelAddress.test(bad),bad)
+const tmp=join(tmpdir(),'office-talk-tests');mkdirSync(tmp,{recursive:true})
+const folder=mkdtempSync(join(tmp,'funnel-'))
+// 검사끼리, 또 켜져 있는 비서실과 포트가 겹치지 않게 빈 포트를 쓴다.
+const open=(fixed)=>openTalk({folder,port:0,screen:()=>'',gatewayOptions:{fixed:{...fixed,port:0},delay:()=>40},runner:async()=>assert.fail('비서 앱이 CLI를 실행했습니다.')})
+let talk
+const api=(a,p)=>talk.request(a,p),phase=async()=>(await api('assistant-status')).phase
+const local=()=>pc.config.Web[host].Handlers['/'].Proxy
+const call=async(key,name,args={},path='/mcp')=>{
+  const r=await fetch(local()+path,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})})
+  return {status:r.status,text:r.status===200?(await r.json()).result.content[0].text:''}
+}
+try{
+  // 예전 중계 주소에서 승인한 비서
+  let origin
+  const old={endpoint:'https://office-talk-bridge.test.workers.dev',connect({origin:o,onReady}){origin=o;setTimeout(onReady,5);return {close:async()=>{}}}}
+  talk=await open(old);await api('assistant-start');await until(async()=>await phase()==='online','예전 중계 준비 실패')
+  assert.equal((await api('assistant-status')).via,'cloudflare')
+  const key=(await api('assistant-invite',{kind:'muse',name:'뮤즈',method:'connector'})).split('/').pop()
+  assert.equal((await fetch(origin+'/mcp/'+key,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'ping'})})).status,200)
+  const muse=(await api('state')).people.find(p=>p.code==='muse').id,room=await api('start',{members:[muse]})
+  await api('send',{id:room,text:'옮기기 전 질문',approved:[muse]})
+  talk.close()
+
+  // 주소를 옮겨도 같은 키와 밀린 질문이 그대로 이어진다
+  pc.up=false
+  talk=await open(funnel(endpoint,{previous:old.endpoint,run,every:60}));talk.resume();await wait(200)
+  assert.equal(await phase(),'starting');assert.deepEqual(pc.calls,[],'Tailscale이 꺼져 있는데 주소를 열었습니다.')
+  pc.up=true
+  await until(async()=>await phase()==='online','Tailscale이 늦게 켜진 뒤 이어지지 않았습니다.')
+  assert.equal((await api('assistant-status')).via,'tailscale')
+  assert.match(local(),/^http:\/\/127\.0\.0\.1:\d+$/)
+  assert.match((await call(key,'check_inbox')).text,/옮기기 전 질문/)
+  console.log('통과 · 예전 키와 밀린 질문을 그대로 이어받고, Tailscale이 늦게 켜져도 연결')
+
+  // Worker가 걸러 주던 요청을 PC에서도 막는다
+  const probe=await fetch(local()+'/mcp',{headers:{accept:'text/event-stream'}});assert.equal(probe.status,405);assert.equal(probe.headers.get('allow'),'POST')
+  const shape=await fetch(local()+'/mcp/{{KEY}}',{method:'POST',body:'{}'});assert.equal(shape.status,404);assert.match((await shape.json()).message,/대체 문자열/)
+  assert.equal((await call('x'.repeat(32),'check_inbox')).status,404)
+  assert.equal((await fetch(local()+'/inbox')).status,401)
+  let blocked=0
+  for(let i=0;i<200;i++)if((await fetch(local()+'/wp-login.php')).status===429)blocked++
+  assert(blocked>0,'훑는 요청을 제한하지 않았습니다.')
+  assert.equal((await call(key,'check_inbox')).status,200,'훑는 요청 때문에 연결된 비서까지 막혔습니다.')
+  console.log('통과 · 키 없는 요청 거절, 훑는 요청이 몰려도 연결된 비서는 사용')
+
+  // 누가 설정을 지워도 다시 열고, 앱만 끝내면 남기고, 사용자가 끄면 닫는다
+  delete pc.config.AllowFunnel[host]
+  await until(()=>pc.config.AllowFunnel[host]===true,'지워진 주소를 다시 열지 않았습니다.');await until(async()=>await phase()==='online','다시 이어지지 않았습니다.')
+  talk.close();await wait(150);assert.equal(pc.config.AllowFunnel[host],true,'앱을 끝낼 때 설정이 지워졌습니다.')
+  delete pc.config.TCP[10000];delete pc.config.Web[host];delete pc.config.AllowFunnel[host]
+  talk=await open(funnel(endpoint,{run,every:60}));talk.resume();await until(async()=>await phase()==='online','다시 켠 뒤 이어지지 않았습니다.')
+  await api('assistant-stop');await until(()=>!pc.config.AllowFunnel[host],'연결을 꺼도 인터넷 주소가 열려 있습니다.')
+  await api('assistant-start');await api('assistant-stop');await wait(250);assert(!pc.config.AllowFunnel[host],'켜자마자 끄면 주소가 열린 채 남습니다.')
+  console.log('통과 · 지워진 주소 복구, 앱 종료 때 유지, 사용자가 끄면 닫기')
+
+  // 다른 프로그램이 쓰는 10000번은 덮어쓰지도, 끄지도 않는다
+  pc.config.TCP[10000]={HTTPS:true};pc.config.Web[host]={Handlers:{'/':{Proxy:'http://127.0.0.1:5000'}}};pc.calls.length=0
+  await api('assistant-start');await wait(200);assert.notEqual(await phase(),'online');await api('assistant-stop');await wait(100)
+  assert.equal(local(),'http://127.0.0.1:5000');assert.deepEqual(pc.calls,[])
+  assert.deepEqual(pc.config.Web['pc.test.ts.net:8443'],others['pc.test.ts.net:8443'])
+  console.log('통과 · 다른 프로그램의 주소는 그대로 둠')
+}finally{talk?.close()}
+process.exit(0)
