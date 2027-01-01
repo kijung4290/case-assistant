@@ -7,6 +7,7 @@ const { DeskPet } = require('./desk-pet.cjs');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { AgentRun, findClaude, MODELS } = require('./agent.cjs');
 const { startBridge } = require('./bridge.cjs');
 const { parseSheetId, toSheetUrl } = require('./sheet-link.cjs');
@@ -24,6 +25,7 @@ const aiProvider = require('./ai-provider.cjs');
 const voiceMod = require('./voice.cjs');
 const petTalk = require('./pet-talk.cjs');
 const { WebRemote } = require('./web-remote.cjs');
+const { TalkTab, talkWebFile } = require('./talk-tab.cjs');
 const engines = require('./engines.cjs');
 const { normalizeSchedules, describeSchedule, syncTasks } = require('./scheduler.cjs');
 const { CATEGORIES, normalizePolicy, decide, approvalGuidance } = require('./approval-policy.cjs');
@@ -38,6 +40,7 @@ let vehicle = null;
 let hope = null;
 let gallery = null;
 let web = null; // 휴대폰 웹 화면 (Tailscale 전용)
+let talkTab = null; // 비서톡 탭 (개인용 에이전트톡과 따로 둔다)
 // 홈페이지 관리자 계정은 Windows 자격 증명 관리자에 이 이름으로 둔다 (사용자 결정 2026-12-09)
 const GALLERY_CREDENTIAL = '사례관리비서실-홈페이지';
 let run = null;
@@ -965,6 +968,7 @@ function themeMode() {
   return t === 'system' ? (nativeTheme.shouldUseDarkColors ? 'night' : 'light') : t;
 }
 function applyWindowTheme() {
+  if (talkTab) talkTab.theme();
   if (!win || win.isDestroyed()) return;
   const c = THEME_COLORS[themeMode()];
   win.setBackgroundColor(c.bg);
@@ -1006,6 +1010,7 @@ const lockEnabled = () => loadSettings().lock.enabled;
 function lockNow() {
   if (!lockEnabled() || locked) return;
   locked = true;
+  if (talkTab) talkTab.hide();
   if (win && !win.isDestroyed()) win.webContents.send('lock:locked');
 }
 
@@ -1446,6 +1451,8 @@ async function webCall(method, args) {
       return true;
     case 'listDocs':
       return listDocuments();
+    case 'talk': // 비서톡: 휴대폰에서 할 수 있는 일은 talk/host.mjs의 허용 목록이 정한다
+      return talkTab.request(String(a.action || ''), a.params, { web: true });
     case 'voiceStatus': {
       // 휴대폰 마이크는 https에서만 되므로, http로 열렸으면 꺼진 것으로 알린다
       const st = await voiceStatusNow();
@@ -1481,6 +1488,7 @@ async function applyRemote() {
       saveDevices: (devices) => saveRemoteDevices(devices),
       history: webHistory,
       call: webCall,
+      talkFile: talkWebFile,
       readDocument: (name) => {
         const full = outputFile(name);
         return full ? { name: path.basename(full), data: fs.readFileSync(full) } : null;
@@ -1548,6 +1556,8 @@ function createWindow({ hidden = false } = {}) {
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  for (const name of ['resize', 'maximize', 'unmaximize', 'restore', 'show']) win.on(name, () => talkTab && talkTab.layout());
+  watchTabKeys(win.webContents);
   // 닫거나 최소화하면 창을 숨기고 바탕화면 캐릭터로 (진짜 종료는 트레이·캐릭터 메뉴의 '종료')
   win.on('close', (e) => {
     if (isQuitting || !petEnabled()) return;
@@ -1566,6 +1576,22 @@ function createWindow({ hidden = false } = {}) {
     win.hide();
     deskPet.show();
   });
+}
+
+// Ctrl+1 비서실, Ctrl+2 비서톡
+function watchTabKeys(contents) {
+  contents.on('before-input-event', (e, input) => {
+    if (input.type !== 'keyDown' || !input.control || input.alt || input.shift || input.meta || locked || !['1', '2'].includes(input.key)) return;
+    e.preventDefault();
+    if (input.key === '1') talkTab.hide();
+    else talkTab.show().catch(() => {});
+  });
+}
+
+/** 개인정보 모양 검사 규칙은 앱에 든 것만 쓴다 (비서실 폴더의 파일은 바뀔 수 있다) */
+async function loadPiiRules() {
+  const root = app.isPackaged ? path.join(process.resourcesPath, 'office') : path.join(__dirname, '..', '..');
+  return (await import(pathToFileURL(path.join(root, 'scripts', 'pii-check.mjs')).href)).findPii;
 }
 
 function registerIpc() {
@@ -1604,6 +1630,11 @@ function registerIpc() {
     saveRawLock({ enabled: false, salt: '', hash: '' });
     return { ok: true };
   });
+  ipcMain.handle('tab:show', (e, name) => {
+    if (!win || e.sender !== win.webContents) throw new Error('허용되지 않은 창입니다');
+    return name === 'talk' ? talkTab.show() : talkTab.hide();
+  });
+  ipcMain.handle('talk:request', (e, action, params) => (talkTab.fromView(e) ? talkTab.request(action, params) : { error: '허용되지 않은 창이에요.' }));
   ipcMain.on('agent:changed', (e, name) => {
     if (deskPet && win && e.sender === win.webContents) deskPet.set({ agent: typeof name === 'string' && /^[a-z0-9-]{1,40}$/.test(name) ? name : null });
   });
@@ -1916,7 +1947,7 @@ async function checkUpdateNow() {
 /** 받아 둔 업데이트를 지금 설치하고 다시 켠다 (진행 중인 요청이 있으면 거절) */
 function installNow() {
   if (!updater || updateState.status !== 'ready') return false;
-  if (run || starting) throw new Error('진행 중인 요청이 끝난 뒤 다시 눌러 주세요');
+  if (run || starting || (talkTab && talkTab.busy())) throw new Error('진행 중인 요청이 끝난 뒤 다시 눌러 주세요');
   isQuitting = true; // 창 닫기를 캐릭터로 바꾸지 않게
   setImmediate(() => updater.quitAndInstall(true, true)); // 조용히 설치 + 설치 후 다시 실행
   return true;
@@ -1927,7 +1958,7 @@ let installTimer = null;
 function installWhenIdle(version) {
   if (installTimer) return;
   const tryInstall = () => {
-    if (run || starting || pending.size || scheduledQueue.length) {
+    if (run || starting || pending.size || scheduledQueue.length || (talkTab && talkTab.busy())) {
       installTimer = setTimeout(tryInstall, 30000);
       return;
     }
@@ -2013,6 +2044,17 @@ app.whenReady().then(async () => {
     onPosted: onGalleryPosted,
   });
   locked = !SMOKE && lockEnabled(); // 켤 때 비밀번호
+  talkTab = new TalkTab({
+    getWindow: () => win,
+    profile: path.join(app.getPath('userData'), '비서톡'),
+    version: app.getVersion(),
+    isLocked: () => locked,
+    isNight: () => themeMode() === 'night',
+    findPii: loadPiiRules,
+    onState: (state) => { if (win && !win.isDestroyed()) win.webContents.send('tab:state', state); },
+    onChanged: () => { if (web) web.broadcast('talk:changed', null); },
+    onView: watchTabKeys,
+  });
   registerIpc();
   if (SMOKE) {
     // 점검용: 창 없이 요청 하나를 돌리고 사건을 출력한 뒤 끝낸다. 승인 요청은 모두 거절한다.
@@ -2084,6 +2126,7 @@ app.on('before-quit', () => {
   globalShortcut.unregisterAll();
   if (docWatcher) docWatcher.close();
   if (web) web.stop();
+  if (talkTab) talkTab.close();
   if (bridge) bridge.close();
   try {
     fs.rmSync(mcpConfigFile(), { force: true }); // 토큰이 든 파일은 남기지 않는다

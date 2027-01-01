@@ -473,6 +473,7 @@ test('휴대폰 웹: 코드로 연결, 열쇠 없으면 거절, 웹에서 못 �
       if (method === 'status') return { ok: true };
       throw new Error('웹 화면에서는 할 수 없는 일입니다');
     },
+    talkFile: require('../electron/talk-tab.cjs').talkWebFile,
   });
   const port = 18000 + Math.floor(Math.random() * 1000);
   const started = await web.start(port);
@@ -486,6 +487,9 @@ test('휴대폰 웹: 코드로 연결, 열쇠 없으면 거절, 웹에서 못 �
     assert.equal((await fetch(`${base}/api/history`)).status, 401);
     const post = (p, body, headers = {}) => fetch(`${base}${p}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-office': '1', ...headers }, body: JSON.stringify(body) });
     assert.equal((await post('/api/pair', { code: '123456' })).status, 401); // 코드를 만들기 전
+    // 비서톡: 승인 전에는 화면도 파일도 주지 않는다
+    assert.equal((await fetch(`${base}/talk/dist/`, { redirect: 'manual' })).status, 302);
+    assert.equal((await fetch(`${base}/talk/dist/talk.js`)).status, 401);
     const { code } = web.newCode();
     const wrong = code === '000000' ? '111111' : '000000';
     assert.equal((await post('/api/pair', { code: wrong })).status, 401);
@@ -501,6 +505,12 @@ test('휴대폰 웹: 코드로 연결, 열쇠 없으면 거절, 웹에서 못 �
     assert.equal((await post('/api/pair', { code })).status, 401); // 코드는 한 번만
     const app = await (await fetch(`${base}/`, { headers: { cookie } })).text();
     assert.ok(app.includes('web-office.js'));
+    const talk = await fetch(`${base}/talk/`, { headers: { cookie } });
+    assert.match(await talk.text(), /<title>비서톡<\/title>/);
+    assert.equal((await fetch(`${base}/talk/ui/kit/clay.css`, { headers: { cookie } })).status, 200);
+    for (const p of ['host.mjs', 'preload.cjs', 'GENERATED.txt', 'migrations/0001_initial.sql', 'dist/index.html', 'ui/kit/..%2f..%2fhost.mjs', 'constructor']) {
+      assert.equal((await fetch(`${base}/talk/${p}`, { headers: { cookie } })).status, 404, p);
+    }
     const hist = await (await fetch(`${base}/api/history`, { headers: { cookie } })).json();
     assert.equal(hist.events[0].text, '안녕');
     const st = await (await post('/api/call', { method: 'status' }, { cookie })).json();
@@ -945,4 +955,25 @@ test('비서 답변 마크다운 해석: 표·목록·코드·굵게·안전한 
   const inline3 = parseInline(blocks[2].items[2]);
   assert.ok(inline3.some((t) => t.type === 'link' && t.href === 'https://wonjubokji.or.kr/board/board.php?num=1'));
   assert.ok(inline3.some((t) => t.type === 'text' && t.text === '.'));
+});
+
+test('비서톡: 개인정보 모양이 있으면 외부 AI로 보내지 않는다', async () => {
+  const { screenWith } = require('../electron/talk-tab.cjs');
+  const { findPii } = await import('../../scripts/pii-check.mjs');
+  const screen = screenWith(findPii);
+  assert.equal(screen('다음 주 회의 순서를 제안해 줘'), '');
+  assert.match(screen('010-0000-0000으로 연락 바람'), /휴대전화/);
+  assert.match(screen('900101-1000000'), /주민등록번호/);
+  assert.ok(!screen('010-0000-0000').includes('0000')); // 찾은 값은 보여 주지 않는다
+});
+
+test('비서톡: 개인용 에이전트톡과 이름·저장 위치·포트를 나눈다', () => {
+  const fs = require('node:fs');
+  const dir = path.join(__dirname, '..', 'talk');
+  for (const f of ['host.mjs', 'dist/talk.js', 'dist/phone.js', 'dist/index.html', 'dist/phone.html']) {
+    const text = fs.readFileSync(path.join(dir, f), 'utf8');
+    assert.ok(!/에이전트톡|AgentTalkPC|19428/.test(text), f);
+  }
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.cjs'), 'utf8'), /getPath\('userData'\), '비서톡'\)/);
+  assert.ok(!/office|비서실 대화/.test(fs.readFileSync(path.join(dir, 'preload.cjs'), 'utf8').replace(/^\/\/.*$/gm, '')));
 });

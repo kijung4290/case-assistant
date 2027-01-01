@@ -1,0 +1,1 @@
+에이전트톡/desktop에서 node office/embed.mjs로 만든 비서톡 묶음입니다. 여기서 직접 고치지 마세요.

@@ -67,3 +67,13 @@ html.web.offline body::before {
 .pair-page { width: 100%; overflow-y: auto; }
 .pair-card { box-sizing: border-box; min-width: 0; }
 .pair-form .field, .pair-form input, .pair-form .btn { width: 100%; min-width: 0; box-sizing: border-box; }
+
+/* ── 위쪽 탭 (휴대폰) ─────────────────────────── */
+html.web .titlebar {
+  display: flex; height: calc(48px + env(safe-area-inset-top)); padding: calc(6px + env(safe-area-inset-top)) 12px 4px; background: var(--bg-canvas);
+}
+html.web .titlebar-text { display: none; }
+html.web .app-tabs { flex: 1; gap: 6px; }
+html.web .app-tab { flex: 1; justify-content: center; height: 38px; font-size: 15px; border-radius: 12px; }
+html.web body:not(.pair-page) { padding-top: calc(48px + env(safe-area-inset-top)); }
+@media (max-width: 760px) { html.web .agent-bar { padding-top: 10px; } }

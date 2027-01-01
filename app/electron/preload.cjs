@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld('office', {
   lockClear: () => ipcRenderer.invoke('lock:clear'),
   onLocked: (cb) => subscribe('lock:locked', cb),
   onThemeChanged: (cb) => subscribe('theme:changed', cb),
+  // 위쪽 탭: 비서실 · 비서톡
+  showTab: (name) => ipcRenderer.invoke('tab:show', name === 'talk' ? 'talk' : 'office'),
+  onTabState: (cb) => subscribe('tab:state', cb),
   onAppearanceChanged: (cb) => subscribe('appearance:changed', cb),
   listSkills: () => ipcRenderer.invoke('skills:list'),
   // images(선택): [{ name, type, data: Uint8Array }] — 포토갤러리용 사진 첨부. 기존 send(text)는 그대로 동작

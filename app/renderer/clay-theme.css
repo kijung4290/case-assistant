@@ -470,3 +470,17 @@ body.night-mode .perm-pill.is-auto { color: var(--clay-green); }
 body.night-mode .activity.act-ok { color: var(--clay-green); }
 .activity.act-err, .activity.act-deny { color: var(--clay-red); background: var(--clay-red-soft); box-shadow: none; }
 .activity.act-auto { color: var(--clay-blue-text); background: var(--clay-blue-soft); box-shadow: none; }
+
+/* ── 위쪽 탭: 비서실 · 비서톡 ───────────────────── */
+.titlebar { padding-left: 10px; gap: 12px; }
+.app-tabs { display: flex; gap: 4px; -webkit-app-region: no-drag; }
+.app-tab {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 14px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--ink-muted); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.app-tab:hover { color: var(--ink-primary); background: var(--surface-sub); }
+.app-tab:focus-visible { outline: 2px solid var(--clay-blue); outline-offset: 1px; }
+.app-tab[aria-selected="true"] { background: var(--surface-card); color: var(--clay-blue-text); box-shadow: var(--lift-sm); }
+.app-tab-badge { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--clay-red-dark); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+.app-tab.needs-look::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--clay-red); }
+.talk-gate { position: fixed; inset: 34px 0 0; z-index: 19; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; background: var(--bg-canvas); color: var(--ink-secondary); text-align: center; }

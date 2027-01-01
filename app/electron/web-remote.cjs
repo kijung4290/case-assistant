@@ -30,6 +30,7 @@ const STATIC = {
   'help-render.js': 'text/javascript; charset=utf-8',
   'md-render.js': 'text/javascript; charset=utf-8',
   'web-office.js': 'text/javascript; charset=utf-8',
+  'tabs.js': 'text/javascript; charset=utf-8',
   'voice.js': 'text/javascript; charset=utf-8', // 휴대폰에서는 음성 모드가 꺼진 것으로 보여 마이크 버튼이 숨는다
   'pair.js': 'text/javascript; charset=utf-8',
   'clay-theme.css': 'text/css; charset=utf-8',
@@ -305,6 +306,15 @@ class WebRemote {
     }
     if (req.method === 'GET' && STATIC[p.slice(1)]) return this.sendFile(res, p.slice(1), STATIC[p.slice(1)]);
     if (p === '/favicon.ico') return this.send(res, 204, '');
+
+    // 비서톡 화면: 승인된 기기에만 보낸다 (승인 전이면 코드 화면으로)
+    if (req.method === 'GET' && p.startsWith('/talk/')) {
+      const item = this.opts.talkFile ? this.opts.talkFile(p.slice(6)) : null;
+      if (!item) return this.send(res, 404, { error: '없는 주소' });
+      if (!dev) return item.type.startsWith('text/html') ? this.send(res, 302, '', { location: '/' }) : this.send(res, 401, { error: '연결 코드가 필요합니다' });
+      if (p === '/talk/') return this.send(res, 302, '', { location: '/talk/dist/' });
+      return this.send(res, 200, fs.readFileSync(item.file), { 'content-type': item.type, ...(/\.(?:woff2|png)$/.test(item.file) ? { 'cache-control': 'private, max-age=86400' } : {}) });
+    }
 
     if (!p.startsWith('/api/')) return this.send(res, 404, { error: '없는 주소' });
     if (!dev) return this.send(res, 401, { error: '연결 코드가 필요합니다' });

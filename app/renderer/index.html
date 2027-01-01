@@ -8,7 +8,17 @@
   <link rel="stylesheet" href="clay-theme.css">
 </head>
 <body>
-  <div class="titlebar"><span id="titlebarText" class="titlebar-text">사례관리 비서실 · Agent</span></div>
+  <div class="titlebar">
+    <nav class="app-tabs" role="tablist" aria-label="화면">
+      <button type="button" id="tabOffice" class="app-tab" role="tab" aria-selected="true" title="업무 비서 (Ctrl+1)">비서실</button>
+      <button type="button" id="tabTalk" class="app-tab" role="tab" aria-selected="false" title="AI 메신저 (Ctrl+2)">비서톡<span id="talkBadge" class="app-tab-badge" aria-label="읽지 않은 메시지" hidden></span></button>
+    </nav>
+    <span id="titlebarText" class="titlebar-text">사례관리 비서실 · Agent</span>
+  </div>
+  <div id="talkGate" class="talk-gate" role="status" hidden>
+    <p id="talkGateText"></p>
+    <button type="button" id="talkRetry" class="btn" hidden>다시 열기</button>
+  </div>
   <div id="lockScreen" class="lock-screen" hidden>
     <form id="lockForm" class="lock-card" autocomplete="off">
       <span id="lockSprite" class="lock-sprite" aria-hidden="true"></span>
@@ -478,5 +488,6 @@
   <script src="md-render.js"></script>
   <script src="app.js"></script>
   <script src="voice.js"></script>
+  <script src="tabs.js"></script>
 </body>
 </html>
