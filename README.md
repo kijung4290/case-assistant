@@ -41,6 +41,8 @@ npm test                 # 비서실 스크립트·Apps Script 테스트
 cd app; npm install; npm test; npm start
 ```
 
+비서톡 원본은 [talk-src](talk-src/README.md)에 있습니다. `app/talk`는 거기서 만든 결과물이라 직접 고치지 않습니다.
+
 릴리스: `app/package.json`의 `version`을 올리고 `RELEASE_NOTES.md`를 고친 뒤 `vX.Y.Z` 태그를 푸시하면 GitHub Actions가 설치 파일과 `latest.yml`을 릴리스에 올립니다.
 
 ---

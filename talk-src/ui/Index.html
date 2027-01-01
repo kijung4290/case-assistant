@@ -1,0 +1,778 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' GUIDE_HASH; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>비서톡</title>
+  <link rel="stylesheet" href="../ui/kit/clay.css">
+  <link rel="stylesheet" href="../ui/talk.css">
+  <script src="../ui/kit/clay.js" defer></script>
+  <script src="talk.js" defer></script>
+</head>
+<body class="pj">
+  <div id="shell">
+    <aside id="side">
+      <div class="brand">
+        <img src="../ui/kit/icon-chat.png" alt="">
+        <h1>비서<span>톡</span></h1>
+        <button class="btn btn-primary" data-guide="new" title="새 대화 (Ctrl+N)" aria-label="새 대화"><i data-i="SquarePen"></i>새 대화</button>
+      </div>
+      <nav class="clay-sunken tabs">
+        <button data-guide="chats" aria-pressed="true"><i data-i="MessagesSquare"></i>대화</button>
+        <button data-guide="agents" aria-pressed="false"><i data-i="Bot"></i>에이전트</button>
+      </nav>
+      <label class="filter clay-sunken">
+        <i data-i="Search"></i>
+        <input data-guide="filter" type="search" placeholder="대화방 검색" aria-label="목록 검색" maxlength="80">
+      </label>
+      <div id="list"></div>
+      <div class="bottom">
+        <button data-guide="help"><i data-i="CircleHelp"></i>사용법</button>
+        <button data-guide="theme" title="야간 모드" aria-label="야간 모드"><i data-i="Moon"></i></button>
+        <button data-guide="settings" title="설정" aria-label="설정"><i data-i="Settings"></i></button>
+      </div>
+    </aside>
+    <main class="clay-surface">
+      <header>
+        <button data-guide="back" aria-label="목록"><i data-i="ChevronLeft"></i></button>
+        <div id="room"></div>
+        <button data-guide="find" title="대화 내용 검색 (Ctrl+F)" aria-label="대화 내용 검색"><i data-i="Search"></i></button>
+        <button data-guide="info" title="대화방 정보 · 이름 바꾸기 · 지우기" aria-label="대화방 정보"><i data-i="PanelRight"></i></button>
+      </header>
+      <section id="finder" hidden>
+        <i data-i="Search"></i>
+        <input type="search" data-guide="keyword" aria-label="대화 내용 검색" maxlength="100" placeholder="이 대화방에서 찾기">
+        <button data-guide="close-find" title="검색 닫기" aria-label="검색 닫기"><i data-i="X"></i></button>
+      </section>
+      <div id="stream" tabindex="0" aria-label="대화 기록"></div>
+      <div id="feedback" role="status"></div>
+      <section id="write">
+        <div id="quote" hidden></div>
+        <div id="composer" class="clay-sunken">
+          <select data-guide="recipient" aria-label="답할 에이전트" hidden></select>
+          <textarea data-guide="message" data-guide-private rows="1" placeholder="메시지를 입력하세요" aria-label="메시지" maxlength="16384"></textarea>
+          <button data-guide="send" class="btn btn-primary" aria-label="보내기" title="보내기"><i data-i="SendHorizontal"></i></button>
+        </div>
+        <footer><span id="privacy"></span><span id="keyhint">Enter 전송 <b>·</b> Shift + Enter 줄바꿈</span></footer>
+      </section>
+    </main>
+  </div>
+  <div role="status" class="toast" id="toast"></div>
+  <dialog class="clay-surface" aria-labelledby="heading"></dialog>
+  <!-- 길제비 시작: swallow-web/embed.mjs가 넣은 부분. 직접 고치지 않는다 -->
+<script>
+;(() => {
+'use strict'
+if (globalThis.Giljebi) return
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const paths={
+  arrow:'M4 12h16m-7-7 7 7-7 7',prev:'M20 12H4m7-7-7 7 7 7',right:'m9 5 7 7-7 7',
+  x:'M6 6l12 12M18 6 6 18', minus:'M5 12h14', plus:'M12 5v14M5 12h14',
+  speaker:'M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6m3-9q6 6 0 12',
+  mute:'M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6',
+  guide:'M4 4q4-1 8 2 4-3 8-2v15q-4-1-8 2-4-3-8-2zM12 6v15',
+  user:'M14 21v-2a6 5 0 0 0-12 0v2M8 3a4 4 0 1 1 0 8 4 4 0 1 1 0-8M18 8v8m-4-4h8',
+  chart:'M4 20V9m8 11V4m8 16v-6',calendar:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18M7 14h3m4 0h3M7 17h3',
+  rec:'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8',
+  import:'M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5',export:'M4 15v5h16v-5M12 15V3m-5 5 5-5 5 5',
+  pen:'M4 16 16 4a3 3 0 0 1 4 4L8 20l-5 1zM14 6l4 4',
+  check:'m4 12 5 5L20 6',ai:'M12 3q0 9 9 9-9 0-9 9 0-9-9-9 9 0 9-9M19 2v5m-2.5-2.5h5',
+  trash:'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
+  up:'m5 15 7-7 7 7',down:'m5 9 7 7 7-7',
+  save:'M4 4h13l3 3v13H4zM8 4v6h8V4M8 20v-6h8v6'
+}
+const ico = (key,n=18) => `<svg width="${n}" height="${n}" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`
+const bird = `<svg viewBox="0 0 86 74" aria-hidden="true" class="bird"><path fill="#13366a" d="M27 43Q13 45 2 34l8 14-8 13 26-9z"/><path fill="#285ee0" d="M42 18Q60 4 72 22c11 17-1 42-30 42Q24 64 18 46z"/><path fill="white" d="M25 51q12-23 28-10t19-4q1 19-22 25-16 4-25-11"/><path fill="#153461" d="M38 29Q54-1 72 21l4 11q-21-1-32 7z"/><path fill="#ff994b" d="m73 29 13 5-13 4"/><path fill="#5394ff" d="M46 38Q20 39 12 6q14 10 27 8 14 1 7 24"/><path fill="#1945a8" d="M46 38Q28 40 20 22q17 6 26 16"/><circle fill="white" cx="63" cy="24" r="5.4"/><circle fill="#102c53" cx="64" cy="24" r="3.1"/><circle fill="white" cx="65" cy="23" r="1"/><path d="M38 63l-3 5m15-5-3 6" stroke="#ff994b" stroke-width="3" stroke-linecap="round"/></svg>`
+const action = (id,label,icon,cls='') => `<button type="button" data-act="${id}" class="${cls}" aria-label="${esc(label)}" title="${esc(label)}">${icon?ico(icon):''}${cls.includes('icon')?'':esc(label)}</button>`
+const targetQuery = 'button, a[href], summary, [role=button], [role=tab], [role=menuitem], [role=link], [role=checkbox], [data-guide], input, textarea, select'
+const sensitive = 'input[type=password],input[type=hidden],input[type=file],[autocomplete*=password],[autocomplete^=cc-],[autocomplete=one-time-code],[contenteditable],[data-guide-private]'
+const visible = el => el && !el.closest(sensitive+', [inert], [hidden], [aria-hidden=true]') && !el.matches(':disabled,[aria-disabled=true]') && el.getClientRects().length && getComputedStyle(el).visibility==='visible' && getComputedStyle(el).opacity!=='0'
+const topModal = () => [...document.querySelectorAll('dialog:modal')].at(-1)
+const available = el => visible(el) && (topModal()?.contains(el) ?? true)
+const eventFor = el=>el.matches('select,input[type=radio],input[type=checkbox]')?'change':el.matches('textarea,input:not([type=button],[type=submit],[type=reset],[type=image])')?'input':'click'
+const ident = /^[a-zA-Z][a-zA-Z0-9_-]{0,55}$/
+const pathPattern = /^[a-z][a-z0-9-]*:nth-of-type\([1-9]\d{0,4}\)(?:>[a-z][a-z0-9-]*:nth-of-type\([1-9]\d{0,4}\)){0,35}$/
+const validKey = s=>typeof s==='string' && s.length<1100 && ('@#'.includes(s[0]) ? ident.test(s.slice(1)) : pathPattern.test(s))
+function resolveAll(key) {
+  if(!validKey(key)) return []
+  const query=key[0]==='@'?'[data-guide="'+key.slice(1)+'"]':key[0]==='#'?key:'body>'+key
+  const list=[...document.querySelectorAll(query)]
+  return key[0]==='@' || list.length===1 ? list : []
+}
+function resolve(key) {
+  const list=resolveAll(key)
+  return list.find(available) || list[0] || null
+}
+const seen = key => resolveAll(key).some(visible)
+function keyFor(el) {
+  for(const [prefix,val] of [['@',el.dataset.guide],['#',el.id]]) {
+    if(val && ident.test(val) && !/\d{5}/.test(val) && resolveAll(prefix+val).includes(el)) return prefix+val
+  }
+  const parts=[]
+  for(let cur=el; cur && cur!==document.body; cur=cur.parentElement) {
+    let i=1
+    for(let sib=cur.previousElementSibling;sib;sib=sib.previousElementSibling) if(sib.localName===cur.localName) i++
+    parts.unshift(cur.localName+':nth-of-type('+i+')')
+  }
+  const key=parts.join('>')
+  return resolve(key)===el ? key : ''
+}
+const words=/이용자 관리|실적 보고|신규 등록|신규 이용자|내려받기|다운로드|불러오기|내보내기|가져오기|프로그램|회원가입|로그아웃|로그인|인쇄|예약|수정|저장|제출|등록|확인|취소|검색|조회|필터|다음|이전|보내기|추가|시작|엑셀|복사|선택|신청|메뉴|닫기|상세|완료|설정|목록|출력|삭제|홈|save|search|next|submit|create|download|edit|cancel|add|open/ig
+const unsafe = /삭제|결제|탈퇴|송금|이체|구매|delete|pay\b|purchase/i
+const risky = /삭제|결제|전송|탈퇴|송금|제출|발송|이체|구매|보내기|delete|pay\b|send|submit|purchase/i
+function labelOf(el) {
+  const label=el.labels?.[0]
+  let text=el.getAttribute('aria-label') || el.getAttribute('title') || ''
+  if(!text && label) text=[...label.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join(' ')
+  if(!text && !el.matches('input,textarea,select') && !el.querySelector('input,textarea,select,[contenteditable],[data-guide-private]')) text=el.innerText || ''
+  text=text.replace(/\s+/g,' ').trim()
+  return text.length<=44 && !/\d{4}|@|https?:/.test(text) ? text : ''
+}
+function instruction(el) {
+  if(eventFor(el)==='input') return '표시한 칸을 작성하고 다음을 누르세요.'
+  if(eventFor(el)==='change') return '표시한 항목을 선택하세요.'
+  const name=(labelOf(el).match(words)||[]).slice(0,3).join(' ')
+  return name?'‘'+name+'’ 버튼을 누르세요.':'표시한 곳을 눌러 주세요.'
+}
+function cleanGuide(g) {
+  if(typeof g?.title!=='string'||!g.title.trim()||g.title.length>70||!Array.isArray(g.steps)||!g.steps.length||g.steps.length>60) throw Error('제목과 안내 단계를 확인하세요. 최대 60단계입니다.')
+  return {title:g.title.trim(),steps:g.steps.map(s=>{
+    if(!validKey(s?.target)|| typeof s.text!=='string'||!s.text.trim()||s.text.length>220||
+      !['input','click','change'].includes(s.event||'click') || (s.until && !validKey(s.until)) || (s.skip && !validKey(s.skip)) ||
+      (s.missing && (typeof s.missing!=='string' || s.missing.length>220))) throw Error('유효하지 않은 단계가 있습니다.')
+    return {target:s.target,text:s.text.trim(),event:s.event||'click',...(s.until?{until:s.until}:{}),
+      ...(s.skip?{skip:s.skip}:{}),...(s.missing?{missing:s.missing.trim()}:{}),...(s.optional===true?{optional:true}:{})}
+  })}
+}
+const css=`
+:host{all:initial;--ink:#162d4a;--sub:#526781;--line:#e1e9f3;--blue:#255bda;--tint:#eff5ff;color-scheme:light}
+*{box-sizing:border-box}#ui{font:15px/1.55 "Segoe UI Variable","Apple SD Gothic Neo","Malgun Gothic",sans-serif;letter-spacing:-.035em;color:var(--ink);text-align:left;word-break:keep-all;overflow-wrap:anywhere}
+button,input,textarea{font:inherit;letter-spacing:inherit;color:inherit}button{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;border:0;background:none;padding:8px;border-radius:10px;font-weight:650;line-height:1.45;transition:background .16s,transform .16s}
+button:hover{background:#eef3fb}button:active{transform:scale(.975)}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #81a8ff;outline-offset:1px}
+svg{flex:none;display:block}button:disabled{opacity:.4;cursor:default}
+.bird{width:44px;height:auto}.bubble,.panel,.tip,.ring,.toast{position:fixed;z-index:2147483646}
+.panel,.tip{border:1px solid #d6e0ee;background:white;box-shadow:0 12px 50px #182f5a20,0 2px 6px #182f5a0a;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.panel{right:22px;bottom:22px;width:min(370px,calc(100vw - 24px));border-radius:23px;max-height:calc(100dvh - 48px)}
+.panel.dock{top:100px;bottom:auto;right:max(28px,calc((100vw - 1360px)/2));max-height:calc(100dvh - 126px);box-shadow:0 8px 28px #1844750a}
+.bubble{right:24px;bottom:24px;color:white;background:var(--blue);box-shadow:0 7px 26px #1c4b9c42;border-radius:32px;padding:9px 20px 9px 10px;gap:9px;font-size:16px}
+.bubble:hover,.primary:hover,.go:hover{background:#154ac0}.bubble .bird{background:white;border-radius:100%;padding:2px;width:40px;height:40px}
+header,.row,.line,.head,.tools,.tail{display:flex;align-items:center;gap:8px}.row{flex-wrap:wrap}.line{justify-content:space-between}header{padding:17px 18px 15px 22px;border-bottom:1px solid var(--line)}
+header b{font-size:19px;letter-spacing:-.055em}header .bird{width:37px}.fill{flex:1;min-width:0}.icon{padding:7px;color:var(--sub);min-width:32px}
+.content{padding:20px 22px 22px}.heading{font-size:22px;font-weight:750;letter-spacing:-.06em;margin:2px 0 6px;line-height:1.38}
+p{margin:5px 0 13px;color:var(--sub);font-size:14px;line-height:1.65}small,.small,.count{font-size:13px;color:var(--sub);font-weight:500}
+.tag{font-size:12px;color:var(--blue);border-radius:7px;background:var(--tint);font-weight:700;padding:3px 7px}
+input,textarea{border-radius:11px;background:white;border:1px solid #cdd9e8;padding:11px 12px;width:100%;min-width:0;outline:none}
+input::placeholder{color:#7789a0}textarea{resize:vertical;display:block;min-height:66px}
+.ask{margin:16px 0 8px;display:flex;align-items:center;border:1.5px solid #9ab9f7;border-radius:13px;padding:6px;box-shadow:0 0 0 3px #ecf3ff}
+.ask:focus-within{border-color:var(--blue)}.ask input{padding:5px 6px;border:none;font-size:14px;outline:none}.go{color:white;background:var(--blue);flex:none;padding:9px}
+.primary,.outline,.tinted{padding:11px 13px;font-size:14px}.primary{background:var(--blue);color:white}.outline{border:1px solid #d6e0ed}.tinted{color:#1f56ce;background:var(--tint)}
+.ai{font-size:13px;justify-content:flex-start;color:#536883;padding:6px 0}.ai:hover{background:none;color:var(--blue)}
+.switch{border-radius:12px;width:30px;height:17px;background:#b3c1d2;display:flex;padding:3px}.switch:after{content:'';background:white;width:11px;height:11px;border-radius:100%}.on .switch{background:var(--blue);justify-content:flex-end}.on{color:var(--blue)}
+.catalog{margin:20px 0 10px;font-weight:700;font-size:15px}.item{display:flex;align-items:center;border-bottom:1px solid #edf1f7}
+.lesson{flex:1;text-align:left;justify-content:flex-start;gap:12px;padding:13px 4px;min-width:0}.lesson b{display:block;font-size:15px}.lesson .count{display:block;margin-top:3px;font-size:12px}.lesson>svg{color:#8395ad}
+.symbol{width:40px;height:40px;border-radius:13px;background:var(--tint);color:var(--blue);display:grid;place-items:center;flex:none}.c1{color:#087e76;background:#e2f7f2}.c2{background:#fff0e5;color:#c45321}
+.tail{margin-top:20px;gap:9px}.tail>*{flex:1}.tail .icon{flex:none}.wide{width:100%}.danger{color:#ae3545}
+.note,.warn{padding:11px 13px;background:var(--tint);border-radius:12px;font-size:13px;color:#285090;margin:10px 0;line-height:1.6}
+.warn{background:#fff2e4;color:#94440d}.entry{margin-top:12px}.entry .line{margin-bottom:4px}.entry .icon{padding:4px;min-width:26px}.entry .icon svg{width:15px}
+.tools{gap:3px}.tools .icon:hover{background:#dae8ff}.panelfoot{position:sticky;bottom:-22px;background:white;padding:12px 0 18px;margin-bottom:-18px;border-top:1px solid var(--line);margin-top:16px}
+.tip{padding:15px 17px;border-radius:19px;max-height:calc(100dvh - 24px);width:min(334px,calc(100vw - 24px));bottom:20px;right:20px;animation:pop .18s ease-out}
+.tip .bird{width:35px}.tip .head{gap:6px}.tip .head b{color:var(--blue);font-size:14px}.tip .tail{margin-top:13px}.tip strong{display:block;font-size:17px;line-height:1.53;margin:12px 0 6px}
+.tip .tail button{padding:7px 9px;font-size:13px}.meter{height:4px;background:#e4edff;margin:9px 0 0;border-radius:8px;overflow:hidden}.meter div{background:var(--blue);height:100%}
+.ring{border:3px solid #2b66ff;box-shadow:0 0 0 3px white,0 0 0 8px #2964ff38,0 7px 16px #16345a35;pointer-events:none;border-radius:12px;z-index:2147483645}
+.ring:after{content:'';position:absolute;inset:-6px;border:2px solid #347afe;border-radius:17px;animation:ripple 2.1s infinite}
+.pointer{position:absolute;right:-16px;bottom:-20px;width:32px;filter:drop-shadow(0px 1px 3px #162d4a40)}
+.toast{left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483647;background:#173351;color:white;padding:11px 18px;border-radius:12px;font-size:14px;width:max-content;max-width:90vw;pointer-events:none}
+.red{background:#e95055;border-radius:50%;width:10px;height:10px;margin:0 6px;animation:ripple 1.7s infinite}
+[hidden]{display:none!important}
+@keyframes pop{from{opacity:.1;transform:translateY(5px)}}@keyframes ripple{0%{opacity:.9}90%,100%{opacity:0;transform:scale(1.075)}}
+@media(max-width:1050px){.panel.dock{top:auto;right:12px;bottom:14px;max-height:calc(100dvh - 30px)}}
+@media(max-width:540px){.panel,.tip{right:12px;bottom:12px}.content{padding:16px}.panel{max-height:calc(100dvh - 24px)}.tip strong{font-size:16px}}
+@media(prefers-reduced-motion:reduce){*,*:after{animation:none!important;transition:none!important}}`
+async function mount(options={}) {
+  if (globalThis.Giljebi.active) return globalThis.Giljebi.active.open()
+  const host=document.createElement('div')
+  host.setAttribute('data-giljebi','')
+  host.style.cssText='all:initial!important;display:block!important;position:fixed!important;z-index:2147483647!important;inset:0 auto auto 0!important;width:0!important;height:0!important'
+  const root=host.attachShadow({mode:options.extension?'closed':'open'})
+  document.documentElement.append(host)
+  const style=document.createElement('style')
+  style.textContent=css
+  root.append(style)
+  const ui=document.createElement('div')
+  ui.id='ui'
+  root.append(ui)
+  const $=sel=>root.querySelector(sel)
+  const scope=options.scope || location.origin
+  const storeKey='giljebi.1.'+scope
+  const storage={
+    read:async()=>JSON.parse(localStorage.getItem(storeKey)||'[]'),
+    write:async items=>localStorage.setItem(storeKey,JSON.stringify(items)),
+    restore:async()=>JSON.parse(sessionStorage.getItem(storeKey)||'null'),
+    session:state=>{try{sessionStorage.setItem(storeKey,JSON.stringify(state))}catch{}},
+    ...options.storage
+  }
+  const built=(options.guides||[]).map(g=>({...cleanGuide(g),keywords:g.keywords||[],icon:g.icon}))
+  let items=[], editId='', mode='home', timer, hintTimer, toastTimer, stepNo=0, current, waiting=false
+  let record=[], editIndex=-1, original, ai=false, voice=false, query='', task=null, lastEl, request=0, savedDraft
+  let toastEl, spoken, dirty=false, activeEl, marker, checking, lastBox, tipAnchor, settle=0
+  const canEdit=options.edit!==false, canAI=options.ai!==false
+  const all=()=>[...built,...items]
+  const watch=new MutationObserver(()=>place())
+  function place() {
+    const modal=['play','record','thinking','edit'].includes(mode) ? topModal() : null
+    const parent=modal || document.documentElement
+    if(host.parentNode===parent) return
+    parent.append(host)
+    host.popover=modal ? 'manual' : null
+    if(modal) try{host.showPopover()}catch{}
+    observe(modal)
+  }
+  function observe(modal) {
+    watch.disconnect()
+    watch.observe(document.documentElement,{subtree:true,attributes:true,attributeFilter:['open']})
+    if(modal) watch.observe(modal,{childList:true})
+  }
+  observe()
+  const time=()=>Date.now()
+  const load=async()=>{
+    items=(await storage.read()).flatMap(g=>{try{return [{...cleanGuide(g),...(g.id?{id:String(g.id)}:{})}]}catch{return []}})
+  }
+  const listen=new AbortController()
+  const bind=(el,name,fn,capture=false)=>el.addEventListener(name,fn,{capture,signal:listen.signal})
+  const toast=(msg,ms=3600)=>{
+    toastEl?.remove()
+    toastEl=document.createElement('div')
+    toastEl.className='toast'
+    toastEl.setAttribute('role','status')
+    toastEl.textContent=msg
+    ui.append(toastEl)
+    clearTimeout(toastTimer)
+    toastTimer=setTimeout(()=>toastEl.remove(),ms)
+  }
+  function speak(text) {
+    if(!voice) return
+    const synth=window.speechSynthesis
+    const v=synth?.getVoices().find(x=>x.localService && /^ko\b/i.test(x.lang))
+    if(!v) {
+      voice=false
+      toast('PC에 설치된 한국어 음성이 없습니다. 글로 안내할게요.')
+      return
+    }
+    if(spoken) synth.cancel()
+    spoken=new SpeechSynthesisUtterance(text)
+    spoken.voice=v
+    spoken.lang=v.lang
+    spoken.rate=.96
+    synth.speak(spoken)
+  }
+  const toggleVoice=()=>action('voice',voice?'소리 끄기':'PC 한국어 음성으로 듣기',voice?'speaker':'mute','icon')
+  const session=state=>storage.session(state?{...state,at:time()}:null)
+  function setMode(next) {
+    request++
+    clearInterval(timer)
+    clearTimeout(hintTimer)
+    timer=null
+    lastEl=activeEl=marker=checking=lastBox=tipAnchor=null
+    if(spoken) { window.speechSynthesis?.cancel(); spoken=null }
+    mode=next
+    place()
+    if(!['play','record'].includes(mode)) session(null)
+  }
+  function panel(title,body,tools='') {
+    ui.innerHTML=`<section class="panel ${options.dock?'dock':''}" aria-label="길제비">
+      <header>${bird}<b class="fill">${esc(title)}</b>${tools}${toggleVoice()}${action('close','접기','minus','icon')}</header>
+      <div class="content">${body}</div></section>`
+  }
+  function minimize() {
+    setMode('closed')
+    ui.innerHTML=`<button type="button" class="bubble" data-act="open">${bird}${esc(options.label||'길제비')}</button>`
+    options.onOpen?.(false)
+  }
+  function home(note='', focus=false) {
+    task=null
+    waiting=false
+    setMode('home')
+    options.onOpen?.(true)
+    panel('길제비',`
+      <div class="heading">어떤 일을 도와드릴까요?</div>
+      <p>한 단계씩 누를 곳을 짚어 드릴게요.</p>
+      <form class="ask"><input id="question" aria-label="사용법 질문" maxlength="180" autocomplete="off" placeholder="예) ${options.practice?'이용자 등록은 어떻게 해요?':esc(built[0]?.title||'보고서 저장은 어떻게 해요?')}" value="${esc(query)}" required>
+      ${action('ask','안내 찾기','arrow','go icon')}</form>
+      ${canAI?`<button class="ai ${ai?'on':''}" data-act="toggleAI" role="switch" aria-checked="${ai}"><span class="switch"></span> 로컬 AI 안내 ${ai?'켜짐':'꺼짐'}</button>`:''}
+      ${ai?'<div class="note">질문과 메뉴·버튼 이름을 이 PC에서만 처리합니다. 개인정보는 질문에 쓰지 마세요.</div>':''}
+      ${note?'<div class="note" role="status">'+esc(note)+'</div>':''}
+      <div class="line catalog"><span>따라 하기</span><small>${all().length}개</small></div>
+      ${all().map((g,i)=>`<div class="item"><button class="lesson" data-act="run:${i}">
+        <span class="symbol c${i%3}">${ico(g.icon||'guide',21)}</span>
+        <span class="fill"><b>${esc(g.title)}</b><span class="count">${g.steps.length}단계${i>=built.length?' · '+esc(options.added||'내 안내'):''}</span></span>${ico('right',16)}</button>
+        ${canEdit&&i>=built.length?action('edit:'+(i-built.length),'수정 및 내보내기','pen','icon'):''}</div>`).join('')||
+        '<p>아직 안내가 없어요. 시연을 기록하거나 다른 사람이 만든 안내 파일을 가져오세요.</p>'}
+      ${canEdit?`<div class="tail">${action('create','안내 만들기','plus','primary')}${action('import','가져오기','import','outline')}</div>
+      <input type="file" hidden accept="application/json,.json" id="file">`:''}
+    `)
+    if(focus) $('#question').focus()
+  }
+  function create() {
+    setMode('create')
+    panel('안내 만들기',`
+      <div class="heading">평소처럼 한 번 해 보세요</div>
+      <p>시작 화면에서 기록을 누른 뒤, 알려 줄 순서대로 메뉴와 입력칸을 선택하세요. 끝나면 설명을 고칠 수 있어요.</p>
+      <div class="warn">시연 중 클릭한 동작은 실제로 실행됩니다. 연습용 자료를 사용하고 전송·삭제는 피하세요.</div>
+      <p>입력값과 화면 사진은 기록하지 않습니다. 공유 전 제목과 설명을 확인하세요.</p>
+      <div class="tail">${action('home','취소',null,'outline')}${action('record','기록 시작','rec','primary')}</div>`)
+  }
+  function recording() {
+    setMode('record')
+    options.onOpen?.(false)
+    session({mode,record})
+    ui.innerHTML=`<aside class="tip" aria-label="시연 기록"><div class="head"><i class="red"></i><b class="fill">기록 중 · <span id="length">${record.length}</span>단계</b>
+      ${action('move','위치 이동','up','icon')}${action('cancel','기록 취소','x','icon')}</div>
+      <p id="last">${esc(record.at(-1)?.text||'이제 웹앱에서 안내할 곳을 누르세요.')}</p>
+      <div class="tail">${action('undo','하나 빼기','prev','outline')}${action('finish','기록 끝','check','primary')}</div></aside>`
+  }
+  function updateRecording(){
+    $('#length').textContent=record.length
+    $('#last').textContent=record.at(-1)?.text||'안내할 곳을 누르세요.'
+    session({mode,record})
+  }
+  function capture(el) {
+    if(record.length>=60) return toast('최대 60단계까지 저장할 수 있습니다.')
+    if(!available(el)) return
+    const target=keyFor(el)
+    if(!target) return toast('이 위치를 기록하지 못했습니다.')
+    const event=eventFor(el)
+    if(record.at(-1)?.target===target && event!=='click') return
+    const known=built.flatMap(g=>g.steps).find(s=>s.target===target && s.event===event)
+    record.push(known?{...known}:{target,event,text:instruction(el)})
+    updateRecording()
+  }
+  function editor(draft,index=-1) {
+    setMode('edit')
+    options.onOpen?.(true)
+    editIndex=index
+    editId=draft.id||''
+    savedDraft=draft
+    panel(index<0?'새 안내':'안내 편집',`
+      <label for="title"><b>안내 제목</b></label>
+      <input id="title" maxlength="70" autocomplete="off" value="${esc(draft.title)}" placeholder="예) 신규 이용자 등록하기">
+      <p class="small">제목과 설명에 개인정보를 쓰지 마세요.</p>
+      ${draft.steps.map((s,i)=>`<div class="entry"><div class="line">
+        <label for="text${i}" class="tag">${i+1} · ${{input:'입력',change:'선택',click:'클릭'}[s.event]}</label>
+        <div class="tools">${action('up:'+i,'위로','up','icon')}${action('down:'+i,'아래로','down','icon')}${action('remove:'+i,'단계 지우기','x','icon')}</div></div>
+        <textarea id="text${i}" rows="2" maxlength="220">${esc(s.text)}</textarea></div>`).join('')}
+      <div class="panelfoot"><div class="row">
+      ${action('back','뒤로','prev','icon')}${index>=0?action('delete','삭제','trash','icon danger'):''}
+      ${action('export','내보내기','export','outline fill')}${action('save','저장','save','primary fill')}</div></div>`)
+    if(index<0 && !draft.title) $('#title').focus()
+  }
+  function formData() {
+    return {...(editId?{id:editId}:{}),title:$('#title').value,steps:savedDraft.steps.map((s,i)=>({...s,text:$('#text'+i).value}))}
+  }
+  async function save(g,index=-1) {
+    if(storage.save) return saveRemote(g,index<0?'':editId)
+    const next=items.slice()
+    if(g) {
+      if(index<0) next.push(cleanGuide(g))
+      else next[index]=cleanGuide(g)
+    } else next.splice(index,1)
+    await storage.write(next)
+    items=next
+    home()
+    toast(g?'이 브라우저에 저장했어요.':'안내를 삭제했어요.')
+  }
+  async function saveRemote(g,id) {
+    const buttons=[...ui.querySelectorAll('.panelfoot button')], label=$('[data-act=save]')
+    const data=g && cleanGuide(g), text=label.innerHTML
+    buttons.forEach(b=>{b.disabled=true})
+    label.textContent='저장 중…'
+    try {
+      const message=await (data ? storage.save(data,id) : storage.remove(id))
+      if(globalThis.Giljebi.active!==api) return
+      await load()
+      home()
+      toast(message || (data?'안내를 저장했어요.':'안내를 삭제했어요.'))
+    } finally {
+      buttons.forEach(b=>{b.disabled=false})
+      label.innerHTML=text
+    }
+  }
+  function download(g) {
+    const file=JSON.stringify({format:'giljebi-1',scope,guide:cleanGuide(g)},null,2)
+    const url=URL.createObjectURL(new Blob([file],{type:'application/json'}))
+    const link=document.createElement('a')
+    link.href=url
+    link.download='길제비-'+g.title.replace(/[\\/:*?"<>|]/g,'_')+'.json'
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(url),5000)
+  }
+  async function upload(file) {
+    if(!file) return
+    if(file.size>160000) throw Error('안내 파일이 너무 큽니다.')
+    const obj=JSON.parse(await file.text())
+    if(obj.format!=='giljebi-1') throw Error('길제비 안내 파일을 선택하세요.')
+    if(obj.scope!==scope) throw Error('다른 웹앱용 안내입니다. 작성한 사이트에서 가져오세요.')
+    editor(cleanGuide(obj.guide))
+    toast('각 단계를 검토한 뒤 저장하세요.')
+  }
+  function remember() {
+    if(!task) session({mode:'play',guide:current,stepNo,waiting})
+  }
+  function showStep() {
+    setMode('play')
+    waiting=false
+    dirty=false
+    options.onOpen?.(false)
+    if(stepNo>=current.steps.length) return finish()
+    const s=current.steps[stepNo], n=current.steps.length, turn=request
+    if(passed(s)) return advance()
+    remember()
+    ui.innerHTML=`<div class="ring" hidden><svg class="pointer" viewBox="0 0 32 32"><path d="M3 2 28 15l-10 2 6 10-5 3-6-11-7 7Z" stroke="white" stroke-width="2.5" stroke-linejoin="round" fill="#255bda"/></svg></div>
+      <aside class="tip" aria-label="단계별 안내"><div class="head">${bird}<b class="fill">${task?'AI 안내 · '+(task.done.length+1)+'단계':(stepNo+1)+' / '+n+' 단계'}</b>
+      ${toggleVoice()}${action('stop','안내 종료','x','icon')}</div>
+      ${task?'':'<div class="meter"><div style="width:'+100*(stepNo+1)/n+'%"></div></div>'}
+      <strong aria-live="polite" id="hint">${esc(s.text)}</strong>
+      <div id="caution" class="warn" hidden>실제로 처리되는 동작입니다. 내용을 확인하고 원할 때만 누르세요.</div>
+      <small id="state" role="status"></small>
+      <div class="tail">${task?action('stop','종료',null,'outline'):action('prev','이전','prev','outline')}
+      ${action('locate','다시 표시',null,'outline')}${action('next',s.event==='input'?'입력 완료':task?'다시 찾기':'건너뛰기',null,'tinted')}</div></aside>`
+    if(!task) $('[data-act=prev]').disabled=before()<0
+    marker=$('.ring')
+    tipAnchor=$('.tip')
+    const start=time()
+    checking=()=>{
+      if(mode!=='play') return
+      if(s.skip && seen(s.skip)) return advance()
+      if(waiting && s.until) {
+        if(seen(s.until)) return advance()
+        if(time()-waiting>2800) {
+          $('#state').textContent='완료 표시를 기다려요. 입력 항목과 오류 메시지를 확인하세요.'
+          $('[data-act=next]').disabled=true
+        }
+      }
+      const el=resolve(s.target)
+      if(!available(el)) {
+        if(activeEl || !lastBox) {
+          marker.hidden=true
+          activeEl=null
+          tipAnchor.removeAttribute('style')
+          lastBox='missing'
+          $('#state').textContent=waiting?'처리 결과를 확인하고 있어요.':'화면에서 해당 항목을 찾고 있어요.'
+        }
+        if(!waiting && time()-start>2000) $('#state').textContent=seen(s.target)?'열려 있는 창을 닫으면 이어서 안내할게요.':s.missing||'해당 항목이 보이지 않아요. 이전 화면으로 돌아가거나 메뉴를 다시 열어 주세요.'
+        return
+      }
+      if(activeEl!==el) {
+        activeEl=el
+        $('#caution').hidden=!(risky.test(labelOf(el))||el.matches('button[type=submit],input[type=submit]'))
+        if(!waiting) $('#state').textContent=defaultHint(s)
+        settle=time()+1500
+      }
+      if(time()<settle) locate()
+      else position(el)
+    }
+    checking()
+    if(request!==turn) return
+    timer=setInterval(checking,140)
+    hintTimer=setTimeout(()=>{
+      if(mode==='play'&&activeEl&&!waiting){
+        $('#state').textContent='천천히 해 보세요. 파란 테두리 안을 확인해 주세요.'
+        speak(s.text)
+      }
+    },23000)
+    speak(s.text)
+  }
+  function passed(s){
+    return !!s.skip && seen(s.skip) || !!s.optional && !available(resolve(s.target))
+  }
+  function before(){
+    let i=stepNo-1
+    while(i>=0 && passed(current.steps[i])) i--
+    return i
+  }
+  function defaultHint(s){
+    return s.event==='input'?'작성 후 다른 곳을 누르거나 입력 완료를 선택하세요.':s.event==='change'?'선택하면 다음 안내로 넘어가요.':'직접 누르면 다음 단계로 넘어가요.'
+  }
+  function locate(){
+    if(!activeEl) return
+    const r=activeEl.getBoundingClientRect()
+    const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+    const covered=hit && hit!==host && !activeEl.contains(hit)
+    if(covered||r.top<8||r.bottom>innerHeight-8||r.left<0||r.right>innerWidth) activeEl.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+    lastBox=null
+    position(activeEl)
+  }
+  function position(el) {
+    const r=el.getBoundingClientRect(), w=tipAnchor.offsetWidth,h=tipAnchor.offsetHeight
+    const box=[r.x,r.y,r.width,r.height,w,h,innerWidth,innerHeight].join(',')
+    if(box===lastBox) return
+    lastBox=box
+    const show=r.top<innerHeight&&r.bottom>0&&r.left<innerWidth&&r.right>0
+    marker.hidden=!show
+    if(!show){tipAnchor.removeAttribute('style');return}
+    Object.assign(marker.style,{left:r.left-6+'px',top:r.top-6+'px',width:r.width+12+'px',height:r.height+12+'px'})
+    const edge=12,gap=25,mid=r.y+r.height/2-h/2
+    const center=r.x+r.width/2-w/2, far=innerWidth-w-edge, low=innerHeight-h-edge
+    const keep=resolveAll(current.steps[stepNo].target).filter(available).map(x=>x.getBoundingClientRect())
+    const spots=[[r.right+gap,mid],[r.left-gap-w,mid],[center,r.bottom+gap],[center,r.top-gap-h],[far,low],[edge,low],[far,edge],[edge,edge]]
+      .map(([x,y])=>[Math.max(edge,Math.min(far,x)),Math.max(edge,Math.min(low,y))])
+    const cover=([x,y])=>keep.reduce((sum,b)=>sum+Math.max(0,Math.min(x+w,b.right+8)-Math.max(x,b.left-8))*Math.max(0,Math.min(y+h,b.bottom+8)-Math.max(y,b.top-8)),0)
+    const [left,top]=spots.reduce((best,spot)=>cover(spot)<cover(best)?spot:best)
+    Object.assign(tipAnchor.style,{right:'auto',bottom:'auto',left:left+'px',top:top+'px'})
+  }
+  function start(g) {
+    query=''
+    current=g
+    stepNo=0
+    task=null
+    showStep()
+  }
+  function finish() {
+    setMode('done')
+    options.onOpen?.(true)
+    panel('길제비',`<div class="heading">안내가 끝났어요</div><p>‘${esc(current.title)}’ 안내를 끝까지 따라 하셨어요.</p>
+      <div class="tail">${action('restart','다시 보기','prev','outline')}${action('home','안내 목록','check','primary')}</div>`)
+    speak('안내가 끝났어요.')
+  }
+  function advance(skip=false) {
+    if(mode!=='play') return
+    if(task) {
+      if(!skip) task.done.push(task.name)
+      return aiNext()
+    }
+    stepNo++
+    if(stepNo>=current.steps.length) return finish()
+    showStep()
+  }
+  function acted() {
+    const s=current.steps[stepNo]
+    if(!s.until) return advance()
+    waiting=time()
+    remember()
+    $('#state').textContent='처리 결과를 확인하고 있어요.'
+    $('[data-act=next]').disabled=true
+  }
+  function visit(e) {
+    if(mode!=='play' && mode!=='record') return
+    if(e.composedPath().includes(host)||!(e.target instanceof Element)||!e.isTrusted) return
+    const el=e.target.closest(targetQuery)
+    if(mode==='record') {
+      if(!el||el.closest(sensitive)) return
+      if(e.type==='click'||(e.type==='focusin' && eventFor(el)==='input')||(e.type==='change' && eventFor(el)==='change')) capture(el)
+      return
+    }
+    checking()
+    if(mode!=='play') return
+    const s=current.steps[stepNo]
+    const target=resolveAll(s.target).find(x=>x.contains(e.target))
+    if(!available(target)) {
+      if(e.type==='click'&&el&&!waiting) {
+        $('#state').textContent='다른 곳을 눌렀어요. 파란 테두리 안을 다시 확인하세요.'
+        setTimeout(()=>{if(mode==='play') locate()},80)
+      }
+      return
+    }
+    if(e.type==='input' && s.event==='input') dirty=true
+    if(e.type===s.event && s.event!=='input' || s.event==='input' && e.type==='change' && dirty) acted()
+  }
+  function findGuide(text) {
+    const key=s=>s.toLowerCase().replace(/[^a-z0-9가-힣]/g,'')
+    const q=key(text)
+    let score=0, best=null
+    for(const g of all()) {
+      const exact=Math.max(0,...[g.title,...(g.keywords||[])].map(key).filter(k=>k.length>1&&q.includes(k)).map(k=>k.length))
+      const matches=g.title.split(/\s+/).map(x=>key(x).replace(/하기$|보기$|받기$/,'')).filter(k=>k.length>=2 && q.includes(k))
+      const v=exact?50+exact:matches.length*4
+      if(v>score){score=v;best=g}
+    }
+    return best
+  }
+  const localRequest=options.ask || (async data=>{
+    const r=await fetch('http:/'+'/127.0.0.1:18427/ask',{method:'POST',headers:{'Content-Type':'application/json','X-Giljebi':'1'},body:JSON.stringify(data),credentials:'omit',redirect:'error',signal:AbortSignal.timeout(95000)})
+    return r.json()
+  })
+  async function aiNext() {
+    const job=task
+    if(!job) return
+    if(job.done.length>=15) return home('15단계까지 안내했어요. 더 필요한 작업을 적어 주세요.')
+    setMode('thinking')
+    const token=request
+    options.onOpen?.(false)
+    ui.innerHTML=`<aside class="tip"><div class="head">${bird}<b class="fill">이 PC에서 찾고 있어요</b>${action('stop','중단','x','icon')}</div><p>처음에는 모델을 준비하는 시간이 필요해요.</p></aside>`
+    await new Promise(ok=>setTimeout(ok,job.done.length?680:60))
+    if(request!==token) return
+    const list=job.done.length ? [] : all().slice(0,20).map(g=>({g,name:'안내 · '+g.title}))
+    for(const el of document.querySelectorAll(targetQuery)) {
+      if(list.length>=70) break
+      if(!available(el)) continue
+      const name=labelOf(el)
+      if(!name||unsafe.test(name)||job.done.includes(name)) continue
+      const target=keyFor(el)
+      if(target) list.push({el,target,name})
+    }
+    if(!list.length) return home('더 짚을 수 있는 항목이 없어요. 현재 화면에서 결과를 확인해 주세요.')
+    try {
+      const result=await localRequest({goal:job.goal,choices:list.map(x=>x.name),done:job.done})
+      if(request!==token) return
+      if(result.error) return home(result.error)
+      const item=list[result.index-1]
+      if(!item) return home(job.done.length?'더 안내할 항목을 찾지 못했어요. 작업 결과를 확인해 주세요.':'관련 메뉴를 찾지 못했어요. 작업을 좀 더 구체적으로 적어 주세요.')
+      if(item.g) return start(item.g)
+      const el=resolve(item.target)
+      if(!available(el)||labelOf(el)!==item.name) return home('화면이 바뀌었어요. 질문을 다시 실행해 주세요.')
+      job.name=item.name
+      current={title:job.goal,steps:[{target:item.target,event:eventFor(el),text:eventFor(el)==='click'?'‘'+item.name+'’ 항목을 눌러 보세요.':instruction(el)}]}
+      stepNo=0
+      showStep()
+    } catch {
+      if(request===token) home('로컬 AI 연결이 필요해요. PC에서 시작.cmd를 실행하고 열린 연습실이나 확장 프로그램에서 다시 시도하세요.')
+    }
+  }
+  function ask(){
+    query=$('#question').value.trim()
+    if(!query) return $('#question').focus()
+    const g=findGuide(query)
+    if(g) return start(g)
+    if(!ai) return home(canAI?'일치하는 안내가 없어요. 목록에서 고르거나 로컬 AI 안내를 켜 주세요.':'일치하는 안내가 없어요. 목록에서 골라 주세요.',true)
+    task={goal:query,done:[]}
+    aiNext()
+  }
+  function leave(min=false){
+    if(mode==='record'||mode==='edit'){
+      if(!confirm('작성 중인 안내를 닫을까요? 저장하지 않은 변경 내용은 사라집니다.')) return
+    }
+    if(min) minimize()
+    else home()
+  }
+  async function command(id) {
+    const [name,k]=id.split(':')
+    const i=Number(k)
+    switch(name){
+      case 'open':case 'home':case 'stop':home();break
+      case 'close':leave(true);break
+      case 'back':case 'cancel':leave();break
+      case 'voice':{
+        voice=!voice
+        if(voice) speak(mode==='play'?current.steps[stepNo].text:'음성 안내를 켰어요.')
+        else if(spoken) window.speechSynthesis?.cancel()
+        $('[data-act=voice]').outerHTML=toggleVoice()
+        break
+      }
+      case 'toggleAI':query=$('#question').value;ai=!ai;home();break
+      case 'ask':ask();break
+      case 'run':start(all()[i]);break
+      case 'restart':start(current);break
+      case 'prev':if(before()>=0){stepNo=before();showStep()}break
+      case 'next':advance(task && current.steps[0].event!=='input');break
+      case 'locate':locate();speak(current.steps[stepNo].text);break
+      case 'create':create();break
+      case 'record':record=[];recording();break
+      case 'move':{
+        const t=$('.tip')
+        const up=t.style.top!=='16px'
+        t.style.top=up?'16px':'auto';t.style.bottom=up?'auto':'16px'
+        $('[data-act=move]').innerHTML=ico(up?'down':'up')
+        break
+      }
+      case 'undo':record.pop();updateRecording();break
+      case 'finish':if(record.length) editor({title:'',steps:record.slice()});else toast('먼저 웹앱에서 한 곳 이상 눌러 주세요.');break
+      case 'edit':editor(items[i],i);break
+      case 'remove':case 'up':case 'down':{
+        const g=formData(),steps=g.steps, dest=i+(name==='up'?-1:1)
+        if(name==='remove'){
+          if(steps.length===1) return toast('한 단계 이상 필요해요.')
+          steps.splice(i,1)
+        } else {
+          if(dest<0||dest>=steps.length) return
+          ;[steps[i],steps[dest]]=[steps[dest],steps[i]]
+        }
+        const y=$('.panel').scrollTop
+        editor(g,editIndex)
+        $('.panel').scrollTop=y
+        break
+      }
+      case 'save':await save(formData(),editIndex);break
+      case 'delete':if(confirm('이 안내를 삭제할까요?')) await save(null,editIndex);break
+      case 'export':download(formData());break
+      case 'import':$('#file').click();break
+    }
+  }
+  const error=err=>toast(err instanceof SyntaxError?'올바른 안내 파일을 선택하세요.':err.message||'해당 작업을 마치지 못했습니다.')
+  ui.addEventListener('click',e=>{
+    const button=e.target.closest('[data-act]')
+    if(!button) return
+    e.preventDefault()
+    command(button.dataset.act).catch(error)
+  })
+  ui.addEventListener('submit',e=>{e.preventDefault();ask()})
+  ui.addEventListener('change',e=>{if(e.target.id==='file'){upload(e.target.files[0]).catch(error);e.target.value=''}})
+  bind(document,'keydown',e=>{
+    if(topModal()&&!topModal().contains(host)) return
+    if(e.key==='Escape'&&mode!=='closed'&&!e.defaultPrevented){
+      e.preventDefault()
+      leave(['home','done'].includes(mode))
+    }
+  })
+  for(const ev of ['click','focusin','input','change']) bind(document,ev,visit,true)
+  for(const ev of ['wheel','touchmove','keydown','pointerdown']) bind(document,ev,e=>{if(!e.composedPath().includes(host)) settle=0},true)
+  for(const ev of ['scroll','resize']) bind(window,ev,()=>{if(activeEl) position(activeEl)},true)
+  const busy=()=>['record','edit'].includes(mode)
+  const api={
+    open(){if(mode==='closed')home()},
+    toggle(){if(mode==='closed')home();else leave(true)},
+    create(){if(!canEdit||busy())return false;create();return true},
+    edit(id){
+      const i=items.findIndex(g=>g.id===id)
+      if(!canEdit||busy()||i<0) return false
+      editor(items[i],i)
+      return true
+    },
+    start(id){
+      const g=items.find(g=>g.id===id)
+      if(!g||busy()) return false
+      start(g)
+      return true
+    },
+    async reload(){
+      const before=JSON.stringify(items)
+      await load()
+      if(mode==='home' && before!==JSON.stringify(items)){query=$('#question').value;home()}
+    },
+    stop(){home()},
+    destroy(){setMode('closed');listen.abort();watch.disconnect();clearTimeout(toastTimer);host.remove();delete globalThis.Giljebi.active}
+  }
+  globalThis.Giljebi.active=api
+  let resume,problem=''
+  try {
+    await load()
+    resume=await storage.restore()
+  } catch {problem='저장 공간을 읽지 못했어요. 안내 파일을 내보내 보관하세요.'}
+  if(globalThis.Giljebi.active!==api) return api
+  if(resume && time()-resume.at<1800000){
+    try{
+      if(resume.mode==='record'){
+        record=resume.record.length?cleanGuide({title:'시연',steps:resume.record}).steps:[]
+        recording()
+        return api
+      }
+      if(resume.mode==='play'){
+        current=cleanGuide(resume.guide)
+        stepNo=resume.stepNo
+        showStep()
+        if(resume.waiting && current.steps[stepNo]?.until) acted()
+        return api
+      }
+    }catch{}
+  }
+  if(options.open) home(problem)
+  else minimize()
+  return api
+}
+globalThis.Giljebi={mount}
+})()
+</script>
+<!-- 길제비 끝 -->
+
+<script></script>
+</body>
+</html>

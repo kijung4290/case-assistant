@@ -1,0 +1,8 @@
+
+/* 비서실 휴대폰 화면의 탭 */
+.office-tabs{position:fixed;z-index:9;inset:0 0 auto 0;height:calc(48px + env(safe-area-inset-top));padding:calc(6px + env(safe-area-inset-top)) 12px 4px;display:flex;gap:6px;background:var(--bg-canvas)}
+.office-tabs a{flex:1;display:grid;place-items:center;border-radius:12px;color:var(--ink-secondary);font-weight:700;font-size:15px;text-decoration:none}
+.office-tabs [aria-current]{background:var(--surface-card);box-shadow:var(--relief);color:var(--clay-blue-text)}
+.phone .office-tabs+#shell{height:calc(var(--screen,100dvh) - 48px - env(safe-area-inset-top));margin-top:calc(48px + env(safe-area-inset-top));padding-top:6px}
+body.opening #list::before{content:'비서톡을 여는 중…';display:block;padding:36px 10px;text-align:center;color:var(--ink-muted)}
+.phone .success{top:calc(134px + env(safe-area-inset-top))}

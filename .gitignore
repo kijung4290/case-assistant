@@ -16,5 +16,6 @@ config/office.json
 # 앱 빌드 산출물
 node_modules/
 app/node_modules/
+talk-src/.build/
 app/release/
 app/dist/

@@ -1,0 +1,803 @@
+import { icon, image, art, face, twins, escape as esc } from './art'
+import { marked } from 'marked'
+import purify from 'dompurify'
+import { mountGuides } from './usage'
+import qrcode from 'qrcode-generator'
+
+const $=s=>document.querySelector(s)
+const g=name=>$('[data-guide="'+name+'"]')
+const stream=$('#stream'), field=g('message'), recipient=g('recipient'), dialog=$('dialog')
+const drafts=new Map(), approved=new Set(), sharedTeams=new Set()
+const compact=matchMedia('(max-width: 720px)')
+const phone=!!window.talk.phone
+// 사례관리 비서실의 비서톡에서만 참이다(office/embed.mjs). 업데이트·휴대폰 연결·낮밤 화면은 비서실이 맡는다.
+const office=typeof __OFFICE__==='boolean'&&__OFFICE__
+const watching=()=>phone?document.visibilityState==='visible':document.hasFocus()
+let state, current, rows=[], more=false, tab='chats', quote=null, serial=0, submitting=false, search='', showHidden=false
+const person=id=>state.people.find(p=>p.id===id)
+const room=()=>state.rooms.find(t=>t.id===current)
+const peer=t=>person(t.peers[0])
+const portrait=t=>t.kind==='direct'&&!t.observer?face(peer(t)):twins(peer(t),person(t.peers[1]))
+const title=t=>t.alias||originalTitle(t)
+const originalTitle=t=>t.observer?t.peers.map(id=>person(id).name).join(' · '):t.title
+const guide=t=>t.peers.length===1&&t.peers[0]===state.park
+const clock=d=>new Date(d).toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'})
+const day=d=>new Date(d).toLocaleDateString('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'})
+const when=d=>!d?'':day(d)===day(Date.now())?clock(d):new Date(d).toLocaleDateString('ko-KR',{month:'short',day:'numeric'})
+const button=(key,label,ico='',cls='btn btn-secondary')=>`<button type="button" class="${cls}" data-guide="${key}">${ico?icon(ico,17):''}${label}</button>`
+const tool=(key,label,ico)=>`<button type="button" data-guide="${key}" aria-label="${label}" title="${label}">${icon(ico,17)}</button>`
+const confirmBtn=(key,label,ico)=>button(key,label,ico,'btn btn-primary')
+const hint=(text)=>`<p class="hint">${text}</p>`
+const input=(id,name,value='',length=60)=>`<label class="label">${name}<input data-guide="${id}" class="clay-input" type="text" maxlength="${length}" value="${esc(value)}" autocomplete="off"></label>`
+function notice(text) {
+  if(dialog.open)$('#dialog-hint').textContent=text
+  else window.showToast(text)
+}
+window.addEventListener('unhandledrejection',e=>{notice(e.reason.message || '잠시 뒤 다시 시도해 주세요.')})
+async function api(action,params) {
+  const result=await window.talk.request(action,params)
+  if(result.error) throw Error(result.error)
+  return result.value
+}
+function theme(dark) {
+  document.body.classList.toggle('night-mode',dark)
+  const btn=g('theme')
+  btn.title=dark?'낮 모드':'야간 모드'
+  btn.setAttribute('aria-label',btn.title)
+  btn.innerHTML=icon(dark?'Sun':'Moon')
+  localStorage.theme=dark?'dark':'light'
+}
+function setTab(mode) {
+  tab=mode
+  g('filter').value=''
+  g('filter').placeholder=mode==='chats'?'대화방 검색':'에이전트 검색'
+  for(const key of ['chats','agents'])g(key).setAttribute('aria-pressed',String(mode===key))
+  showHidden=false
+  renderList()
+}
+function status(p) {
+  if(!p.active)return '연결 해제됨'
+  if(p.code==='park')return phone?'PC에서 실행 중':'이 PC에서 실행 중'
+  if(p.assistant){
+    if(!p.ready)return state.assistants.fixed&&state.assistants.phase==='starting'?'다시 잇는 중':'다시 연결 필요'
+    if(p.listening)return '대화 모드 · 바로 답할 수 있어요'
+    if(!p.seen)return '승인됨 · 첫 확인 대기'
+    return '수신함 확인 '+when(p.seen)+(p.replied?' · 답장 수신':'')
+  }
+  if(p.code==='api')return p.ready?'로컬 API 사용 중':'로컬 API 꺼짐'
+  return p.ready?phone?'PC에 설치됨':'이 PC에 설치됨':'설치 필요'
+}
+function renderList(){
+  const q=g('filter').value.trim().toLowerCase()
+  const matches=name=>name.toLowerCase().includes(q)
+  let out=''
+  if(tab==='chats'){
+    const rooms=state.rooms.filter(t=>(t.hidden===showHidden||q)&&matches(title(t)))
+      .sort((a,b)=>b.pinned-a.pinned||b.seq-a.seq||(b.kind==='group')-(a.kind==='group'))
+    out=rooms.map(t=>{
+      const info=t.errors.length?'답변을 확인해 주세요':t.busy?person(t.busy).name+' 답변 중…':t.last||(t.kind==='group'?'참여자 '+(t.peers.length+1)+'명':peer(t).description)
+      return `<button data-guide="room" data-room="${t.id}" class="line ${t.id===current?'selected':''}" aria-current="${t.id===current}">
+        ${portrait(t)}<span class="detail"><strong>${esc(title(t))}${t.pinned?icon('Pin',13):''}</strong><small>${esc(info)}</small></span>
+        <span class="meta">${when(t.time)}${t.unread&&t.id!==current?'<b>'+t.unread+'</b>':''}${t.hidden?icon('EyeOff',15):''}</span></button>`
+    }).join('')
+    if(!out)out=hint('조건에 맞는 대화방이 없어요.')
+    if(!q && state.rooms.some(t=>t.hidden))out+=button('hidden',showHidden?'일반 대화 보기':'숨긴 대화 보기',showHidden?'Eye':'EyeOff','minor')
+  }else{
+    out=state.people.filter(p=>p.id!==state.me&&p.active&&matches(p.name)).map(p=>`<button class="line" data-guide="${p.id===state.park?'offline':'agent'}" data-agent="${p.id}">
+       ${face(p)}<span class="detail"><strong>${esc(p.name)}</strong><small>${status(p)}</small></span>${icon('ChevronRight',16)}</button>`).join('')||hint('일치하는 에이전트가 없어요.')
+    out=button('assist-list',twins({code:'pickle'},{code:'muse'})+'<span>비서 앱 연결<small>피클 · 뮤즈 · 듀엣 · 닷츠</small></span>'+icon('Plus',19),'','assist-link btn btn-weak')+
+      button('team',twins({code:'codex'},{code:'duet'})+'<span>팀 만들기<small>연결된 AI를 골라 역할 나누기</small></span>'+icon('Plus',19),'','assist-link btn btn-weak')+out
+    out+=`<div class="list-tools">${button('rescan','다시 찾기','RefreshCw','minor')}${phone?'':button('api','API 연결','Plug','minor')}</div>`
+  }
+  $('#list').innerHTML=out
+}
+function renderHeader(){
+  const t=room(),group=t.kind==='group', p=peer(t)
+  const line=t.observer?'관찰 중 · 읽기 전용':t.team?'팀 · '+t.peers.map(i=>person(i).name+(t.team.roles[i]?'('+t.team.roles[i]+')':'')).join(' · '):group?t.peers.map(i=>person(i).name).join(' · '):status(p)
+  $('#room').innerHTML=portrait(t)+`<div class="detail"><h2>${esc(title(t))}</h2><small>${!group&&!t.observer?'<i class="lamp '+(p.ready?'on':'')+'"></i>':''}${esc(line)}</small></div>`
+  const to=recipient.value
+  recipient.hidden=!group
+  if(group) {
+    recipient.innerHTML='<option value="">모두에게</option>'+t.peers.filter(i=>person(i).active).map(i=>`<option value="${i}">${esc(person(i).name)}에게</option>`).join('')
+    if([...recipient.options].some(o=>o.value===to))recipient.value=to
+  }
+  $('#write').hidden=t.observer||!t.peers.some(i=>person(i).active)
+  field.placeholder=guide(t)?'박주임에게 사용법을 물어보세요':group?'@이름 질문으로 한 명에게 보내기':p.name+'에게 메시지 보내기'
+  $('#privacy').innerHTML=guide(t)?icon('LockKeyhole',13)+'이 대화는 PC 안에서만 처리돼요':t.peers.some(id=>person(id).code!=='api')?icon('ShieldCheck',14)+'AI 서비스에 전송 · 개인정보 입력 금지':icon('Plug',14)+'연결된 프로그램의 받은 편지함으로 전달해요'
+  const replied=rows.some(m=>m.sender_id!==state.me)
+  const slow=t.waiting.filter(w=>!person(w.id).listening)
+  $('#feedback').innerHTML=(slow.length?`<div class="late"><span>${slow.map(w=>'<strong>'+esc(person(w.id).name)+'</strong>').join(', ')} · ${when(slow[0].since)}에 보낸 질문을 아직 확인하지 않았어요. 비서 앱은 불러야 보러 와요.</span>${button('call-assistants','부르기','ArrowRight','btn btn-weak btn-sm')}</div>`:'')+(t.team&&!t.busy&&replied&&!search?button('team-sum','팀 의견 정리하기','ArrowRight','minor'):'')+(t.busy?`<div class="waiting"><i></i>${esc(person(t.busy).name)} 답변 중…</div>`:'')+
+    t.errors.map(e=>`<div>${icon('TriangleAlert',15)}${esc(person(e.agent).name)} · ${esc(e.message)}</div>`).join('')
+  g('send').innerHTML=icon(t.busy?'StopCircle':'SendHorizontal',22)
+  g('send').title=t.busy?'답변 중단':'보내기'
+  g('send').setAttribute('aria-label',g('send').title)
+  g('send').classList.toggle('stopping',!!t.busy)
+}
+function welcome(){
+  const t=room()
+  if(guide(t))return `<div class="welcome">${art()}<h2>반가워요, <em>박주임</em>이에요!</h2>
+    <p>에이전트를 골라 대화를 시작하거나<br>저에게 비서톡 사용법을 물어보세요.</p>
+    <div class="prompts">
+      ${promptBtn('start','1:1 대화하기','icon-chat')}
+      ${promptBtn('team','팀 만들기','icon-people')}
+      ${button('assistants',twins({code:'pickle'},{code:'muse'})+'비서 앱 연결','','btn btn-secondary prompt pair-prompt')}
+      ${promptBtn('save','기록 저장 위치','icon-folder')}
+    </div></div>`
+  const list=t.peers.map(i=>person(i))
+  const disabled=list.filter(p=>!p.ready).map(p=>esc(p.name)).join(', ')
+  if(!list.some(p=>p.active))return hint('등록이 해제된 대화방이에요. 기존 기록은 계속 볼 수 있어요.')
+  if(list.some(p=>p.assistant)){
+    const off=list.some(p=>p.active&&p.assistant&&!p.ready)
+    const detail=t.team&&!off?'질문을 보내면 PC의 AI가 차례로 답하고, 비서 앱은 수신함을 확인할 때 답해요.'+(t.team.share?'<br>팀원은 서로의 앞선 답을 함께 봐요.':''):off?'연결이 끝난 비서가 있어요. 같은 이름으로 다시 연결하면 이 대화가 이어져요.':
+      '비서 앱에 “비서톡 수신함을 확인해 줘”라고 보내세요.<br>자동 확인 주기는 지원하는 비서 앱에서 설정하세요.'
+    return `<div class="welcome"><div class="ensemble">${list.slice(0,4).map(p=>face(p,'big')).join('')}</div>
+      <h2>${esc(title(t))}</h2><p>${detail}</p>${button('assistants',off?'비서 다시 연결':'연결 상태 보기','Plug','btn btn-weak')}</div>`
+  }
+  const online=list.some(p=>p.code!=='api')
+  const desc=disabled?disabled+' 연결을 확인해 주세요.':!online?'연결된 프로그램이 받은 편지함에서 메시지를 확인할 수 있어요.':
+    list.length>1?'모두에게 보내면 표시된 순서대로 답해요.<br>한 명만 지정해도 대화 내용은 그룹에 공유돼요.':'이 PC에서 로그인한 계정으로 답해요.<br>질문과 최근 대화가 해당 AI 서비스로 전송돼요.'
+  return `<div class="welcome"><div class="ensemble">${list.slice(0,4).map(p=>face(p,'big')).join('')}</div>
+    <h2>${esc(title(t))}</h2><p>${desc}</p>${disabled?button('agents','에이전트 확인','Bot','btn btn-weak'):''}
+    ${online&&!disabled?'<div class="prompts">'+['아이디어 모으기','코드 검토하기','내용 요약하기'].map((s,i)=>promptBtn('idea'+i,s,['icon-idea','icon-approve','icon-document'][i])).join('')+'</div>':''}</div>`
+}
+const promptBtn=(key,name,img)=>button(key,image(img)+name,'','btn btn-secondary prompt')
+function body(m){
+  const raw=esc(m.content)
+  if(m.sender_id===state.me || person(m.sender_id).code==='api'||person(m.sender_id).assistant)return '<div class="text">'+raw+'</div>'
+  const html=marked.parse(raw,{breaks:true})
+  return purify.sanitize(html,{ALLOWED_TAGS:['p','br','strong','em','pre','code','ul','ol','li','blockquote','h1','h2','h3','h4','hr','table','tbody','thead','th','td','tr','del'],ALLOWED_ATTR:[]})
+}
+function renderStream(scroll=false) {
+  const top=stream.scrollTop
+  const bottom=stream.scrollHeight-stream.clientHeight-top<55
+  let date=''
+  let out=more?button('older','이전 메시지 더 보기','ArrowUp','btn btn-secondary btn-sm more'):''
+  if(search)out+=hint(rows.length?'‘'+esc(search)+'’ 검색 결과':'일치하는 메시지가 없어요.')
+  if(!rows.length&&!search)out=welcome()
+  const byId=new Map(rows.map(r=>[r.id,r]))
+  for(const m of rows) {
+    const p=person(m.sender_id),mine=p.id===state.me
+    const ref=byId.get(m.reply_to)
+    const to=mine&&m.target?person(m.target):null
+    const label=day(m.created_at)
+    if(date!==label){date=label;out+=`<div class="date">${label}</div>`}
+    out+=`<article class="${mine?'mine':''}" data-mid="${m.id}">
+      ${mine?'':face(p,'small')}
+      <div class="item">${mine?to?'<strong>@'+esc(to.name)+'</strong>':'':'<strong>'+esc(p.name)+'</strong>'}
+        <div class="balloon">${ref&&(mine||room().kind==='group')?'<div class="ref">'+esc(ref.content.slice(0,100))+'</div>':''}${body(m)}</div>
+        <div class="time">${mine?'<span title="'+(m.pending?'수신 확인 대기':'수신 확인')+'">'+icon(m.pending?'Check':'CheckCheck',15)+'</span>':''}${clock(m.created_at)}
+          ${tool('copy','복사','Copy')}${room().observer?'':tool('reply','답장','Reply')}</div>
+      </div></article>`
+  }
+  stream.innerHTML=out
+  stream.scrollTop=scroll||bottom?stream.scrollHeight:top
+}
+async function refresh(scroll=false) {
+  const ticket=++serial
+  const next=await api('state')
+  if(ticket!==serial)return
+  state=next
+  if(!room()) current=state.rooms.find(guide).id
+  const t=room()
+  const history=await api('history',{id:current,query:search})
+  if(ticket!==serial)return
+  if(rows.length>80 && rows.at(-1)?.seq===history.items.at(-1)?.seq) {
+    rows=[...rows.slice(0,-history.items.length),...history.items]
+  } else {
+    rows=history.items
+    more=history.more
+  }
+  if(t.unread&&!search&&watching()&&(!compact.matches||document.body.classList.contains('opened'))) {
+    void api('see',{id:current,seq:t.seq})
+    t.unread=0
+  }
+  renderList()
+  renderHeader()
+  renderStream(scroll)
+}
+async function openRoom(id) {
+  if(current)drafts.set(current,{text:field.value,to:recipient.value,quote})
+  current=id
+  rows=[]
+  localStorage.room=id
+  $('#finder').hidden=true;g('keyword').value='';search=''
+  document.body.classList.add('opened')
+  const draft=drafts.get(id)
+  field.value=draft?.text||''
+  recipient.value=''
+  setQuote(draft?.quote)
+  fit()
+  await refresh(true)
+  if(draft?.to)recipient.value=draft.to
+  if(!compact.matches)$('#list .selected')?.scrollIntoView({block:'nearest'})
+  if(!compact.matches)field.focus()
+}
+function setQuote(m) {
+  quote=m||null
+  $('#quote').hidden=!quote
+  $('#quote').innerHTML=quote?`<span>${icon('Reply',16)} ${esc(m.content.slice(0,95))}</span>${tool('unquote','답장 취소','X')}`:''
+}
+function fit(){
+  field.style.height='auto'
+  field.style.height=Math.min(field.scrollHeight,145)+'px'
+}
+async function send() {
+  if(submitting)return
+  const t=room()
+  if(t.busy)return api('stop',{id:t.id})
+  let text=field.value.trim()
+  if(!text){field.focus();return}
+  if(new TextEncoder().encode(text).length>16384)return notice('메시지가 16KB를 넘어요. 나눠서 보내 주세요.')
+  let target=recipient.hidden?'':recipient.value
+  if(t.kind==='group'&&text.startsWith('@')){
+    const matches=t.peers.map(person).filter(p=>p.active).sort((a,b)=>b.name.length-a.name.length)
+    const match=matches.find(p=>text.toLowerCase().startsWith('@'+p.name.toLowerCase())&&/\s/.test(text[1+p.name.length]||''))
+    if(!match)return notice('방에 있는 @이름 뒤에 공백과 질문을 적어 주세요.')
+    if(target&&target!==match.id)return notice('받는 대상과 @이름이 달라요. 한 명을 선택해 주세요.')
+    target=match.id
+    text=text.slice(match.name.length+1).trim()
+    if(!text||text.startsWith('@'))return notice('한 명을 지정하거나 모두에게 보내 주세요.')
+  }
+  const selected=(target?[target]:t.peers).map(person).filter(p=>p.active)
+  const ai=selected.filter(p=>!['park','api'].includes(p.code))
+  const missing=ai.filter(p=>!p.ready)
+  if(missing.some(p=>p.assistant))return assistantPanel()
+  if(missing.length)return notice('도구 설치 후 에이전트 탭에서 다시 찾아 주세요.')
+  const sharing=!!t.team?.share&&ai.some(p=>p.assistant)&&!sharedTeams.has(t.id)
+  if(sharing||ai.some(p=>!approved.has(p.id))){
+    return modal('AI에게 보낼까요?',`<div class="ensemble">${ai.map(p=>face(p)).join('')}</div>
+      ${ai.some(p=>p.assistant)?'<p>'+ai.filter(p=>p.assistant).map(p=>esc(p.name)).join(', ')+' 비서에게는 Cloudflare를 통해 이번 질문을 보내요. '+(t.team?.share?'이 팀에서는 앞선 팀 대화(최대 8개)도 함께 전달해요.':'이전 기록은 전달하지 않아요.')+' 비서가 수신함을 확인해야 답변이 와요.</p>':''}
+      ${ai.some(p=>!p.assistant)?'<p>'+ai.filter(p=>!p.assistant).map(p=>esc(p.name)).join(', ')+' 서비스에 질문과 최근 대화 최대 12개를 보내요. 사용량이나 요금이 발생할 수 있어요.</p>':''}
+      <p>이용자의 이름, 연락처, 상담 내용은 보내지 마세요. 앱을 닫을 때까지 선택한 AI에 다시 묻지 않아요.</p>`,
+      confirmBtn('approve','확인하고 전송','SendHorizontal'),()=>{ai.forEach(p=>approved.add(p.id));sharedTeams.add(t.id);closeModal();return send()})
+  }
+  submitting=true
+  try {
+    await api('send',{id:t.id,text,target,replyTo:quote?.id,approved:[...approved]})
+    drafts.delete(t.id)
+    if(t.id===current) {
+      field.value='';setQuote(null);fit()
+      g('keyword').value='';search='';$('#finder').hidden=true
+      signal('sent')
+    }
+    await refresh(true)
+    field.focus()
+  }finally{submitting=false}
+}
+function signal(key){
+  const el=document.createElement('span')
+  el.className='success'
+  el.dataset.guide=key
+  el.textContent=({sent:'보냈어요',created:'대화를 열었어요',updated:'저장했어요'})[key]
+  document.querySelectorAll('.success').forEach(e=>e.remove())
+  $('#shell').append(el)
+  setTimeout(()=>el.remove(),1800)
+}
+function modal(name,content,action='',submit=null) {
+  if(dialog.open)dialog.close()
+  dialog.innerHTML=`<div class="bar"><h2 id="heading">${name}</h2>${tool('close','닫기','X')}</div>
+    <div class="inside">${content}</div><div id="dialog-hint" role="status"></div>
+    ${action?'<div class="actions">'+button('close','취소')+action+'</div>':''}`
+  if(submit) {
+    const btn=dialog.querySelector('.actions button:last-child')
+    btn.onclick=async()=>{btn.disabled=true;try{await submit()}finally{btn.disabled=false}}
+  }
+  dialog.showModal()
+}
+function closeModal(){dialog.close()}
+function create(group=false) {
+  const available=state.people.filter(p=>p.id!==state.me&&p.id!==state.park&&p.active)
+  const selected=[]
+  modal(group?'그룹 만들기':'새 대화',
+    hint('한 명을 고르면 1:1 대화가 열려요. 여러 명을 고르면 그룹을 만들 수 있어요. PC의 AI는 바로 답하고, 비서 앱은 불러야 보러 와서 답해요.')+
+    '<div class="choices">'+available.map(p=>`<button class="line" data-guide="choose" data-pick="${p.id}" aria-pressed="false">${face(p)}<span class="detail"><strong>${esc(p.name)}</strong><small>${status(p)}</small></span><b></b></button>`).join('')+
+    '</div><div id="group-title" hidden>'+input('title','그룹 이름')+'</div>',
+    confirmBtn('create','대화 열기','ArrowRight'),async()=>{
+      if(!selected.length)return notice('대화할 에이전트를 골라 주세요.')
+      const name=g('title').value.trim()
+      if(selected.length>1&&!name)return notice('그룹 이름을 입력해 주세요.')
+      const id=await api('start',{members:selected,title:name})
+      closeModal();setTab('chats');await openRoom(id);signal('created')
+    })
+  function update(){
+    dialog.querySelectorAll('[data-pick]').forEach(b=>{
+      const index=selected.indexOf(b.dataset.pick)
+      b.setAttribute('aria-pressed',String(index>=0))
+      b.querySelector(':scope > b').textContent=index>=0?index+1:''
+      b.dataset.guide=index>=0?'chosen':selected.length===1?'second':'choose'
+    })
+    $('#group-title').hidden=selected.length<2
+    g('create').textContent=selected.length>1?'그룹 만들기':'대화 열기'
+    g('create').disabled=!selected.length
+  }
+  for(const b of dialog.querySelectorAll('[data-pick]'))b.onclick=()=>{
+    const id=b.dataset.pick,at=selected.indexOf(id)
+    if(at>=0)selected.splice(at,1)
+    else selected.push(id)
+    update()
+  }
+  update()
+}
+const teamRoles=['','아이디어 내기','자료 조사','초안 쓰기','검토하기','정리하기']
+const rolePick=(key,value='')=>`<select data-guide="${key}" class="clay-input" aria-label="역할">${[...new Set([...teamRoles,value])].map(r=>`<option value="${esc(r)}" ${r===value?'selected':''}>${esc(r||'역할 없이')}</option>`).join('')}</select>`
+const shareBox=(on)=>`<label class="check"><input type="checkbox" data-guide="team-share" ${on?'checked':''}>팀원끼리 앞선 답 함께 보기</label>`
+// 연결된 AI를 골라 역할을 나눈다.
+function createTeam(){
+  const all=state.people.filter(p=>p.active&&p.id!==state.me&&p.id!==state.park&&p.code!=='api').sort((a,b)=>b.ready-a.ready||!!b.assistant-!!a.assistant)
+  const picked=[]
+  const waiting=all.filter(p=>!p.ready)
+  modal('팀 만들기',input('team-name','팀 이름')+'<div class="choices">'+all.filter(p=>p.ready).map(p=>`<div class="teammate"><button class="line" data-guide="team-pick" data-pick="${p.id}" aria-pressed="false">${face(p)}<span class="detail"><strong>${esc(p.name)}</strong><small>${status(p)}</small></span><b></b></button></div>`).join('')+'</div>'+
+    (all.some(p=>p.ready)?'':hint('연결된 AI가 없어요. ‘비서 앱 연결’이나 ‘다시 찾기’를 먼저 이용하세요.'))+
+    (waiting.length?hint('연결하면 고를 수 있어요: '+waiting.map(p=>esc(p.name)).join(', ')):'')+
+    shareBox(true)+hint('켜면 팀원이 서로의 답을 보고 이어서 의견을 내요. 비서 앱에는 앞선 팀 대화가 Cloudflare를 거쳐 함께 전달돼요.'),
+    confirmBtn('team-create','팀 만들기','ArrowRight'),async()=>{
+      const name=g('team-name').value.trim()
+      if(!name){g('team-name').focus();return notice('팀 이름을 입력해 주세요.')}
+      if(picked.length<2)return notice('팀원을 두 명 이상 골라 주세요.')
+      const members=picked.map(id=>({id,role:dialog.querySelector('[data-role="'+id+'"] select').value}))
+      const id=await api('team-create',{name,members,share:g('team-share').checked})
+      closeModal();setTab('chats');await openRoom(id);signal('created')
+    })
+  for(const b of dialog.querySelectorAll('[data-pick]'))b.onclick=()=>{
+    const id=b.dataset.pick,at=picked.indexOf(id)
+    if(at>=0){picked.splice(at,1);b.parentElement.querySelector('[data-role]').remove()}
+    else{picked.push(id);const d=document.createElement('div');d.dataset.role=id;d.innerHTML=rolePick('team-role');b.after(d)}
+    dialog.querySelectorAll('[data-pick]').forEach(x=>{
+      const i=picked.indexOf(x.dataset.pick)
+      x.setAttribute('aria-pressed',String(i>=0));x.querySelector(':scope > b').textContent=i>=0?i+1:''
+      x.dataset.guide=i>=0?'team-picked':'team-pick'
+    })
+  }
+}
+function summarize(){
+  const t=room(),ready=t.peers.filter(id=>person(id).active&&person(id).ready)
+  const who=ready.find(id=>/정리/.test(t.team.roles[id]||''))||ready.find(id=>!person(id).assistant)||ready[0]
+  if(!who)return notice('지금 답할 수 있는 팀원이 없어요.')
+  recipient.value=who
+  field.value='지금까지 나온 팀 의견을 공통점, 다른 점, 다음에 할 일로 나눠 정리해 줘.'
+  fit();field.focus()
+}
+// 비서 앱은 스스로 보러 와야 답한다. 부르는 문구를 바로 복사하게 한다.
+const callOnce='비서톡에서 새 질문을 확인하고 바로 답장해 줘.'
+const callTalk='지금부터 10분 동안 비서톡 대화 모드로 있어 줘. 새 질문 확인(check_inbox 또는 GET /inbox)을 25초 기다리기로 계속 반복하고, 질문이 오면 바로 답장한 뒤 다시 기다려 줘. 10분이 지나거나 내가 그만하라고 하면 멈춰 줘.'
+function callAssistants(){
+  const t=room(),names=t.peers.map(person).filter(p=>p.active&&p.assistant).map(p=>p.name)
+  modal('비서 부르기',`<div class="ensemble">${t.peers.map(person).filter(p=>p.assistant).map(p=>face(p)).join('')}</div>
+    <p>${esc(names.join(', '))} 앱의 대화창에 아래 문구를 하나씩 붙여 넣으세요.</p>
+    <div class="callbox"><strong>대화 모드 (10분)</strong><p>새 글이 오면 바로 답해요. 여러 비서와 이야기할 때 쓰세요. 비서 앱의 사용량이 들어요.</p>${button('copy-call-talk','대화 모드 문구 복사','Copy','btn btn-primary btn-sm')}</div>
+    <div class="callbox"><strong>한 번만 확인</strong><p>지금 밀린 질문에만 답해요.</p>${button('copy-call-once','한 번 확인 문구 복사','Copy','btn btn-secondary btn-sm')}</div>`+
+    hint('비서 앱이 예약 확인을 지원하면 주기를 정해 둘 수도 있어요. PC의 Codex, Claude Code 등은 부르지 않아도 바로 답해요.'))
+  for(const [key,text] of [['copy-call-talk',callTalk],['copy-call-once',callOnce]])g(key).onclick=()=>navigator.clipboard.writeText(text).then(()=>notice('복사했어요. 비서 앱 대화창에 붙여 넣으세요.'),()=>notice('복사하지 못했어요. 비서 앱에 “'+text+'”라고 보내세요.'))
+}
+let updateState
+function updateStatus(value) {
+  const {phase,version,latest,percent}=value
+  updateState=value
+  const badge=g('settings')
+  badge.classList.toggle('has-update',['available','ready','downloading'].includes(phase))
+  badge.title=badge.classList.contains('has-update')?'새 업데이트 · 설정':'설정'
+  if(!$('#version-info'))return
+  const message={
+    portable:'설치 파일로 설치하면 자동으로 새 버전을 확인해요.',
+    idle:'앱을 열 때와 6시간마다 GitHub에서 새 버전을 확인해요.',
+    checking:'GitHub에서 새 버전을 확인하고 있어요.',
+    available:'새 버전 '+latest+'을 받을 수 있어요.',
+    current:'최신 버전을 사용 중이에요.',
+    downloading:'새 버전을 받고 있어요. '+percent+'%',
+    ready:'버전 '+latest+' 설치 준비를 마쳤어요. 대화 기록은 유지돼요.',
+    installing:'설치 후 앱을 다시 열어요.',
+    error:'업데이트를 확인하지 못했어요. 연결을 확인하고 다시 시도하거나 GitHub에서 직접 설치해 주세요.'
+  }[phase]
+  const label={available:'다운로드',ready:'설치하고 다시 시작',error:'다시 확인',checking:'확인 중',downloading:'받는 중',installing:'설치 중'}[phase]||'업데이트 확인'
+  $('#version-info').innerHTML='<div class="version"><strong>비서톡 '+esc(version)+'</strong>'+
+    (phase==='portable'?'':button('release-action',label,phase==='available'?'Download':'RefreshCw','btn btn-weak btn-sm'))+
+    '</div><p class="hint">'+esc(message)+'</p>'+
+    (phase==='downloading'?'<progress max="100" value="'+percent+'"></progress>':'')+
+    button('update-page','GitHub 설치 파일과 변경 사항','ArrowRight','minor')
+  if(g('release-action'))g('release-action').disabled=['checking','downloading','installing'].includes(phase)
+}
+function updatePanel(){
+  modal('앱 업데이트','<section id="version-info" aria-live="polite" data-guide="version-info"></section>'+
+    hint('업데이트 확인에는 대화 내용이나 AI 로그인 정보를 보내지 않아요.')+
+    button('return-settings','설정으로 돌아가기'))
+  updateStatus(updateState)
+}
+function settings(){
+  modal('설정',input('name','내 표시 이름',person(state.me).name)+
+    '<div class="stack">'+(phone?'':(office?'':button('phone-link','휴대폰에서 쓰기','Smartphone','option'))+button('folder','대화 저장 폴더 열기','FolderOpen','option')+button('api','로컬 API 연결','Plug','option'))+
+    button('rescan','설치된 에이전트 다시 찾기','RefreshCw','option')+
+    button('assistants','비서 앱 연결','Bot','option')+(phone||office?'':button('app-updates','앱 업데이트','Download','option'))+'</div>'+
+    hint(phone?office?'대화 기록은 PC에 저장돼요. 휴대폰 연결은 비서실의 ‘설정 → 휴대폰 연결’에서 관리해요.':'대화 기록은 PC에 저장돼요. 이 휴대폰의 연결을 끊으려면 PC의 ‘설정 → 휴대폰에서 쓰기’에서 해제하세요.':'대화 기록은 이 Windows 계정의 SQLite 파일에 저장돼요. 앱을 닫은 뒤 기록 폴더 전체를 복사해 백업하세요.')+
+    hint('비서톡 '+esc(updateState.version)+' · AgentPeerChat 기반 · 박주임디자인'),
+    confirmBtn('update','저장','Check'),async()=>{
+      await api('rename',{id:state.me,name:g('name').value})
+      closeModal();await refresh();signal('updated')
+    })
+}
+const assistants={pickle:'피클',muse:'뮤즈',duet:'클로드 듀엣',dots:'닷츠',other:'기타'}
+const byConnector=id=>['duet','dots'].includes(id)
+const connectorHelp={
+  duet:'Claude 설정의 ‘커넥터’에서 사용자 지정 커넥터를 추가하고, 주소를 붙여 넣은 뒤 로그인은 ‘없음’으로 고르세요.',
+  dots:'ChatGPT 설정에서 사용자 지정 커넥터(MCP)를 추가하고 주소를 붙여 넣으세요. 개발자 모드를 켜야 보일 수 있어요. 닷츠 설정에서 이 커넥터를 쓸 수 있는지 확인하세요.',
+  muse:'뮤즈의 사용자 지정 커넥터에 주소는 /mcp 까지만, API 키 칸에는 키만 넣으세요. 인증 방식은 Bearer예요.'
+}
+let method='text'
+let kind='pickle',nickname='',panelKey='',expiration,letter=''
+// 휴대폰은 누른 순간에만 복사할 수 있어 받은 문구를 들고 있는다.
+async function invited(params){
+  const text=await api('assistant-invite',params)
+  letter=phone?text:''
+  return text
+}
+function assistantPanel(){
+  kind='pickle';nickname=assistants[kind];method='text';panelKey=''
+  modal('비서 앱 연결','<section id="assistant-panel"></section>')
+  showAssistants()
+}
+function showAssistants(){
+  const panel=$('#assistant-panel')
+  if(!panel||!dialog.open)return
+  const {phase,invite,fixed,trouble}=state.assistants
+  const online=phase==='online', starting=phase==='starting'
+  const guests=state.people.filter(p=>p.assistant&&p.active)
+  const key=JSON.stringify([phase,trouble,invite,guests.map(p=>[p.id,p.ready,!!p.seen,!!p.replied])])
+  if(key===panelKey)return
+  panelKey=key
+  clearTimeout(expiration)
+  $('#dialog-hint').textContent=''
+  const btn=(k,txt)=>button(k,txt,'','btn btn-secondary btn-sm')
+  const stop=btn('assistant-stop',starting?'취소':'연결 끄기')
+  const bind=(key,cb)=>{
+    const b=panel.querySelector('[data-guide="'+key+'"]')
+    if(!b)return
+    b.onclick=async()=>{
+      b.disabled=true
+      try{
+        $('#dialog-hint').textContent=''
+        await cb()
+        if(panel.isConnected&&dialog.open){await refresh();showAssistants()}
+      }finally{b.disabled=false}
+    }
+  }
+  if(invite){
+    const remaining=invite.expires-Date.now()
+    expiration=setTimeout(async()=>{if(panel.isConnected&&dialog.open){panelKey='';await refresh();showAssistants()}},Math.max(300,remaining+200))
+    const name=esc(invite.name)
+    if(invite.connector)panel.innerHTML=`<div class="status"><strong>${name} · 주소 ${phone?'준비':'복사'} 완료</strong><span>${clock(invite.expires)}까지</span></div>`+
+      (phone&&letter?`<textarea class="letter" data-guide="assistant-letter" data-guide-private readonly rows="3" aria-label="커넥터 주소">${esc(letter)}</textarea>`+confirmBtn('assistant-copy','주소 복사','Copy'):'')+
+      `<p>${connectorHelp[invite.kind]||'비서 앱의 사용자 지정 커넥터(MCP) 추가 화면에 주소를 붙여 넣으세요. 로그인은 없음으로 고르세요.'}</p>`+
+      (invite.knock?'<p class="alert">비서 앱이 접속했지만 키가 달랐어요. 아래 ‘키만 복사’로 API 키 칸을 다시 채워 보고, 안 되면 초대를 취소하고 새로 만드세요.</p>':'')+
+      `<div class="keyrow"><span>API 키 칸이 따로 있으면 주소는 <strong>/mcp</strong>까지만 넣으세요.</span>${btn('assistant-key','키만 복사')}</div>`+
+      hint('비서 앱이 이 주소로 들어오면 여기에 바로 연결됨으로 표시돼요. <strong>주소가 곧 열쇠</strong>이니 채팅이나 메모에 올리지 마세요.')+btn('assistant-cancel','초대 취소')
+    else panel.innerHTML=`<div class="status"><strong>${name} · ${invite.claimed?'승인 대기':phone?'문구 준비 완료':'문구 복사 완료'}</strong><span>${clock(invite.expires)}까지</span></div>`+
+      (invite.claimed?
+        hint(name+' 앱이 알려 준 확인 숫자를 입력하세요. 직접 요청한 경우에만 승인하세요.')+
+        input('assistant-proof','확인 숫자 6자리','',6)+confirmBtn('assistant-approve','승인하고 대화 열기','ShieldCheck'):
+        `<p>${name} 앱의 <strong>개인 대화창</strong>에 붙여 넣고 보내세요. 비서가 요청하면 여기에 확인 숫자 입력란이 열려요.</p>`+
+        (phone&&letter?`<textarea class="letter" data-guide="assistant-letter" data-guide-private readonly rows="4" aria-label="연결 문구">${esc(letter)}</textarea>`+confirmBtn('assistant-copy','문구 복사','Copy'):'')+
+        hint('문구는 10분간 한 번만 쓸 수 있어요. HTTP 요청을 실행하고 인증 키를 안전하게 보관할 수 있는 비서가 필요해요.')+
+        (fixed?`<div class="keyrow"><span><strong>문구로 안 되나요?</strong> 비서가 403 오류가 난다고 하거나 숫자를 알려 주지 못하면 커넥터 주소(MCP)로 연결하세요.</span>${btn('assistant-switch','커넥터로 바꾸기')}</div>`:hint('문구로 안 되는 비서는 커넥터 주소(MCP)가 필요해요. 커넥터 주소는 고정 연결을 등록한 PC에서 만들 수 있어요.')))+
+      btn('assistant-cancel','초대 취소')
+    bind('assistant-cancel',()=>api('assistant-cancel'))
+    bind('assistant-switch',async()=>{
+      const {id,kind:code,name:who}=invite
+      await api('assistant-cancel')
+      await invited({...(id?{id}:{kind:code,name:who}),method:'connector'})
+    })
+    const only=panel.querySelector('[data-guide="assistant-key"]')
+    if(only)only.onclick=async()=>{
+      if(phone&&!letter)return notice('키를 다시 보여 줄 수 없어요. 초대를 취소하고 새로 만드세요.')
+      await (phone?navigator.clipboard.writeText(letter.split('/').pop()):api('assistant-key'))
+      notice('키만 복사했어요. 비서 앱의 API 키 칸에 붙여 넣으세요.')
+    }
+    // 휴대폰은 누른 순간에만 복사할 수 있어 문구를 먼저 보여 준다.
+    const copy=panel.querySelector('[data-guide="assistant-copy"]')
+    if(copy)copy.onclick=()=>navigator.clipboard.writeText(letter).then(()=>{$('#dialog-hint').textContent='복사했어요. 비서 앱의 개인 대화창에 붙여 넣으세요.'},()=>{$('#dialog-hint').textContent='위 문구를 길게 눌러 복사해 주세요.'})
+    if(invite.claimed){
+      const code=g('assistant-proof')
+      code.inputMode='numeric'
+      code.focus()
+      code.onkeydown=e=>{if(e.key==='Enter')g('assistant-approve').click()}
+      bind('assistant-approve',async()=>{
+        if(!/^[0-9]{6}$/.test(code.value))return notice('숫자 6자리를 입력하세요.')
+        const result=await api('assistant-approve',{code:code.value})
+        approved.delete(result.id)
+        closeModal();setTab('chats');await openRoom(result.thread)
+        notice('승인했어요. 비서 앱에 “비서톡 수신함을 확인해 줘”라고 보내세요.')
+      })
+    }
+    return
+  }
+  const pick=Object.entries(assistants).map(([id,name])=>
+    `<button class="pair-choice" data-guide="pick-${id}" aria-pressed="${kind===id}">${face({code:id})}${name}</button>`).join('')
+  panel.innerHTML=`<div class="pair-choices">${pick}</div>`+
+    input('assistant-name','비서 이름',nickname,28)+
+    (fixed?`<div class="ways" role="group" aria-label="연결 방식">${[['text','문구로 연결','대화창에 붙여 넣기'],['connector','커넥터 주소로 연결','앱 설정에 붙여 넣기']].map(([id,a,b])=>`<button type="button" data-guide="way-${id}" aria-pressed="${method===id}"><strong>${a}</strong><small>${b}</small></button>`).join('')}</div>`:byConnector(kind)?hint(assistants[kind]+'은 커넥터 주소로 연결하는 앱이에요. 커넥터 주소는 고정 연결을 등록한 PC에서 만들 수 있어요.'):'')+
+    (starting?`<div class="status"><div class="waiting"><i></i>비서 연결 준비 중…</div>${stop}</div>`:
+      online?confirmBtn('assistant-invite',(method==='connector'&&fixed?'커넥터 주소 ':'연결 문구 ')+(phone?'만들기':'복사'),'Copy'):
+        confirmBtn('assistant-start',phase==='failed'?'다시 시도':fixed?'고정 연결 켜기':'임시 연결 켜기','Plug'))+
+    (trouble?hint('연결이 되지 않아 계속 다시 시도하고 있어요. 인터넷 연결을 확인해 주세요.'):'')+
+    (phase==='failed'?hint('주소를 열지 못했어요. 인터넷과 Cloudflare 접속을 확인하세요.'):'')+
+    (online?hint(method==='connector'&&fixed?'비서 앱의 사용자 지정 커넥터(MCP) 설정에 주소를 한 번 넣으면 계속 이어져요. 자동 답장에는 비서 앱의 예약 확인 기능이 필요해요.':'문구를 비서 앱에 보내고 확인 숫자를 입력하세요. '+(fixed?'<strong>문구로 안 되면 ‘커넥터 주소로 연결’(MCP)을 쓰세요.</strong> ':'')+'자동 답장에는 비서 앱의 예약 확인 기능이 필요해요.'):
+      hint(fixed?'이 PC 전용 Cloudflare 주소로 비서에게 지정한 질문만 전달해요. 한 번 승인한 비서는 앱이나 PC를 다시 켜도 저절로 이어져요.':'Cloudflare 임시 주소로 선택한 비서에게 새 질문만 전달해요. 앱을 종료하면 연결이 끊겨요. 다시 열면 기존 비서에 새 문구로 연결하세요.'+(office?' 처음 한 번은 연결 프로그램(약 50MB)을 받아서 시간이 걸려요.':'')))+
+    guests.map((p,i)=>`<div class="paired">${face(p,'small')}<div><strong>${esc(p.name)}</strong><small>${status(p)}</small></div>
+      ${p.ready?btn('visit-'+i,'대화')+(fixed?btn('reset-'+i,'재발급'):''):online?btn('rejoin-'+i,'다시 연결'):''}
+      <button data-guide="unpair-${i}" class="remove" aria-label="${esc(p.name)} 등록 해제" title="등록 해제">${icon('X',16)}</button></div>`).join('')+
+    (online?`<div class="status"><span><i class="lamp on"></i>${fixed?'고정':'임시'} 주소 사용 중</span>${stop}</div>`:'')
+  const name=g('assistant-name')
+  name.oninput=()=>{nickname=name.value}
+  for(const id of Object.keys(assistants))g('pick-'+id).onclick=()=>{
+    kind=id
+    for(const k of Object.keys(assistants))g('pick-'+k).setAttribute('aria-pressed',String(k===id))
+    name.value=nickname=id==='other'?'':assistants[id]
+    method=byConnector(id)?'connector':'text'
+    panelKey='';showAssistants()
+    if(!nickname)g('assistant-name').focus()
+  }
+  for(const id of ['text','connector'])if(g('way-'+id))g('way-'+id).onclick=()=>{method=id;panelKey='';showAssistants()}
+  const inviteById=id=>invited({id,method:fixed&&byConnector(person(id).code)?'connector':'text'})
+  bind('assistant-start',()=>api('assistant-start'))
+  bind('assistant-stop',async()=>{
+    if(!guests.some(p=>p.ready))return api('assistant-stop')
+    modal('모든 비서 연결을 끌까요?',hint(fixed?'모든 비서와의 연결을 일시 중지해요. 앱을 다시 열어도 꺼진 채로 있고, 고정 연결을 켜면 다시 이어져요. 영구 해제하려면 이름 옆 ×를 누르세요.':'대화는 남지만 아직 받지 못한 답장은 더 이상 도착하지 않아요. 다시 켜면 각 비서에게 새 문구를 보내야 해요.'),
+      confirmBtn('stop-all','연결 끄기','Plug'),async()=>{await api('assistant-stop');await refresh();assistantPanel()})
+  })
+  bind('assistant-invite',()=>{
+    const existing=guests.find(p=>p.name.toLowerCase()===nickname.trim().toLowerCase())
+    if(existing)return notice('아래 등록된 비서에서 대화 또는 다시 연결을 선택하세요.')
+    if(!nickname.trim())return notice('비서 이름을 입력하세요.')
+    return invited({kind,name:nickname.trim(),method:fixed?method:'text'})
+  })
+  guests.forEach((p,i)=>{
+    bind('visit-'+i,async()=>{
+      const id=await api('start',{members:[p.id]})
+      closeModal();setTab('chats');await openRoom(id)
+    })
+    bind('rejoin-'+i,()=>inviteById(p.id))
+    bind('reset-'+i,()=>{
+      modal('연결 문구를 재발급할까요?',hint(esc(p.name)+'의 기존 키를 폐기하고 새 문구를 복사해요. 새로 승인하기 전 질문은 전달하지 않아요.'),
+        confirmBtn('confirm-reset','재발급','Copy'),async()=>{
+          await api('assistant-reset',{id:p.id});approved.delete(p.id)
+          await inviteById(p.id);await refresh();assistantPanel()
+        })
+    })
+    bind('unpair-'+i,()=>{
+      modal('등록을 해제할까요?',hint(esc(p.name)+'의 접속 권한을 없애요. 기존 기록은 남지만 같은 대화방에서 다시 연결할 수 없어요.'),
+        button('remove-guest','등록 해제','','btn btn-danger'),async()=>{
+          await api('assistant-revoke',{id:p.id});approved.delete(p.id);await refresh();assistantPanel()
+        })
+    })
+  })
+}
+// 휴대폰 연결은 PC에서만 관리한다.
+function phonePanel(){
+  modal('휴대폰에서 쓰기','<section id="phone-panel" data-guide="phone-panel" aria-live="polite"></section>')
+  void showPhone()
+}
+let phoneTimer
+async function showPhone(){
+  const p=await api('phone-status'),panel=$('#phone-panel')
+  if(!panel||!dialog.open)return
+  clearTimeout(phoneTimer)
+  const on=p.phase==='on'
+  let out=''
+  if(!on)out=hint('휴대폰에 Tailscale 앱을 설치하고 이 PC와 같은 계정으로 로그인하세요. 내 기기끼리만 통하는 주소를 쓰고, 인터넷에는 공개하지 않아요.')+
+    (p.phase==='failed'?'<p class="alert">'+esc(p.message)+'</p>':'')+
+    (p.phase==='starting'?'<div class="waiting"><i></i>주소를 준비하는 중…</div>':'')+
+    (p.phase==='starting'?'':confirmBtn('phone-on',p.phase==='failed'?'다시 시도':'휴대폰 연결 켜기','Smartphone'))+
+    (p.enabled&&p.phase!=='starting'?button('phone-off','사용 안 함','','btn btn-secondary btn-sm'):'')
+  else if(p.code){
+    const qr=qrcode(0,'M')
+    qr.addData(p.url);qr.make()
+    out='<div class="qr" role="img" aria-label="휴대폰 연결 QR 코드">'+qr.createSvgTag({cellSize:4,margin:12,scalable:true})+'</div>'+
+      '<p>휴대폰 카메라로 찍어 사파리나 크롬으로 여세요. 숫자를 물으면 아래 8자리를 입력하세요.</p>'+
+      '<div class="status"><strong class="digits" data-guide="phone-code">'+p.code.slice(0,4)+' '+p.code.slice(4)+'</strong><span>'+clock(p.expires)+'까지 한 번</span></div>'+
+      hint('홈 화면에 추가한 앱이 숫자를 다시 물으면 ‘기기 추가’로 새 숫자를 만드세요.')
+    phoneTimer=setTimeout(showPhone,Math.max(300,p.expires-Date.now()+300))
+  }else out='<div class="status"><span><i class="lamp on"></i>휴대폰 연결 켜짐</span>'+button('phone-add','기기 추가','Plus','btn btn-primary btn-sm')+'</div>'
+  out+=p.devices.map((d,i)=>'<div class="paired">'+icon('Smartphone',21)+'<div><strong>'+esc(d.name)+'</strong><small>'+(d.online?'지금 사용 중':when(d.seen)+' 사용')+'</small></div><button class="remove" data-guide="phone-remove-'+i+'" aria-label="'+esc(d.name)+' 연결 해제">해제</button></div>').join('')
+  if(on)out+=(p.autostart===null?'':'<label class="check"><input type="checkbox" data-guide="phone-auto" '+(p.autostart?'checked':'')+'>PC를 켜면 자동으로 실행하기</label>')+
+    hint('PC가 켜져 있어야 해요. 창을 닫아도 알림 영역에서 계속 실행돼요.')+button('phone-off','휴대폰 연결 끄기','','btn btn-secondary btn-sm')
+  panel.innerHTML=out
+  const bind=(key,action)=>{
+    const b=panel.querySelector('[data-guide="'+key+'"]')
+    if(b)b.onclick=async()=>{b.disabled=true;try{$('#dialog-hint').textContent='';await action();await showPhone()}finally{b.disabled=false}}
+  }
+  bind('phone-on',()=>api('phone-start'))
+  bind('phone-off',()=>api('phone-stop'))
+  bind('phone-add',()=>api('phone-code'))
+  p.devices.forEach((d,i)=>bind('phone-remove-'+i,()=>api('phone-revoke',{id:d.id})))
+  const auto=g('phone-auto')
+  if(auto)auto.onchange=()=>api('phone-autostart',{enable:auto.checked})
+}
+function connection(){
+  const running=!!state.bridge
+  const external=state.people.filter(p=>p.code==='api'&&p.active)
+  modal('로컬 API 연결',`<p>같은 PC의 프로그램과 AgentPeerChat 메시지를 주고받아요. 앱을 다시 열면 연결은 꺼져 있어요.</p>
+    <div class="status">${running?esc(state.bridge):'연결 꺼짐'}${button('toggle',running?'끄기':'켜기','Plug','btn btn-weak btn-sm')}</div>`+
+    (running?input('api-name','연결할 프로그램 이름','',40)+button('register','등록하고 키 복사','Copy','btn btn-secondary btn-sm')+
+      hint('키는 한 번만 복사돼요. 신뢰하는 프로그램의 환경 변수에 넣으세요. 채팅이나 소스 코드에 붙여 넣지 마세요.'):'')+
+    external.map(p=>`<div class="status"><span>${esc(p.name)}</span><button class="remove" data-guide="revoke" data-revoke="${p.id}">키 폐기</button></div>`).join(''))
+  for(const b of dialog.querySelectorAll('[data-revoke]'))b.onclick=()=>{
+    const id=b.dataset.revoke
+    modal('키를 폐기할까요?',hint(esc(person(id).name)+'의 연결이 영구 해제돼요. 기존 대화는 유지돼요.'),
+      button('yes','키 폐기','','btn btn-danger'),async()=>{await api('revoke',{id});await refresh();connection()})
+  }
+}
+function info(){
+  const t=room()
+  const names=t.peers.map(id=>'<div>'+face(person(id),'small')+esc(person(id).name)+(t.team?rolePick('team-role',t.team.roles[id]||''):'')+'</div>').join('')
+  modal(t.team?'팀 정보':'대화방 정보',`<div class="members ${t.team?'team':''}">${names}</div>`+(t.team?shareBox(t.team.share):'')+
+    input('rename',t.team?'팀 이름':t.kind==='group'&&!t.observer?'그룹 이름':'대화방 이름',title(t))+
+    (t.kind==='group'&&!t.observer?'':hint('이 방에서만 쓰는 이름이에요. 비우면 ‘'+esc(originalTitle(t))+'’(으)로 돌아가요.'))+
+    '<div class="stack">'+button('pin',t.pinned?'상단 고정 해제':'상단에 고정',t.pinned?'PinOff':'Pin','option')+
+    (phone?'':button('export','대화 내용 저장 (.txt)','Download','option'))+
+    (guide(t)?'':button('hide',t.hidden?'목록에 다시 표시':'대화 숨기기',t.hidden?'Eye':'EyeOff','option'))+
+    button('delete-room',t.builtin?'대화 내용 지우기':'대화방 지우기','Trash2','option danger')+'</div>'+
+    hint(guide(t)?'박주임 도우미는 정해진 사용 질문에 PC 안에서 답해요.':'확인 표시 한 개는 보냄, 두 개는 모든 수신자의 처리 확인을 뜻해요.'),
+    confirmBtn('rename-room',t.team?'저장':'이름 저장','Check'),async()=>{
+      if(t.team){
+        const picks=dialog.querySelectorAll('.members select')
+        await api('team-update',{id:t.id,members:t.peers.map((id,i)=>({id,role:picks[i].value})),share:g('team-share').checked})
+      }
+      const name=g('rename').value
+      await api('rename-room',{id:t.id,name:t.kind==='direct'&&name.trim()===originalTitle(t)?'':name});closeModal();await refresh();signal('updated')
+    })
+}
+function removeRoom(){
+  const t=room(),name=esc(title(t))
+  modal(t.builtin?'대화 내용을 지울까요?':'대화방을 지울까요?',`<p>‘<strong>${name}</strong>’의 메시지를 모두 지워요. <strong>되돌릴 수 없어요.</strong></p>`+
+    hint((t.builtin?guide(t)?'박주임 도우미 방은 비운 채로 남아요. ':'이 방은 목록에서 숨겨지고, 새 대화에서 다시 고르면 빈 방으로 열려요. ':'')+
+      (t.peers.some(id=>person(id).assistant)?'비서 등록은 그대로예요. 비서 앱에 이미 전달된 내용은 그 앱에 남아 있을 수 있어요. ':'')+(phone?'':'필요하면 먼저 ‘대화 내용 저장’을 이용하세요.')),
+    button('confirm-delete',t.builtin?'내용 지우기':'대화방 지우기','Trash2','btn btn-danger'),async()=>{
+      await api('delete-room',{id:t.id})
+      drafts.delete(t.id);sharedTeams.delete(t.id)
+      closeModal();setTab('chats')
+      if(!guide(t)){current='';await openRoom(state.rooms.find(guide).id);if(compact.matches)document.body.classList.remove('opened')}
+      else{rows=[];await refresh(true)}
+      notice(t.builtin?'대화 내용을 지웠어요.':'대화방을 지웠어요.')
+    })
+}
+function showFind(open=true) {
+  $('#finder').hidden=!open
+  if(open)g('keyword').focus()
+  else {g('keyword').value='';search='';rows=[];void refresh(true)}
+}
+async function act(b) {
+  const key=b.dataset.guide
+  if(key==='new')create()
+  if(key==='team')createTeam()
+  if(key==='call-assistants')callAssistants()
+  if(key==='team-sum')summarize()
+  if(key==='start')create()
+  if(key==='save'){field.value='대화 기록은 어디에 저장되나요?';await send()}
+  if(key.startsWith('idea')){
+    field.value=['다음 주제에 대한 아이디어를 3개 제안해 주세요.\n','다음 코드의 오류와 개선할 점을 알려 주세요.\n','다음 내용을 세 문장으로 요약해 주세요.\n'][Number(key.slice(-1))]
+    field.focus();fit()
+  }
+  if(key==='chats'||key==='agents'){
+    setTab(key);document.body.classList.remove('opened')
+    if(key==='agents'&&b.closest('#stream'))await api('rescan').then(()=>refresh())
+  }
+  if(key==='back'){document.body.classList.remove('opened');await refresh()}
+  if(key==='room')await openRoom(b.dataset.room)
+  if(key==='assistants'||key==='assist-list')return assistantPanel()
+  if(key==='agent'||key==='offline'){
+    const p=person(b.dataset.agent)
+    if(p?.assistant&&!p.ready)return assistantPanel()
+    const id=await api('start',{members:[b.dataset.agent]})
+    setTab('chats');await openRoom(id)
+  }
+  if(key==='hidden'){showHidden=!showHidden;renderList()}
+  if(key==='find')showFind($('#finder').hidden)
+  if(key==='close-find')showFind(false)
+  if(key==='send')await send()
+  if(key==='settings'||key==='return-settings')settings()
+  if(key==='app-updates')updatePanel()
+  if(key==='phone-link')phonePanel()
+  if(key==='release-action'){
+    const op=({available:'download',ready:'install'})[updateState.phase]||'check'
+    b.disabled=true
+    try{updateStatus(await api('update-'+op))}finally{b.disabled=false}
+  }
+  if(key==='update-page')await api('update-page')
+  if(key==='info')info()
+  if(key==='delete-room')removeRoom()
+  if(key==='theme')theme(localStorage.theme!=='dark')
+  if(key==='help'){
+    g('filter').value=''
+    renderList()
+    window.Giljebi.active.open()
+  }
+  if(key==='api')connection()
+  if(key==='toggle'){await api('bridge',{enable:!state.bridge});await refresh();connection()}
+  if(key==='register'){
+    b.disabled=true
+    try{
+      await api('register',{name:g('api-name').value});await refresh();connection();notice('키를 복사했어요. 60초 안에 환경 변수에 붙여 넣으세요.')
+    }finally{b.disabled=false}
+  }
+  if(key==='folder')await api('folder')
+  if(key==='rescan'){await api('rescan');await refresh();notice('설치 상태를 확인했어요.')}
+  if(key==='close')closeModal()
+  if(key==='export'&&await api('export',{id:current}))notice('대화 내용을 저장했어요.')
+  if(key==='pin'||key==='hide'){
+    const hide=key==='hide'&&!room().hidden
+    await api('modify',{id:current,action:key==='pin'?'pinned':'hidden'})
+    closeModal();setTab('chats')
+    if(hide)await openRoom(state.rooms.find(guide).id)
+    else await refresh()
+  }
+  if(key==='older'){
+    const id=current, term=search
+    const page=await api('history',{id,before:rows[0].seq,query:term})
+    if(id!==current||search!==term)return
+    const before=stream.scrollHeight
+    more=page.more;rows=page.items.concat(rows);renderStream()
+    stream.scrollTop=stream.scrollHeight-before
+  }
+  if(key==='copy'||key==='reply'){
+    const m=rows.find(r=>r.id===b.closest('article').dataset.mid)
+    if(key==='copy'){await navigator.clipboard.writeText(m.content);notice('메시지를 복사했어요.')}
+    else{setQuote(m);field.focus()}
+  }
+  if(key==='unquote'){setQuote(null);field.focus()}
+}
+async function init(){
+  document.querySelectorAll('[data-i]').forEach(i=>i.outerHTML=icon(i.dataset.i))
+  theme(localStorage.theme==='dark')
+  if(office&&!phone){g('theme').hidden=true;window.talk.onTheme(theme)}
+  window.talk.onUpdate(value=>{
+    if(value.phase!==updateState?.phase&&!dialog.open){
+      if(value.phase==='available')notice('새 버전이 있어요. 설정에서 앱 업데이트를 열어 주세요.')
+      if(value.phase==='ready')notice('업데이트 준비가 끝났어요. 설정에서 설치할 수 있어요.')
+    }
+    updateStatus(value)
+  })
+  updateStatus(await api('update-status'))
+  state=await api('state')
+  current=state.rooms.find(t=>t.id===localStorage.room&&!t.hidden)?.id||state.rooms.find(guide).id
+  await refresh(true)
+  document.addEventListener('click',e=>{
+    const b=e.target.closest('button[data-guide]')
+    if(b&&!b.disabled&&!b.onclick)void act(b)
+  })
+  field.oninput=fit
+  field.onkeydown=e=>{
+    if(!phone&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){
+      e.preventDefault();if(!room().busy) void send()
+    }
+  }
+  g('filter').oninput=renderList
+  // 목록에서 오른쪽 클릭하면 그 방의 이름 바꾸기·지우기를 연다.
+  $('#list').addEventListener('contextmenu',e=>{
+    const b=e.target.closest('[data-room]')
+    if(!b)return
+    e.preventDefault()
+    void openRoom(b.dataset.room).then(info)
+  })
+  g('keyword').oninput=e=>{search=e.target.value.trim();rows=[];void refresh(true)}
+  document.addEventListener('keydown',e=>{
+    if(dialog.open)return
+    if(e.ctrlKey&&e.key==='n'){e.preventDefault();create()}
+    if(e.ctrlKey&&e.key==='f'){e.preventDefault();showFind()}
+    if(e.key==='Escape'){
+      if(!$('#finder').hidden)showFind(false)
+      else if(quote)setQuote(null)
+      else document.body.classList.remove('opened')
+    }
+  })
+  let timer
+  window.talk.onChange(()=>{clearTimeout(timer);timer=setTimeout(async()=>{
+    const waiting=state.assistants.invite
+    await refresh()
+    const joined=waiting?.connector&&!state.assistants.invite&&state.people.find(p=>p.assistant&&p.active&&p.ready&&(p.id===waiting.id||p.name===waiting.name))
+    if(joined)notice(joined.name+' 연결됐어요. 비서 앱에 “커넥터로 새 질문을 확인하고 답해 줘. 매시간 확인해 줘”라고 보내세요.')
+    if(dialog.open&&$('#assistant-panel'))await showAssistants()
+    else if(state.assistants.invite?.claimed)notice('비서 앱에서 요청이 왔어요. 비서 앱 연결을 열어 승인해 주세요.')
+  },85)})
+  window.talk.onPhone(()=>{if(dialog.open&&$('#phone-panel'))void showPhone()})
+  window.addEventListener('focus',()=>{if(room()?.unread)void refresh()})
+  await mountGuides(phone,office)
+}
+init().catch(e=>{console.error(e);stream.textContent='화면을 열지 못했어요. '+e.message})

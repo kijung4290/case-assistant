@@ -1,0 +1,25 @@
+{
+  "name": "office-talk-src",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "사례관리 비서실의 비서톡 원본. 결과물은 ../app/talk에 만들어진다.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node tests/run.mjs",
+    "test:ui": "node tests/run.mjs --ui"
+  },
+  "devDependencies": {
+    "dompurify": "3.5.3",
+    "esbuild": "0.28.2",
+    "lucide": "0.468.0",
+    "marked": "18.0.14",
+    "miniflare": "5.20261001.0-alpha",
+    "qrcode-generator": "1.4.4",
+    "uint8array-extras": "1.6.0",
+    "@block65/webcrypto-web-push": "2.0.0",
+    "wrangler": "4.146.0",
+    "ws": "8.23.4"
+  }
+}

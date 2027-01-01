@@ -1,7 +1,7 @@
 // 비서톡 탭. 비서실 창 안에 별도 화면(WebContentsView)으로 띄운다.
-// - 대화는 userData/비서톡에만 둔다. 개인용 에이전트톡(AgentTalkPC)이나 비서실 대화와 섞지 않는다.
+// - 대화는 userData/비서톡에만 둔다. 비서실 대화와 섞지 않는다.
 // - 비서톡 화면에는 비서실 기능(window.office)이 없다. 비서실이 잠기면 함께 숨고 요청도 거절된다.
-// - 본체(talk/host.mjs)는 에이전트톡/desktop에서 만든 묶음이다. 탭을 처음 열 때 켠다.
+// - 본체(talk/host.mjs)는 ../talk-src에서 npm run build로 만든 묶음이다. 탭을 처음 열 때 켠다.
 'use strict';
 
 const fs = require('node:fs');

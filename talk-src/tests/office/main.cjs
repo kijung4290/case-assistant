@@ -1,0 +1,1 @@
+const {app}=require('electron');app.commandLine.appendSwitch('disable-features','CalculateNativeWinOcclusion');app.setPath('userData',process.env.OFFICE_TEST_DIR);require('../../../app/electron/main.cjs')

@@ -40,10 +40,10 @@ let vehicle = null;
 let hope = null;
 let gallery = null;
 let web = null; // 휴대폰 웹 화면 (Tailscale 전용)
-let talkTab = null; // 비서톡 탭 (개인용 에이전트톡과 따로 둔다)
+let talkTab = null; // 비서톡 탭 (원본은 ../talk-src)
 // 홈페이지 관리자 계정은 Windows 자격 증명 관리자에 이 이름으로 둔다 (사용자 결정 2026-12-09)
 const GALLERY_CREDENTIAL = '사례관리비서실-홈페이지';
-// 비서톡 고정 중계의 장치 키 (등록은 에이전트톡/desktop/office/setup-relay.cjs)
+// 비서톡 고정 중계의 장치 키 (등록은 talk-src/office/setup-relay.cjs)
 const TALK_RELAY_CREDENTIAL = '사례관리비서실-비서톡중계';
 let run = null;
 let sessionId = null;

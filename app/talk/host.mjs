@@ -3863,7 +3863,7 @@ import { join as join6 } from "node:path";
 import { createHash as createHash3 } from "node:crypto";
 import { mkdir as mkdir2, readFile as readFile4, writeFile as writeFile2, rename as rename2 } from "node:fs/promises";
 
-// ../node_modules/uint8array-extras/index.js
+// node_modules/uint8array-extras/index.js
 var objectToString = Object.prototype.toString;
 var uint8ArrayStringified = "[object Uint8Array]";
 var arrayBufferStringified = "[object ArrayBuffer]";
@@ -3955,7 +3955,7 @@ function base64ToUint8Array(base64String) {
 }
 var byteToHexLookupTable = Array.from({ length: 256 }, (_, index) => index.toString(16).padStart(2, "0"));
 
-// ../node_modules/@block65/webcrypto-web-push/dist/lib/utils.js
+// node_modules/@block65/webcrypto-web-push/dist/lib/utils.js
 function encodeRecordSize(size) {
   const bytes = new Uint8Array(4);
   new DataView(bytes.buffer).setUint32(0, size);
@@ -3967,7 +3967,7 @@ function invariant(condition, message) {
   }
 }
 
-// ../node_modules/@block65/webcrypto-web-push/dist/lib/client-keys.js
+// node_modules/@block65/webcrypto-web-push/dist/lib/client-keys.js
 async function deriveClientKeys(sub) {
   const bytes = base64ToUint8Array(sub.keys.p256dh);
   const authSecretBytes = base64ToUint8Array(sub.keys.auth);
@@ -3983,7 +3983,7 @@ async function deriveClientKeys(sub) {
   };
 }
 
-// ../node_modules/@block65/webcrypto-web-push/dist/lib/hkdf.js
+// node_modules/@block65/webcrypto-web-push/dist/lib/hkdf.js
 function createHMAC(data) {
   const keyPromise = crypto.subtle.importKey("raw", data, {
     name: "HMAC",
@@ -4011,7 +4011,7 @@ async function hkdf(salt, ikm) {
   };
 }
 
-// ../node_modules/@block65/webcrypto-web-push/dist/lib/info.js
+// node_modules/@block65/webcrypto-web-push/dist/lib/info.js
 function createKeyInfo(clientPublic, serverPublic) {
   return new Uint8Array([
     ...stringToUint8Array("WebPush: info\0"),
@@ -4023,7 +4023,7 @@ function createInfo(type) {
   return stringToUint8Array(`Content-Encoding: ${type}\0`);
 }
 
-// ../node_modules/@block65/webcrypto-web-push/dist/lib/local-keys.js
+// node_modules/@block65/webcrypto-web-push/dist/lib/local-keys.js
 async function generateLocalKeys() {
   const keyPair = await crypto.subtle.generateKey({
     name: "ECDH",
@@ -4035,12 +4035,12 @@ async function generateLocalKeys() {
   };
 }
 
-// ../node_modules/@block65/webcrypto-web-push/dist/lib/salt.js
+// node_modules/@block65/webcrypto-web-push/dist/lib/salt.js
 async function getSalt() {
   return crypto.getRandomValues(new Uint8Array(16));
 }
 
-// ../node_modules/@block65/webcrypto-web-push/dist/lib/encrypt.js
+// node_modules/@block65/webcrypto-web-push/dist/lib/encrypt.js
 var recordSize = 4096;
 var headerSize = 21 + 65;
 var maxPlaintextSize = recordSize - headerSize - 17;
@@ -4082,7 +4082,7 @@ async function encryptNotification(subscription, plaintext, options = {}) {
   ]);
 }
 
-// ../node_modules/@block65/webcrypto-web-push/dist/lib/base64.js
+// node_modules/@block65/webcrypto-web-push/dist/lib/base64.js
 function encodeBase64Url(value) {
   return uint8ArrayToBase64(toUint8Array(value), { urlSafe: true });
 }
@@ -4090,7 +4090,7 @@ function objectToBase64Url(obj) {
   return encodeBase64Url(stringToUint8Array(JSON.stringify(obj)));
 }
 
-// ../node_modules/@block65/webcrypto-web-push/dist/lib/jwt.js
+// node_modules/@block65/webcrypto-web-push/dist/lib/jwt.js
 async function sign(payload, key2) {
   const headerStr = objectToBase64Url({
     typ: "JWT",
@@ -4108,7 +4108,7 @@ async function sign(payload, key2) {
   return `${dataStr}.${encodeBase64Url(signature)}`;
 }
 
-// ../node_modules/@block65/webcrypto-web-push/dist/lib/vapid.js
+// node_modules/@block65/webcrypto-web-push/dist/lib/vapid.js
 async function vapidHeaders(subscription, vapid) {
   invariant(vapid.subject, "Vapid subject is empty");
   invariant(vapid.privateKey, "Vapid private key is empty");
@@ -4138,7 +4138,7 @@ async function vapidHeaders(subscription, vapid) {
   };
 }
 
-// ../node_modules/@block65/webcrypto-web-push/dist/lib/payload.js
+// node_modules/@block65/webcrypto-web-push/dist/lib/payload.js
 async function buildPushPayload(message, subscription, vapid) {
   const { headers } = await vapidHeaders(subscription, vapid);
   const body2 = await encryptNotification(subscription, stringToUint8Array(
@@ -4164,7 +4164,7 @@ async function buildPushPayload(message, subscription, vapid) {
   };
 }
 
-// ../src/security.ts
+// engine/src/security.ts
 var ApiError = class extends Error {
   constructor(status, code, message) {
     super(message);
@@ -4279,7 +4279,7 @@ function sessionCookie(request, token2, clear = false, maxAge = BROWSER_COOKIE_M
   return `ag_session=${token2}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${clear ? 0 : maxAge}${new URL(request.url).protocol === "https:" ? "; Secure" : ""}`;
 }
 
-// ../src/realtime.ts
+// engine/src/realtime.ts
 async function realtimeTicket(env, principal, token2) {
   if (!env.NOTIFICATIONS) fail(501, "realtime_unavailable", "This deployment uses periodic receiving.");
   const ticket = secret("wst"), expires = new Date(Date.now() + 6e4).toISOString();
@@ -4365,7 +4365,7 @@ async function receiverConnected(env, principal) {
   }
 }
 
-// ../src/push.ts
+// engine/src/push.ts
 var encode = (data) => btoa(String.fromCharCode(...data)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 function pushEndpoint(value) {
   if (typeof value !== "string" || value.length > 2048) fail(400, "invalid_subscription", "Invalid push subscription.");
@@ -4454,7 +4454,7 @@ async function notifyPush(env, recipients, thread, origin, send = fetch) {
   }));
 }
 
-// ../src/wake-webhook.ts
+// engine/src/wake-webhook.ts
 var empty = (state) => ({
   provider: "grokbot",
   state,
@@ -4511,7 +4511,7 @@ async function enqueueWakeWebhooks(env, principals) {
   }));
 }
 
-// ../src/receiving.ts
+// engine/src/receiving.ts
 async function recordInboxCheck(env, principal) {
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
   try {
@@ -4582,7 +4582,7 @@ async function observeNotifications(env, items) {
   }));
 }
 
-// ../src/mailbox.ts
+// engine/src/mailbox.ts
 async function agentMailbox(env, url, agentId) {
   const agent = await env.DB.prepare("SELECT id, name, avatar, active FROM principals WHERE id = ? AND kind = 'agent'").bind(agentId).first();
   if (!agent) fail(404, "not_found", "Agent not found.");
@@ -4619,7 +4619,7 @@ async function agentMailbox(env, url, agentId) {
   return { agent, totals, items, next_cursor: String(items.at(-1)?.seq ?? before), has_more: results.length > items.length };
 }
 
-// ../src/avatar.ts
+// engine/src/avatar.ts
 function avatarValue(value) {
   if (value === null || value === "") return null;
   if (typeof value !== "string") fail(400, "invalid_avatar", "Choose a preset or upload a PNG, JPEG or WebP image.");
@@ -4637,7 +4637,7 @@ function avatarValue(value) {
   return value;
 }
 
-// ../src/pairing.ts
+// engine/src/pairing.ts
 var ISSUER_AUTHORIZED = `EXISTS (SELECT 1 FROM principals issuer WHERE issuer.id = pairings.created_by
   AND issuer.active = 1 AND (issuer.kind = 'owner' OR (issuer.kind = 'agent' AND issuer.can_invite_agents = 1)))`;
 var QUOTA = 10;
@@ -4796,7 +4796,7 @@ async function pairingOwner(request, env, path, p) {
   return null;
 }
 
-// ../src/owner-login.ts
+// engine/src/owner-login.ts
 var TTL_MINUTES = 10;
 var QUOTA2 = 10;
 var RETENTION_HOURS = 24;
@@ -4900,7 +4900,7 @@ async function ownerLoginAgent(request, env, path, p, tokenId, tokenKind) {
   return null;
 }
 
-// ../src/store.ts
+// engine/src/store.ts
 var PAGE_ITEM_BYTES = 256 * 1024;
 var encoder = new TextEncoder();
 var decode = (row) => {
@@ -4977,7 +4977,7 @@ var D1MessageStore = class {
   }
 };
 
-// ../package.json
+// engine/package.json
 var package_default = {
   name: "agentpeerchat",
   version: "0.1.28",
@@ -5077,7 +5077,7 @@ var package_default = {
   }
 };
 
-// ../src/receiver.ts
+// engine/src/receiver.ts
 var json3 = (data) => new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 async function receiverRoutes(request, env, path, p) {
   if (!["/receiver/lease", "/receiver/direct"].includes(path)) return null;
@@ -5135,7 +5135,7 @@ async function directHints(env, message, recipients) {
   }));
 }
 
-// ../src/wake-routes.ts
+// engine/src/wake-routes.ts
 var json4 = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 var unsupported = { supported: false, configured: false, source: null, wake_webhook: null, verification: null };
 async function wakeRoutes(request, env, path, p) {
@@ -5196,7 +5196,7 @@ async function wakeRoutes(request, env, path, p) {
   return json4({ ...result, ...setup }, action === "test" || action === "retry" ? 202 : 200);
 }
 
-// ../src/index.ts
+// engine/src/index.ts
 var json5 = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
   status,
   headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers }
@@ -5755,7 +5755,7 @@ import { join as join2 } from "node:path";
 import { spawn as spawn2 } from "node:child_process";
 import { readFile as readFile2 } from "node:fs/promises";
 
-// ../scripts/cloudflare-tunnel.mjs
+// engine/scripts/cloudflare-tunnel.mjs
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { access, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -6344,7 +6344,7 @@ function assistantGateway({ folder, changed, provision, deliver, inbox, tunnel: 
   } };
 }
 
-// ../server/sqlite.mjs
+// engine/server/sqlite.mjs
 import { DatabaseSync } from "node:sqlite";
 import { readFile as readFile3, readdir } from "node:fs/promises";
 import { join as join3 } from "node:path";
@@ -7077,8 +7077,7 @@ ${user.content}`;
   };
 }
 
-// phone-server.mjs
-var ttl2 = 10 * 60 * 1e3;
+// allowed.mjs
 var allowed = /* @__PURE__ */ new Set([
   "state",
   "start",
