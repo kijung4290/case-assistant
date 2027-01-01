@@ -302,6 +302,7 @@ body.offline::after{content:'PC와 다시 연결하는 중…';position:fixed;z-
 #feedback .late button{flex-shrink:0}
 .callbox{display:grid;gap:7px;justify-items:start;padding:13px 15px;border-radius:16px;background:var(--surface-sub)}
 .callbox p{color:var(--ink-secondary);font-size:14px}
+.option.danger{color:var(--clay-red-text)}
 
 /* 비서실 휴대폰 화면의 탭 */
 .office-tabs{position:fixed;z-index:9;inset:0 0 auto 0;height:calc(48px + env(safe-area-inset-top));padding:calc(6px + env(safe-area-inset-top)) 12px 4px;display:flex;gap:6px;background:var(--bg-canvas)}

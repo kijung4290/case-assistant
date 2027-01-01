@@ -6469,6 +6469,7 @@ var help = {
   phone: office ? "비서실의 ‘설정 → 휴대폰 연결’에서 연결한 휴대폰이면 따로 등록하지 않아도 돼요. 휴대폰에서 비서실을 열고 위쪽의 ‘비서톡’을 누르세요. PC와 비서실이 켜져 있어야 해요." : "PC의 ‘설정 → 휴대폰에서 쓰기’에서 연결을 켜세요. 휴대폰에 Tailscale 앱을 설치하고 PC와 같은 계정으로 로그인한 뒤, 카메라로 QR 코드를 찍으면 연결돼요. 사파리에서 ‘공유 → 홈 화면에 추가’를 누르면 앱처럼 열 수 있어요. PC와 비서톡이 켜져 있어야 하고, 창을 닫아도 계속 실행돼요.",
   start: "왼쪽에서 Codex, Claude Code, Antigravity, Gemini 중 하나를 고르세요. 질문을 입력하고 보내기를 누르면 해당 서비스의 로그인 계정을 사용해요. 로그인 오류가 나면 터미널에서 그 도구를 먼저 실행해 주세요.",
   group: "‘새 대화’에서 두 명 이상 고르고 그룹 이름을 정하세요. ‘모두에게’로 보내면 PC의 명령줄 AI는 차례로 답하고, 외부 비서는 수신함을 확인할 때 답해요. 한 명만 부를 때는 받는 대상을 고르거나 ‘@피클 오늘 할 일을 정리해 줘’처럼 입력하세요. 대화 기록에는 모두 남아요.",
+  rooms: "대화방을 열고 오른쪽 위 ‘대화방 정보’를 누르세요. 이름을 바꿔 저장하거나 ‘대화방 지우기’로 완전히 지울 수 있어요. PC에서는 목록에서 오른쪽 클릭해도 돼요. 지운 대화는 되돌릴 수 없고, 비서 앱에 이미 전달된 내용은 그 앱에 남아 있을 수 있어요.",
   call: "비서 앱은 스스로 보러 와야 답해요. 대화방 아래에 ‘아직 확인하지 않았어요’가 보이면 ‘부르기’를 누르고 문구를 비서 앱에 보내세요. ‘대화 모드’ 문구를 보내면 10분 동안 새 글이 올 때마다 바로 답해요. 여러 비서와 이야기할 때는 비서마다 보내 주세요.",
   team: "‘에이전트 → 팀 만들기’에서 연결된 AI를 두 명 이상 고르고 역할을 정하세요. ‘팀원끼리 앞선 답 함께 보기’를 켜면 서로의 답을 보고 이어서 의견을 내요. 답이 모이면 ‘팀 의견 정리하기’를 누르세요. 역할은 대화방 정보에서 바꿀 수 있어요.",
   assistants: "먼저 연결 문구를 보내 보고, 비서가 403 오류가 난다고 하거나 숫자를 알려 주지 못하면 ‘커넥터로 바꾸기’를 눌러 커넥터 주소(MCP)로 연결하세요. 클로드 듀엣과 닷츠는 ‘커넥터 주소로 연결’을 고르고, 복사한 주소를 그 앱의 사용자 지정 커넥터 설정에 붙여 넣으세요. ‘에이전트 → 비서 앱 연결’에서 피클, 뮤즈 또는 기타를 골라 연결을 켜세요. 연결 문구를 복사해 해당 비서 앱의 개인 채팅으로 보내세요. 받은 숫자 6자리를 PC에 입력하고 승인하세요. 비서가 HTTP 요청을 보낼 수 있어야 해요. 자동 확인을 지원하지 않으면 비서에게 “비서톡 수신함을 확인해 줘”라고 요청하세요. 고정 연결은 앱을 다시 열어도 저절로 이어져요. 임시 연결은 기존 이름 옆의 ‘다시 연결’을 이용하세요.",
@@ -6478,6 +6479,7 @@ var help = {
 };
 function answerGuide(question) {
   if (/휴대폰|핸드폰|스마트폰|아이폰|아이패드|모바일|폰에서|tailscale/i.test(question)) return help.phone;
+  if (/지우|삭제|방 이름|이름.{0,4}바꾸/.test(question)) return help.rooms;
   if (/답이 없|답이 안|답장|응답|대화 모드|부르/.test(question)) return help.call;
   if (/팀|역할/.test(question)) return help.team;
   if (/피클|뮤즈|듀엣|닷츠|커넥터|비서|pickle|muse|duet|dots|mcp|초대/i.test(question)) return help.assistants;
@@ -6617,6 +6619,8 @@ async function openTalk({ folder, changed = () => {
   };
   sql.exec(`CREATE TABLE IF NOT EXISTS talk_builtin(code TEXT PRIMARY KEY, principal TEXT NOT NULL UNIQUE);
     CREATE TABLE IF NOT EXISTS talk_rooms(thread TEXT PRIMARY KEY, participants TEXT, seen INTEGER DEFAULT 0, pinned INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0);`);
+  if (!sql.prepare("PRAGMA table_info(talk_rooms)").all().some((c) => c.name === "alias")) sql.exec("ALTER TABLE talk_rooms ADD COLUMN alias TEXT");
+  sql.exec("PRAGMA secure_delete=ON");
   let me = sql.prepare("SELECT id FROM principals WHERE kind='owner'").get()?.id;
   if (!me) me = (await call(null, "/setup", { name: "나", setup_secret: env.SETUP_SECRET })).principal.id;
   env.SETUP_SECRET = "";
@@ -6755,6 +6759,8 @@ async function openTalk({ folder, changed = () => {
         id: t.id,
         kind: t.kind,
         title: t.title,
+        alias: info?.alias || "",
+        builtin: t.kind === "direct" && peers.some((p) => agents.has(p)),
         team: team(t.id),
         waiting: late.all(t.id, me).filter((w) => guests.has(w.id) && active(w.id)),
         peers: [.../* @__PURE__ */ new Set([...order.filter((id2) => peers.includes(id2)), ...peers])],
@@ -6856,7 +6862,7 @@ ${user.content}`;
       }
     }
     if (job.signal.aborted) failed.splice(0, failed.length, { agent: job.agent, message: "답변을 중단했어요." });
-    if (failed.length) issues.set(id2, failed);
+    if (failed.length && !job.gone) issues.set(id2, failed);
     jobs.delete(id2);
     if (!closed) changed();
   }
@@ -6954,12 +6960,54 @@ ${user.content}`;
       tools2 = discover(cwd);
     },
     rename: async ({ id: id2, name }) => {
-      check(typeof name === "string" && name.trim() && name.length <= 60);
-      if (id2 === me) await call(me, "/principals/" + me, { name }, "PATCH");
-      else {
-        validThread(id2);
-        await call(me, "/threads/" + id2, { title: name }, "PATCH");
+      check(id2 === me && typeof name === "string" && name.trim() && name.length <= 60);
+      await call(me, "/principals/" + me, { name }, "PATCH");
+    },
+    // 1:1 방은 상대 이름을 바꾸지 않고 방 이름만 따로 둔다. 비우면 원래 이름으로 돌아간다.
+    "rename-room": async ({ id: id2, name }) => {
+      validThread(id2);
+      check(typeof name === "string" && name.length <= 60 && !/[\x00-\x1f]/.test(name), "이름은 60자 이내로 적어 주세요.");
+      const row = sql.prepare("SELECT t.kind,(SELECT 1 FROM thread_members m WHERE m.thread_id=t.id AND m.principal_id=?) AS mine FROM threads t WHERE t.id=?").get(me, id2);
+      check(row, "이미 지운 대화방이에요.");
+      if (row.kind === "group" && row.mine) {
+        check(name.trim(), "이름을 입력해 주세요.");
+        await call(me, "/threads/" + id2, { title: name.trim() }, "PATCH");
+      } else sql.prepare("INSERT INTO talk_rooms(thread,alias) VALUES(?,?) ON CONFLICT(thread) DO UPDATE SET alias=excluded.alias").run(id2, name.trim() || null);
+    },
+    "delete-room": ({ id: id2 }) => {
+      validThread(id2);
+      const kind = sql.prepare("SELECT kind FROM threads WHERE id=?").get(id2)?.kind;
+      check(kind, "이미 지운 대화방이에요.");
+      const members = sql.prepare("SELECT principal_id AS id FROM thread_members WHERE thread_id=?").all(id2).map((m) => m.id);
+      const job = jobs.get(id2);
+      if (job) {
+        job.gone = true;
+        job.abort();
       }
+      const keep = kind === "direct" && members.some((m) => agents.has(m));
+      const run = (text, ...v) => sql.prepare(text).run(...v);
+      sql.exec("BEGIN IMMEDIATE");
+      try {
+        run("DELETE FROM deliveries WHERE message_seq IN (SELECT seq FROM messages WHERE thread_id=?)", id2);
+        run("UPDATE messages SET reply_to=NULL WHERE thread_id=?", id2);
+        run("DELETE FROM messages WHERE thread_id=?", id2);
+        run("DELETE FROM talk_teams WHERE thread=?", id2);
+        if (keep) {
+          run("UPDATE threads SET message_count=0,last_message_seq=NULL WHERE id=?", id2);
+          run("UPDATE talk_rooms SET seen=0,alias=NULL,hidden=? WHERE thread=?", members.includes(park) ? 0 : 1, id2);
+        } else {
+          run("DELETE FROM talk_rooms WHERE thread=?", id2);
+          run("DELETE FROM thread_members WHERE thread_id=?", id2);
+          run("DELETE FROM threads WHERE id=?", id2);
+        }
+        sql.exec("COMMIT");
+      } catch (error) {
+        sql.exec("ROLLBACK");
+        throw error;
+      }
+      issues.delete(id2);
+      sql.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      return { cleared: keep };
     },
     "assistant-start": () => {
       keepOn(true);
@@ -7012,7 +7060,7 @@ ${user.content}`;
     async request(action, params = {}) {
       check(Object.hasOwn(methods, action));
       const result = await methods[action](params);
-      if (["start", "modify", "rename", "see", "rescan", "team-create", "team-update"].includes(action) && !closed) changed();
+      if (["start", "modify", "rename", "see", "rescan", "team-create", "team-update", "rename-room", "delete-room"].includes(action) && !closed) changed();
       return result;
     },
     busy: () => jobs.size > 0,
@@ -7036,6 +7084,8 @@ var allowed = /* @__PURE__ */ new Set([
   "start",
   "team-create",
   "team-update",
+  "rename-room",
+  "delete-room",
   "send",
   "see",
   "modify",

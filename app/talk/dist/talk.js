@@ -2434,6 +2434,25 @@
     ]
   ];
 
+  // node_modules/lucide/dist/esm/icons/trash-2.js
+  /**
+   * @license lucide v0.468.0 - ISC
+   *
+   * This source code is licensed under the ISC license.
+   * See the LICENSE file in the root directory of this source tree.
+   */
+  var Trash2 = [
+    "svg",
+    defaultAttributes,
+    [
+      ["path", { d: "M3 6h18" }],
+      ["path", { d: "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" }],
+      ["path", { d: "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" }],
+      ["line", { x1: "10", x2: "10", y1: "11", y2: "17" }],
+      ["line", { x1: "14", x2: "14", y1: "11", y2: "17" }]
+    ]
+  ];
+
   // node_modules/lucide/dist/esm/icons/triangle-alert.js
   /**
    * @license lucide v0.468.0 - ISC
@@ -2554,7 +2573,8 @@
     CircleCheck,
     BookOpen,
     Laptop,
-    Smartphone
+    Smartphone,
+    Trash2
   };
   function icon(name, size = 19) {
     const children = icons[name][2].map(([tag, attrs]) => "<" + tag + " " + Object.entries(attrs).map(([k2, v]) => k2 + '="' + v + '"').join(" ") + "/>").join("");
@@ -6266,6 +6286,12 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         { target: "@title", event: "input", text: "그룹 이름을 입력하세요. 예를 들어 ‘아이디어 회의’로 지어 보세요." },
         { target: "@create", text: "누르면 실제 그룹이 만들어져요. 한 명을 지정할 때는 @이름 뒤에 질문을 쓰세요.", until: "@created" }
       ] },
+      { title: "대화방 이름 바꾸기와 지우기", keywords: ["이름", "삭제", "지우기", "정리"], steps: [
+        { target: "@chats", text: "대화 탭을 누르세요." },
+        { target: "@room", text: "바꿀 대화방을 고르세요. PC에서는 목록에서 오른쪽 클릭해도 돼요." },
+        { target: "@info", text: "오른쪽 위 대화방 정보를 누르세요." },
+        { target: "@close", text: "여기서 이름을 바꾸고 저장하거나, ‘대화방 지우기’로 완전히 지울 수 있어요. 지우면 되돌릴 수 없어요. 지금은 닫기를 눌러 안내를 마치세요." }
+      ] },
       { title: "비서가 답하지 않을 때", keywords: ["답장", "응답", "부르기", "대화 모드"], steps: [
         { target: "@agents", text: "에이전트 탭을 누르세요." },
         { target: "@offline", text: "박주임 도우미를 누르세요." },
@@ -6344,7 +6370,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   var room = () => state.rooms.find((t) => t.id === current);
   var peer = (t) => person(t.peers[0]);
   var portrait = (t) => t.kind === "direct" && !t.observer ? face(peer(t)) : twins(peer(t), person(t.peers[1]));
-  var title = (t) => t.observer ? t.peers.map((id) => person(id).name).join(" · ") : t.title;
+  var title = (t) => t.alias || originalTitle(t);
+  var originalTitle = (t) => t.observer ? t.peers.map((id) => person(id).name).join(" · ") : t.title;
   var guide = (t) => t.peers.length === 1 && t.peers[0] === state.park;
   var clock = (d) => new Date(d).toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" });
   var day = (d) => new Date(d).toLocaleDateString("ko-KR", { year: "numeric", month: "long", day: "numeric", weekday: "short" });
@@ -7032,18 +7059,43 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     const names = t.peers.map((id) => "<div>" + face(person(id), "small") + escape(person(id).name) + (t.team ? rolePick("team-role", t.team.roles[id] || "") : "") + "</div>").join("");
     modal(
       t.team ? "팀 정보" : "대화방 정보",
-      `<div class="members ${t.team ? "team" : ""}">${names}</div>` + (t.team ? shareBox(t.team.share) : "") + (t.kind === "group" && !t.observer ? input("rename", t.team ? "팀 이름" : "그룹 이름", t.title) : "") + '<div class="stack">' + button("pin", t.pinned ? "상단 고정 해제" : "상단에 고정", t.pinned ? "PinOff" : "Pin", "option") + (phone ? "" : button("export", "대화 내용 저장 (.txt)", "Download", "option")) + (guide(t) ? "" : button("hide", t.hidden ? "목록에 다시 표시" : "대화 숨기기", t.hidden ? "Eye" : "EyeOff", "option")) + "</div>" + hint(guide(t) ? "박주임 도우미는 정해진 사용 질문에 PC 안에서 답해요." : "확인 표시 한 개는 보냄, 두 개는 모든 수신자의 처리 확인을 뜻해요."),
-      t.kind === "group" && !t.observer ? confirmBtn("rename-room", t.team ? "저장" : "이름 저장", "Check") : "",
-      t.kind === "group" && !t.observer ? async () => {
+      `<div class="members ${t.team ? "team" : ""}">${names}</div>` + (t.team ? shareBox(t.team.share) : "") + input("rename", t.team ? "팀 이름" : t.kind === "group" && !t.observer ? "그룹 이름" : "대화방 이름", title(t)) + (t.kind === "group" && !t.observer ? "" : hint("이 방에서만 쓰는 이름이에요. 비우면 ‘" + escape(originalTitle(t)) + "’(으)로 돌아가요.")) + '<div class="stack">' + button("pin", t.pinned ? "상단 고정 해제" : "상단에 고정", t.pinned ? "PinOff" : "Pin", "option") + (phone ? "" : button("export", "대화 내용 저장 (.txt)", "Download", "option")) + (guide(t) ? "" : button("hide", t.hidden ? "목록에 다시 표시" : "대화 숨기기", t.hidden ? "Eye" : "EyeOff", "option")) + button("delete-room", t.builtin ? "대화 내용 지우기" : "대화방 지우기", "Trash2", "option danger") + "</div>" + hint(guide(t) ? "박주임 도우미는 정해진 사용 질문에 PC 안에서 답해요." : "확인 표시 한 개는 보냄, 두 개는 모든 수신자의 처리 확인을 뜻해요."),
+      confirmBtn("rename-room", t.team ? "저장" : "이름 저장", "Check"),
+      async () => {
         if (t.team) {
           const picks = dialog.querySelectorAll(".members select");
           await api("team-update", { id: t.id, members: t.peers.map((id, i) => ({ id, role: picks[i].value })), share: g("team-share").checked });
         }
-        await api("rename", { id: t.id, name: g("rename").value });
+        const name = g("rename").value;
+        await api("rename-room", { id: t.id, name: t.kind === "direct" && name.trim() === originalTitle(t) ? "" : name });
         closeModal();
         await refresh();
         signal("updated");
-      } : null
+      }
+    );
+  }
+  function removeRoom() {
+    const t = room(), name = escape(title(t));
+    modal(
+      t.builtin ? "대화 내용을 지울까요?" : "대화방을 지울까요?",
+      `<p>‘<strong>${name}</strong>’의 메시지를 모두 지워요. <strong>되돌릴 수 없어요.</strong></p>` + hint((t.builtin ? guide(t) ? "박주임 도우미 방은 비운 채로 남아요. " : "이 방은 목록에서 숨겨지고, 새 대화에서 다시 고르면 빈 방으로 열려요. " : "") + (t.peers.some((id) => person(id).assistant) ? "비서 등록은 그대로예요. 비서 앱에 이미 전달된 내용은 그 앱에 남아 있을 수 있어요. " : "") + (phone ? "" : "필요하면 먼저 ‘대화 내용 저장’을 이용하세요.")),
+      button("confirm-delete", t.builtin ? "내용 지우기" : "대화방 지우기", "Trash2", "btn btn-danger"),
+      async () => {
+        await api("delete-room", { id: t.id });
+        drafts.delete(t.id);
+        sharedTeams.delete(t.id);
+        closeModal();
+        setTab("chats");
+        if (!guide(t)) {
+          current = "";
+          await openRoom(state.rooms.find(guide).id);
+          if (compact.matches) document.body.classList.remove("opened");
+        } else {
+          rows = [];
+          await refresh(true);
+        }
+        notice(t.builtin ? "대화 내용을 지웠어요." : "대화방을 지웠어요.");
+      }
     );
   }
   function showFind(open = true) {
@@ -7111,6 +7163,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     }
     if (key === "update-page") await api("update-page");
     if (key === "info") info();
+    if (key === "delete-room") removeRoom();
     if (key === "theme") theme(localStorage.theme !== "dark");
     if (key === "help") {
       g("filter").value = "";
@@ -7205,6 +7258,12 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       }
     };
     g("filter").oninput = renderList;
+    $2("#list").addEventListener("contextmenu", (e) => {
+      const b = e.target.closest("[data-room]");
+      if (!b) return;
+      e.preventDefault();
+      void openRoom(b.dataset.room).then(info);
+    });
     g("keyword").oninput = (e) => {
       search = e.target.value.trim();
       rows = [];
