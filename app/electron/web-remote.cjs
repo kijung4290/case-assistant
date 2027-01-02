@@ -1,6 +1,7 @@
 // 휴대폰·다른 기기에서 쓰는 웹 화면 (Tailscale 전용).
 // - 이 PC의 Tailscale 주소(100.x)에만 문을 연다. 일반 인터넷·같은 와이파이에서는 보이지 않는다.
 // - 처음 쓰는 기기는 PC 설정 화면에 뜬 6자리 코드를 넣어야 한다. 통과하면 기기별 열쇠(쿠키)를 준다.
+// - 승인한 휴대폰·태블릿은 Tailscale 기기 번호도 기억한다. 브라우저가 쿠키를 잃어도 코드를 다시 묻지 않는다.
 // - 화면은 앱 창과 같은 renderer 파일을 그대로 보내고, window.office만 웹용(web-office.js)으로 바꾼다.
 // - 실제 일(Claude 실행·브라우저 조작·비밀번호)은 모두 PC 안에서 하고, 웹으로는 대화 글과 승인 답만 오간다.
 // - Tailscale 인증서를 받을 수 있으면 https로 연다(휴대폰 마이크는 https에서만 됨). 못 받으면 예전처럼 http.
@@ -19,6 +20,7 @@ const CODE_TTL_MS = 10 * 60 * 1000;
 const CODE_MAX_FAILS = 5;
 const BODY_MAX = 40 * 1024 * 1024; // 사진 9장(휴대폰에서 줄여 보냄)
 const MAX_DEVICES = 10;
+const NODE_TTL_MS = 60 * 1000; // Tailscale에 물어본 기기 번호를 기억하는 시간
 const CERT_REFRESH_MS = 24 * 3600e3; // 하루에 한 번 인증서를 다시 받아 본다 (만료가 가까우면 Tailscale이 새로 발급)
 
 // 웹으로 내보내는 파일 (이 목록 밖은 보내지 않는다)
@@ -126,10 +128,45 @@ function tailscaleDnsName() {
   });
 }
 
+/**
+ * `tailscale whois --json` 답에서 휴대폰·태블릿의 기기 번호만 꺼낸다. 아니면 null.
+ * 컴퓨터는 여러 사람·프로그램이 함께 쓸 수 있어 지금처럼 쿠키로만 확인한다.
+ */
+function phoneNode(info) {
+  const n = info && info.Node;
+  if (!n || !/^[A-Za-z0-9]{1,64}$/.test(String(n.StableID || ''))) return null;
+  if (!['ios', 'android'].includes(String((n.Hostinfo && n.Hostinfo.OS) || '').toLowerCase())) return null;
+  // 다른 기기의 통로(서브넷·출구)로 쓰는 기기는 그 뒤에 누가 있는지 알 수 없다
+  const own = new Set(n.Addresses || []);
+  return own.size && (n.AllowedIPs || []).every((a) => own.has(a)) ? n.StableID : null;
+}
+
+/** 이 Tailscale 주소를 쓰는 휴대폰의 기기 번호 (휴대폰이 아니거나 모르는 주소면 null, 물어보지 못했으면 오류) */
+function tailscaleNode(addr) {
+  return new Promise((resolve, reject) => {
+    execFile(tailscaleExe(), ['whois', '--json', addr], { windowsHide: true, timeout: 5000, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) return err.code === 'ENOENT' || /not found/i.test(String(stderr)) ? resolve(null) : reject(err);
+      try {
+        resolve(phoneNode(JSON.parse(stdout)));
+      } catch (e) {
+        reject(e);
+      }
+    });
+  });
+}
+
+/** 기기가 너무 많으면 가장 오래 안 쓴 것부터 뺀다 */
+function keepRecent(list, max = MAX_DEVICES) {
+  const byUse = [...list].sort((a, b) => String(b.lastSeen || '').localeCompare(String(a.lastSeen || '')));
+  const keep = new Set(byUse.slice(0, max));
+  return list.filter((d) => keep.has(d));
+}
+
 class WebRemote {
   /**
    * @param {{ rendererDir: string, getDevices: () => Array, saveDevices: (list) => void,
-   *           history: () => object, call: (method: string, args: any) => Promise<any>, onChange?: () => void }} opts
+   *           history: () => object, call: (method: string, args: any) => Promise<any>, onChange?: () => void,
+   *           whois?: (addr: string) => Promise<string|null> }} opts
    */
   constructor(opts) {
     this.opts = opts;
@@ -146,6 +183,7 @@ class WebRemote {
     this.turn = 0; // 켜기·끄기 순번. 여는 데 오래 걸리는 동안 꺼졌으면 열지 않는다
     this.opening = 0; // 여는 중인 포트
     this.certTried = 0;
+    this.nodes = new Map(); // Tailscale 주소 → { until, id: Promise<기기 번호|null> }
   }
 
   /** http로 열렸고 쓰는 기기가 없을 때 몇 분마다 인증서를 다시 받아 본다. 받을 수 있으면 true (부르는 쪽이 다시 연다) */
@@ -302,11 +340,49 @@ class WebRemote {
     res.end(isJson ? JSON.stringify(body) : body);
   }
 
-  device(req) {
+  /** 이 주소를 쓰는 휴대폰의 Tailscale 기기 번호. 물어보지 못했으면 오류 (아닌 것과 모르는 것을 나눈다) */
+  node(addr) {
+    const key = String(addr || '').replace(/^::ffff:/i, '');
+    const known = this.nodes.get(key);
+    if (known && Date.now() < known.until) return known.id;
+    const entry = { until: Date.now() + NODE_TTL_MS, id: (this.opts.whois || tailscaleNode)(key) };
+    this.nodes.set(key, entry);
+    entry.id.catch(() => { entry.until = Date.now() + 2000; }); // 실패는 오래 기억하지 않는다
+    return entry.id;
+  }
+
+  /** 승인된 기기: 쿠키가 맞거나, 쿠키는 없어도 코드로 승인했던 그 휴대폰. 없으면 null */
+  async device(req) {
+    const devices = this.opts.getDevices();
     const token = parseCookies(req.headers.cookie)[COOKIE];
-    if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
-    const hash = sha256(token);
-    return this.opts.getDevices().find((d) => d.hash === hash) || null;
+    const hash = /^[a-f0-9]{64}$/.test(token || '') ? sha256(token) : '';
+    const dev = hash && devices.find((d) => d.hash === hash);
+    if (dev) {
+      if (!dev.node) this.learn(dev.id, req.socket.remoteAddress).catch(() => {});
+      return dev;
+    }
+    if (!devices.some((d) => d.node)) return null;
+    const node = await this.node(req.socket.remoteAddress);
+    return (node && this.opts.getDevices().find((d) => d.node === node)) || null; // 묻는 사이 PC에서 끊었을 수 있어 다시 읽는다
+  }
+
+  /** 예전에 코드로 승인한 휴대폰의 기기 번호를 기억한다. 같은 휴대폰이 여러 번 등록돼 있으면 하나로 합친다 */
+  async learn(id, addr) {
+    const node = await this.node(addr);
+    const list = this.opts.getDevices();
+    if (!node || !list.some((d) => d.id === id && !d.node)) return;
+    this.opts.saveDevices(list.filter((d) => d.id === id || d.node !== node).map((d) => (d.id === id ? { ...d, node } : d)));
+  }
+
+  /** 열쇠 쿠키. Lax: 메신저·메모의 링크로 열어도 보내진다 (다른 사이트가 몰래 부르는 것은 handle이 막는다) */
+  cookie(token, maxAge = 31536000) {
+    return { 'set-cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${this.secure ? '; Secure' : ''}` };
+  }
+
+  /** 화면을 열 때마다 쿠키 기한을 1년으로 다시 늘린다 */
+  renewed(req, dev) {
+    const token = parseCookies(req.headers.cookie)[COOKIE];
+    return token && sha256(token) === dev.hash ? this.cookie(token) : {};
   }
 
   readBody(req) {
@@ -341,13 +417,21 @@ class WebRemote {
     // 다른 사이트가 몰래 보내는 요청 막기: POST는 우리 화면만 붙이는 머리글이 있어야 한다
     if (isPost && req.headers['x-office'] !== '1') return this.send(res, 403, { error: '잘못된 요청' });
 
+    // 같은 PC의 다른 포트나 다른 사이트에서 부르는 GET도 막는다 (주소창에 직접 넣은 것은 none)
+    if (p.startsWith('/api/') && ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) return this.send(res, 403, { error: '잘못된 요청' });
+
     if (p === '/api/pair' && isPost) return this.pair(req, res);
-    const dev = this.device(req);
+    let unsure = false; // 승인된 기기인지 물어보지 못함: 끊긴 것(401)으로 알리면 휴대폰이 코드 화면으로 가 버린다
+    const dev = await this.device(req).catch(() => {
+      unsure = true;
+      return null;
+    });
+    const refuse = () => (unsure ? this.send(res, 503, { error: '휴대폰을 확인하지 못했습니다. 잠시 뒤 다시 해 주세요' }) : this.send(res, 401, { error: '연결 코드가 필요합니다' }));
 
     if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
       if (!dev) return this.sendFile(res, 'pair.html', 'text/html; charset=utf-8');
       const html = webIndex(fs.readFileSync(path.join(this.opts.rendererDir, 'index.html'), 'utf8'));
-      return this.send(res, 200, html, { 'content-type': 'text/html; charset=utf-8' });
+      return this.send(res, 200, html, { 'content-type': 'text/html; charset=utf-8', ...this.renewed(req, dev) });
     }
     if (req.method === 'GET' && Object.hasOwn(STATIC, p.slice(1))) return this.sendFile(res, p.slice(1), STATIC[p.slice(1)]);
     if (p === '/favicon.ico') return this.send(res, 204, '');
@@ -356,15 +440,16 @@ class WebRemote {
     if (req.method === 'GET' && p.startsWith('/talk/')) {
       const item = this.opts.talkFile ? this.opts.talkFile(p.slice(6)) : null;
       if (!item) return this.send(res, 404, { error: '없는 주소' });
-      if (!dev) return item.type.startsWith('text/html') ? this.send(res, 302, '', { location: '/' }) : this.send(res, 401, { error: '연결 코드가 필요합니다' });
+      if (!dev) return item.type.startsWith('text/html') ? this.send(res, 302, '', { location: '/' }) : refuse();
       if (p === '/talk/') return this.send(res, 302, '', { location: '/talk/dist/' });
       return this.send(res, 200, fs.readFileSync(item.file), { 'content-type': item.type, ...(/\.(?:woff2|png)$/.test(item.file) ? { 'cache-control': 'private, max-age=86400' } : {}) });
     }
 
     if (!p.startsWith('/api/')) return this.send(res, 404, { error: '없는 주소' });
-    if (!dev) return this.send(res, 401, { error: '연결 코드가 필요합니다' });
+    if (!dev) return refuse();
     this.touch(dev);
 
+    if (p === '/api/paired' && req.method === 'GET') return this.send(res, 200, { ok: true }); // 코드 화면이 묻는다: 이미 승인한 기기인지
     if (p === '/api/events' && req.method === 'GET') return this.events(req, res, dev.id);
     if (p === '/api/history' && req.method === 'GET') return this.send(res, 200, this.opts.history());
     // 작성한 문서 내려받기 (output 폴더의 문서만 — 검사는 앱 본체 readDocument가 한다)
@@ -380,7 +465,7 @@ class WebRemote {
     if (p === '/api/logout' && isPost) {
       this.opts.saveDevices(this.opts.getDevices().filter((d) => d.id !== dev.id));
       this.dropDevice(dev.id);
-      return this.send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0` });
+      return this.send(res, 200, { ok: true }, this.cookie('', 0));
     }
     if (p === '/api/call' && isPost) {
       const body = await this.readBody(req);
@@ -413,10 +498,12 @@ class WebRemote {
     this.code = null; // 한 번 쓰면 끝
     const token = crypto.randomBytes(32).toString('hex');
     const name = String(body.name || '').replace(/[^\w가-힣 .()/-]/g, '').slice(0, 40) || '기기';
-    const devices = [...this.opts.getDevices(), { id: crypto.randomUUID(), name, hash: sha256(token), created: new Date().toISOString(), lastSeen: new Date().toISOString() }];
-    this.opts.saveDevices(devices.slice(-MAX_DEVICES));
+    const node = await this.node(req.socket.remoteAddress).catch(() => null); // 모르면 다음에 열 때 기억한다
+    const now = new Date().toISOString();
+    const others = this.opts.getDevices().filter((d) => !node || d.node !== node); // 같은 휴대폰은 한 줄만
+    this.opts.saveDevices(keepRecent([...others, { id: crypto.randomUUID(), name, hash: sha256(token), created: now, lastSeen: now, ...(node ? { node } : {}) }]));
     if (this.opts.onChange) this.opts.onChange();
-    return this.send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${this.secure ? '; Secure' : ''}` });
+    return this.send(res, 200, { ok: true }, this.cookie(token));
   }
 
   touch(dev) {
@@ -426,6 +513,7 @@ class WebRemote {
   }
 
   events(req, res, deviceId) {
+    if (res.destroyed) return; // 확인하는 사이 휴대폰이 끊음
     res.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-store',
@@ -435,8 +523,8 @@ class WebRemote {
     res.write(': hello\n\n');
     const client = { res, deviceId };
     this.clients.add(client);
-    req.on('close', () => this.clients.delete(client));
+    res.on('close', () => this.clients.delete(client));
   }
 }
 
-module.exports = { WebRemote, isTailscaleAddress, tailscaleIp, allowedHost, webIndex, parseCookies, sha256, splitPem };
+module.exports = { WebRemote, isTailscaleAddress, tailscaleIp, allowedHost, webIndex, parseCookies, sha256, splitPem, phoneNode, keepRecent };

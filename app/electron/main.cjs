@@ -142,7 +142,7 @@ function normalizeRemote(raw) {
   const port = Number(r.port);
   const devices = (Array.isArray(r.devices) ? r.devices : [])
     .filter((d) => d && /^[a-f0-9]{64}$/.test(String(d.hash)) && typeof d.id === 'string')
-    .map((d) => ({ id: d.id, name: String(d.name || '기기').slice(0, 40), hash: d.hash, created: String(d.created || ''), lastSeen: String(d.lastSeen || '') }));
+    .map((d) => ({ id: d.id, name: String(d.name || '기기').slice(0, 40), hash: d.hash, created: String(d.created || ''), lastSeen: String(d.lastSeen || ''), ...(/^[A-Za-z0-9]{1,64}$/.test(String(d.node || '')) ? { node: d.node } : {}) })); // node: 승인한 휴대폰의 Tailscale 기기 번호
   return { enabled: r.enabled === true, port: Number.isInteger(port) && port > 1024 && port < 65536 ? port : REMOTE_PORT, devices };
 }
 
@@ -1574,7 +1574,7 @@ function remoteStatus() {
     urls: web && web.running() ? web.urls() : [],
     secure: !!(web && web.running() && web.secure), // https로 열렸는지 (휴대폰 음성 가능)
     tlsError: web && web.running() ? web.tlsError : '',
-    devices: r.devices.map(({ id, name, created, lastSeen }) => ({ id, name, created, lastSeen })),
+    devices: r.devices.map(({ id, name, created, lastSeen, node }) => ({ id, name, created, lastSeen, auto: !!node })), // auto: 쿠키가 없어도 알아보는 휴대폰
   };
 }
 

@@ -165,6 +165,7 @@
   async function replay() {
     const res = await fetch('/api/history', { credentials: 'same-origin' });
     if (res.status === 401) return location.reload();
+    if (!res.ok) throw new Error('대화를 받지 못했습니다'); // 보던 대화를 지우지 않는다
     const h = await res.json();
     emit('approval:cancel-all');
     emit('agent:event', { kind: 'cleared' });
@@ -174,14 +175,18 @@
     if (!h.busy) emit('agent:event', { kind: 'idle' });
   }
 
+  let source;
+  let timer;
   function connect() {
-    const es = new EventSource('/api/events');
+    clearTimeout(timer);
+    if (source) source.close();
+    const es = source = new EventSource('/api/events');
     let first = true;
     es.onopen = () => {
       document.documentElement.classList.remove('offline');
       if (first) {
         first = false;
-        replay().catch(() => {});
+        replay().catch(() => { if (es === source) timer = setTimeout(connect, 3000); });
       }
     };
     es.onmessage = (e) => {
@@ -197,17 +202,24 @@
       first = true; // 다시 붙으면 처음부터 다시 그림
       // PC에서 이 기기를 끊었으면(401) 코드 화면으로, 아니면 다시 붙는다
       fetch('/api/history', { credentials: 'same-origin' }).then((r) => {
+        if (es !== source) return;
         if (r.status === 401) {
           es.close();
           location.reload();
         } else if (es.readyState === EventSource.CLOSED) {
-          setTimeout(connect, 3000);
+          timer = setTimeout(connect, 3000);
         }
       }).catch(() => {
-        if (es.readyState === EventSource.CLOSED) setTimeout(connect, 5000);
+        if (es === source && es.readyState === EventSource.CLOSED) timer = setTimeout(connect, 5000);
       });
     };
   }
+  // 화면을 껐다 켜면 끊긴 줄 모르는 연결이 남을 수 있어, 오래 숨었다 돌아오면 바로 새로 잇는다
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) hiddenAt = Date.now();
+    else if (source && hiddenAt && Date.now() - hiddenAt > 30000) connect();
+  });
   // 휴대폰 폭: 비서 목록은 처음에 닫아 두고, 비서를 고르거나 바깥을 누르면 닫는다
   const narrow = () => window.matchMedia('(max-width: 760px)').matches;
   try {

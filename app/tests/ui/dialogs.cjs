@@ -31,7 +31,7 @@ exports.test = async ({ js, shot, until, sleep, qa, win }) => {
   await js(`document.querySelector('.chat-del').click()`); await sleep(120); await shot('32-confirm');
   check('지우기 확인 창, 초점은 취소', await js(`return $('confirm').open && document.activeElement.id==='confirmNo'`));
   await js(`$('confirmNo').click()`); await sleep(150); check('취소하면 남음', (await js(`return document.querySelectorAll('.chat-row').length`)) === 1);
-  await js(`document.querySelector('.chat-del').click()`); await sleep(80); await js(`$('confirmYes').click()`); await sleep(300);
+  await js(`document.querySelector('.chat-del').click()`); await sleep(80); await js(`$('confirmYes').click()`); const t0 = Date.now(); let left; do { await sleep(100); left = await js(`return (await window.office.listChats()).chats.length`); } while (left !== 8 && Date.now() - t0 < 8000);
   check('확인하면 지워짐', (await js(`return (await window.office.listChats()).chats.length`)) === 8);
   await js(`$('chatSearch').value=''; $('chatSearch').dispatchEvent(new Event('input'))`);
   // 진행 중 새 대화는 묻고

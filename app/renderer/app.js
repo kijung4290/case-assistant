@@ -1760,7 +1760,7 @@ async function refreshRemote() {
   for (const d of st.devices) {
     const li = el('li');
     const when = d.lastSeen ? new Date(d.lastSeen).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-    li.appendChild(el('span', '', `${d.name}${when ? ` · 마지막 접속 ${when}` : ''}`));
+    li.appendChild(el('span', '', `${d.name}${d.auto ? ' · 자동 연결' : ''}${when ? ` · 마지막 접속 ${when}` : ''}`));
     const b = el('button', 'btn btn-ghost btn-small', '끊기');
     b.type = 'button';
     b.addEventListener('click', async () => {

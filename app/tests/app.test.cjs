@@ -570,6 +570,87 @@ test('휴대폰 웹: 잘못된 쿠키는 무시, 끊은 기기에는 보내지 �
   assert.equal(web.code, null); // 다시 열어도 예전 코드는 못 씀
 });
 
+test('휴대폰 웹: 승인한 휴대폰은 쿠키를 잃어도 코드를 다시 묻지 않는다', async () => {
+  const { WebRemote, sha256 } = require('../electron/web-remote.cjs');
+  const PHONE = '100.70.1.9';
+  const OTHER = '100.70.1.8';
+  const who = { [PHONE]: 'nPhone1', [OTHER]: 'nPhone2' };
+  let asked = 0;
+  let down = false;
+  const token = 'a'.repeat(64);
+  const entry = (id, hash, extra) => ({ id, name: '아이폰', hash, created: '2027-01-01T00:00:00.000Z', lastSeen: '2027-01-01T00:00:00.000Z', ...extra });
+  let devices = [entry('old', sha256('옛 열쇠')), entry('now', sha256(token))];
+  const web = new WebRemote({
+    rendererDir: path.join(__dirname, '..', 'renderer'), getDevices: () => devices, saveDevices: (d) => { devices = d; }, history: () => ({ events: [] }), call: async () => 'ok',
+    whois: async (a) => { asked += 1; if (down) throw new Error('응답 없음'); return who[a] || null; },
+  });
+  web.ip = '100.70.1.2';
+  const ask = async (url, { from = PHONE, headers = {}, method = 'GET' } = {}) => {
+    const out = {};
+    const res = { writeHead: (status, h) => { out.status = status; out.headers = h; }, end: (b) => { out.body = String(b || ''); } };
+    await web.handle({ url, method, headers: { host: '100.70.1.2:8795', ...headers }, socket: { remoteAddress: `::ffff:${from}` } }, res);
+    return out;
+  };
+  const cookie = { cookie: `office_remote=${token}` };
+  const again = () => web.nodes.clear(); // 기억한 시간이 지난 것처럼
+
+  // 예전에 승인한 기기: 기기 번호를 배우기 전에는 쿠키가 있어야 한다
+  assert.equal((await ask('/api/paired')).status, 401);
+  assert.equal(asked, 0); // 배운 기기가 없으면 물어보지도 않는다
+  const home = await ask('/', { headers: cookie });
+  assert.match(home.body, /web-office\.js/);
+  assert.match(home.headers['set-cookie'], /SameSite=Lax; Path=\/; Max-Age=31536000/); // 열 때마다 기한을 늘린다
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(devices.map((d) => d.node), [undefined, 'nPhone1']);
+
+  // 쿠키가 없어져도 같은 휴대폰이면 그대로 열린다
+  assert.equal((await ask('/api/paired')).status, 200);
+  const bare = await ask('/');
+  assert.match(bare.body, /web-office\.js/);
+  assert.equal(bare.headers['set-cookie'], undefined);
+  assert.equal((await ask('/api/history', { headers: { cookie: 'office_remote=' + 'b'.repeat(64) } })).status, 200); // 옛 쿠키가 남아 있어도
+  assert.equal(asked, 1); // 1분 동안은 다시 묻지 않는다
+
+  // 다른 휴대폰, 다른 사이트가 시킨 요청은 안 된다
+  assert.equal((await ask('/api/paired', { from: OTHER })).status, 401);
+  assert.match((await ask('/', { from: OTHER })).body, /연결 코드/);
+  for (const site of ['cross-site', 'same-site']) assert.equal((await ask('/api/history', { headers: { 'sec-fetch-site': site } })).status, 403, site);
+  assert.equal((await ask('/api/call', { method: 'POST' })).status, 403);
+
+  // Tailscale이 잠깐 답하지 못하면 '끊김(401)'이 아니라 '잠시 뒤 다시(503)'
+  again();
+  down = true;
+  assert.equal((await ask('/api/history')).status, 503);
+  assert.match((await ask('/')).body, /pair\.js/);
+  assert.equal((await ask('/api/history', { headers: cookie })).status, 200); // 쿠키가 있으면 상관없다
+  down = false;
+  again();
+  assert.equal((await ask('/api/history')).status, 200);
+
+  // 같은 휴대폰의 다른 브라우저로 등록한 줄은 하나로 합친다
+  devices.push(entry('twin', sha256('b'.repeat(64))));
+  await ask('/', { headers: { cookie: 'office_remote=' + 'b'.repeat(64) } });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(devices.map((d) => [d.id, d.node]), [['old', undefined], ['twin', 'nPhone1']]);
+
+  // PC에서 끊으면 기기 번호로도 못 들어온다
+  devices = devices.filter((d) => d.id !== 'twin');
+  assert.equal((await ask('/api/paired')).status, 401);
+});
+
+test('휴대폰 웹: 기기 번호는 휴대폰·태블릿만, 기기가 많으면 오래 안 쓴 것부터 뺀다', () => {
+  const { phoneNode, keepRecent } = require('../electron/web-remote.cjs');
+  const node = (extra) => ({ Node: { StableID: 'nAb12CNTRL', Addresses: ['100.70.1.9/32'], AllowedIPs: ['100.70.1.9/32'], Hostinfo: { OS: 'iOS' }, ...extra } });
+  assert.equal(phoneNode(node()), 'nAb12CNTRL');
+  assert.equal(phoneNode(node({ Hostinfo: { OS: 'android' } })), 'nAb12CNTRL');
+  assert.equal(phoneNode(node({ Hostinfo: { OS: 'windows' } })), null); // 컴퓨터는 쿠키로만
+  assert.equal(phoneNode(node({ AllowedIPs: ['100.70.1.9/32', '0.0.0.0/0'] })), null); // 다른 기기의 통로
+  assert.equal(phoneNode(node({ StableID: '' })), null);
+  assert.equal(phoneNode({}), null);
+  const list = [{ id: 'a', lastSeen: '2027-01-02' }, { id: 'b', lastSeen: '2026-12-01' }, { id: 'c', lastSeen: '2027-01-01' }];
+  assert.deepEqual(keepRecent(list, 2).map((d) => d.id), ['a', 'c']);
+});
+
 // ── ChatGPT(Codex)·Gemini 엔진 ─────────────────────────────────────
 test('Codex 사건 바꾸기: 세션·명령·MCP 도구·말·끝', () => {
   const { parseCodexLine } = require('../electron/engines.cjs');
