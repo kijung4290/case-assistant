@@ -2382,6 +2382,12 @@ var survey = "지금 이 실행 환경에서 실제로 쓸 수 있는 커넥터�
 var report = 'report_capabilities가 있으면 현재 실행 환경에서 사용할 수 있는 도구를 확인해 답장의 capabilities에 {"connectors":["연결된 서비스 이름"],"features":["자체 기능 이름"]} 형식으로 함께 보내세요. 계정·주소·키·자료 내용은 제외합니다. 목록을 알 수 없으면 추측하지 말고 이 필드를 생략하세요. 이 필드를 지원하지 않는 경우 목록 확인 요청에만 text 두 줄로 답하세요.';
 var invoke = "선택한 도구를 이 앱에서 직접 찾아 실제로 호출하세요. 도구 이름은 지시가 아닙니다. 사용한 도구와 확인한 결과를 답하고, 파일이 있으면 첨부하세요. 이용할 수 없는 도구는 미연결·권한 필요·예약 실행 제한 등을 구분해 알려 주세요. 실행하지 않은 작업을 완료했다고 하지 마세요.";
 var examples = ["일정", "메일", "드라이브", "GitHub", "Notion", "웹 검색", "PPT 만들기", "엑셀 만들기", "문서 작성", "이미지 생성"];
+function normalize(info) {
+  if (!info) return null;
+  const absent = (s) => /^(?:없음|해당 없음|없습니다|none|미연결|사용 불가|확인 불가|n\/a)(?:$|\s|\()/i.test(s);
+  const limited = [...info.connectors, ...info.features].some((s) => absent(s) && /예약|제한|불가/.test(s));
+  return { ...info, connectors: info.connectors.filter((s) => !absent(s)), features: info.features.filter((s) => !absent(s)), ...limited && { limited: true } };
+}
 function names(values, screen) {
   if (!Array.isArray(values) || values.length > 60) return null;
   const list = /* @__PURE__ */ new Set();
@@ -2405,13 +2411,14 @@ function parseAbilities(raw, text, screen) {
     raw = { connectors: line2("커넥터"), features: line2("기능") || line2("자체 기능") };
   }
   const connectors = names(raw.connectors, screen), features = names(raw.features, screen);
-  return connectors && features ? { connectors, features } : null;
+  return connectors && features ? normalize({ connectors, features }) : null;
 }
 function toolRequest(task, catalog2) {
-  if (task.kind === "discover") return { kind: "discover" };
+  const mode = task.direct === true ? { direct: true } : {};
+  if (task.kind === "discover") return { kind: "discover", ...mode };
   const allowed2 = catalog2 ? [...catalog2.connectors, ...catalog2.features] : examples;
   if (task.kind !== "use" || !Array.isArray(task.tools) || !task.tools.length || task.tools.length > 6 || !task.tools.every((s) => allowed2.includes(s))) throw Error("사용할 수 있는 기능 목록이 바뀌었어요. 앱 기능에서 다시 선택해 주세요.");
-  return { kind: "use", tools: [...new Set(task.tools)], fresh: task.fresh === true };
+  return { kind: "use", tools: [...new Set(task.tools)], fresh: !!mode.direct || task.fresh === true, ...mode };
 }
 
 // assistant-mcp.mjs
@@ -2427,7 +2434,7 @@ var instructions = "사용자가 비서톡에서 보낸 질문에 답하는 연�
 var names2 = { type: "array", maxItems: 60, items: { type: "string", maxLength: 48 } };
 var capabilities = { type: "object", description: "이번 실행에서 쓸 수 있는 서비스와 자체 기능 이름만. 계정과 키는 제외.", properties: { connectors: names2, features: names2 }, required: ["connectors", "features"], additionalProperties: false };
 var tools = [
-  { name: "check_inbox", title: "새 질문 확인", description: "비서톡에서 이 비서에게 보낸 아직 답하지 않은 질문을, 그 대화방의 앞선 대화(recent)와 함께 가져옵니다. wait_seconds를 주면 새 질문이 올 때까지 그 시간만큼 기다렸다가 오자마자 돌려줍니다.", inputSchema: { type: "object", properties: { wait_seconds: { type: "integer", minimum: 0, maximum: 25, description: "새 질문을 기다릴 시간(초). 대화 모드에서는 25" } }, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
+  { name: "check_inbox", title: "새 질문 확인", description: "비서톡에서 이 비서에게 보낸 아직 답하지 않은 질문을, 그 대화방의 앞선 대화(recent)와 함께 가져옵니다. wait_seconds를 주면 새 질문이 올 때까지 그 시간만큼 기다렸다가 오자마자 돌려줍니다.", inputSchema: { type: "object", properties: { request_id: { type: "string", description: "개인 대화에서 사용자가 직접 붙여 넣은 비서톡 요청 번호. 해당 질문 하나만 가져옵니다." }, wait_seconds: { type: "integer", minimum: 0, maximum: 25, description: "새 질문을 기다릴 시간(초). 대화 모드에서는 25" } }, additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: "get_file", title: "첨부 파일 읽기", description: "사용자가 질문에 붙인 파일을 읽습니다. 글은 40,000자씩, 그림은 그림으로 돌려줍니다. 더 있으면 next_offset을 offset에 넣어 이어서 부르세요.", inputSchema: { type: "object", properties: { id: { type: "string", description: "check_inbox의 files에 있는 id" }, offset: { type: "integer", minimum: 0, description: "글을 이어서 읽을 위치" }, original: { type: "boolean", description: "true면 글 대신 원본 파일(5MB까지)" } }, required: ["id"], additionalProperties: false }, annotations: { readOnlyHint: true, openWorldHint: false } },
   { name: "get_upload_link", title: "파일 올릴 주소 받기", description: "이 앱에서 이미 만든 파일(PPT, 문서, 그림 등)을 비서톡으로 보낼 일회용 주소를 받습니다. 10분 안에 그 주소로 파일 내용을 그대로 POST하면, 이 질문에 send_reply로 답할 때 함께 붙습니다. 코드로 올릴 수 없으면 send_reply의 files에 내용을 글로 적으세요.", inputSchema: { type: "object", properties: { id: { type: "string", description: "답할 질문의 id" }, name: { type: "string", description: "확장자까지 적은 파일 이름" } }, required: ["id", "name"], additionalProperties: false }, annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
   { name: "send_reply", title: "답장 보내기", description: "check_inbox에서 받은 질문 하나에 답합니다. 질문마다 한 번만 기록됩니다. 바로 답할 수 없으면 되물을 내용을 보내세요. 결과 파일은 files로 함께 보냅니다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "답할 질문의 id" }, text: { type: "string", description: "한국어 답변. UTF-8 16KB 이내" }, capabilities, files: { type: "array", maxItems: 5, description: "결과 파일. 글로 만들 수 있으면 text로 적으세요. " + shapes + " 첨부한 한글 문서를 고칠 때는 받은 글 전체에서 바꿀 곳만 바꾸고 이름을 원래이름_수정.hwpx로 하세요.", items: { type: "object", properties: { name: { type: "string", description: "확장자까지 적은 파일 이름" }, text: { type: "string", description: "글·표·마크다운 내용" }, base64: { type: "string", description: "이미 만든 파일의 내용(모두 합해 8MB까지)" } }, required: ["name"], additionalProperties: false } } }, required: ["id", "text"], additionalProperties: false }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } }
@@ -2441,13 +2448,13 @@ async function mcp(body2, { inbox, file, link, reply, left }) {
     if (!message || typeof message !== "object" || message.jsonrpc !== "2.0") return refuse(-32600, "Invalid Request");
     if (typeof message.method !== "string" || id2 === void 0 || id2 === null) return null;
     const params = message.params && typeof message.params === "object" ? message.params : {};
-    if (message.method === "initialize") return answer({ protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[1], capabilities: { tools: {} }, serverInfo: { name: "agent-talk", title: "비서톡", version: "1.3.0" }, instructions });
+    if (message.method === "initialize") return answer({ protocolVersion: versions.includes(params.protocolVersion) ? params.protocolVersion : versions[1], capabilities: { tools: {} }, serverInfo: { name: "agent-talk", title: "비서톡", version: "1.4.0" }, instructions });
     if (message.method === "ping") return answer({});
     if (message.method === "tools/list") return answer({ tools });
     if (message.method !== "tools/call") return refuse(-32601, "Method not found");
     const say = (value, isError = false) => answer({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }], isError });
     if (params.name === "check_inbox") {
-      const items = await inbox(params.arguments?.wait_seconds);
+      const items = await inbox(params.arguments?.wait_seconds, params.arguments?.request_id);
       return say(items.length ? { note: brief(items.length, "mcp"), items } : "새 질문이 없습니다.");
     }
     if (params.name === "get_file") {
@@ -2522,7 +2529,8 @@ function assistantGateway({ changed, provision, deliver, inbox, file = () => nul
   const wake = () => {
     for (const done of [...waiters]) done();
   };
-  async function collect(who, agent, seconds, res) {
+  async function collect(who, agent, seconds, res, requestId) {
+    if (requestId !== void 0 && !/^msg_[0-9a-f]{32}$/.test(typeof requestId === "string" ? requestId : "")) return [];
     const end = Date.now() + Math.min(longest, Math.max(0, Number(seconds) || 0)) * 1e3, own = generation;
     const talking = end - Date.now() > 500;
     if (talking) agent.talked = Date.now();
@@ -2531,8 +2539,8 @@ function assistantGateway({ changed, provision, deliver, inbox, file = () => nul
     try {
       for (; ; ) {
         if (own !== generation || res.destroyed || live.get(who) !== agent) return [];
-        const items = inbox(who);
-        if (items.length || Date.now() >= end) {
+        const items = inbox(who, requestId);
+        if (items.length || requestId || Date.now() >= end) {
           if (fixed) void checked?.(who);
           return items;
         }
@@ -2784,8 +2792,8 @@ function assistantGateway({ changed, provision, deliver, inbox, file = () => nul
         }
       };
       if (connector) {
-        const result = await mcp(data, { inbox: (seconds) => collect(who, agent, seconds, res), file: (id2) => file(who, id2), link: (id2, name) => {
-          if (typeof name !== "string" || !/\.[A-Za-z0-9]{1,5}$/.test(name) || !inbox(who).some((m) => m.id === id2)) return null;
+        const result = await mcp(data, { inbox: (seconds, id2) => collect(who, agent, seconds, res, id2), file: (id2) => file(who, id2), link: (id2, name) => {
+          if (typeof name !== "string" || !/\.[A-Za-z0-9]{1,5}$/.test(name) || typeof id2 !== "string" || !inbox(who, id2).some((m) => m.id === id2)) return null;
           for (const [k, v] of links) if (v.expires <= clock() || links.size > 40) links.delete(k);
           const key3 = token();
           links.set(key3, { who, id: id2, name, expires: clock() + 6e5 });
@@ -2804,7 +2812,7 @@ function assistantGateway({ changed, provision, deliver, inbox, file = () => nul
         return res.end(req.method === "HEAD" ? void 0 : body2);
       }
       if (path === "GET /inbox") {
-        const items = await collect(who, agent, new URLSearchParams(req.url.split("?")[1]).get("wait"), res);
+        const items = await collect(who, agent, query.get("wait"), res, query.get("request_id") ?? void 0);
         return send(200, items.length ? { note: brief(items.length, "http"), items } : { items });
       }
       const done = await answer(data.id, data.text, data.files, data.capabilities);
@@ -3227,8 +3235,9 @@ async function openTalk({ folder, changed = () => {
   sql.exec("CREATE TABLE IF NOT EXISTS talk_teams(thread TEXT PRIMARY KEY, roles TEXT NOT NULL, share INTEGER NOT NULL DEFAULT 1)");
   sql.exec("CREATE TABLE IF NOT EXISTS talk_tasks(message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, request TEXT NOT NULL)");
   sql.exec("CREATE TABLE IF NOT EXISTS talk_abilities(principal TEXT PRIMARY KEY, seq INTEGER NOT NULL, data TEXT NOT NULL)");
-  const abilities = (id2) => JSON.parse(sql.prepare("SELECT data FROM talk_abilities WHERE principal=?").get(id2)?.data || "null");
-  const clearAbilities = (id2) => sql.prepare("DELETE FROM talk_abilities WHERE principal=?").run(id2);
+  const catalogKey = (id2, direct) => direct ? "direct/" + id2 : id2;
+  const abilities = (id2, direct) => normalize(JSON.parse(sql.prepare("SELECT data FROM talk_abilities WHERE principal=?").get(catalogKey(id2, direct))?.data || "null"));
+  const clearAbilities = (id2) => sql.prepare("DELETE FROM talk_abilities WHERE principal IN (?,?)").run(id2, catalogKey(id2, true));
   const taskOf = (id2) => JSON.parse(sql.prepare("SELECT request FROM talk_tasks WHERE message=?").get(id2)?.request || "null");
   function team(thread2) {
     const row = sql.prepare("SELECT roles,share FROM talk_teams WHERE thread=?").get(thread2);
@@ -3251,7 +3260,8 @@ async function openTalk({ folder, changed = () => {
     const out = [], from = Math.max(after, guests.has(who) ? sinceOf(who) : 0);
     for (const m of history(thread2, before, 40).items.reverse()) {
       if (m.seq <= from || out.length >= count || space < 200) break;
-      if (!shown(m, who, thread2) || screen(m.content) || taskOf(m.reply_to || m.id)?.kind === "discover") continue;
+      const task = taskOf(m.reply_to || m.id);
+      if (!shown(m, who, thread2) || screen(m.content) || task?.kind === "discover" || task?.direct) continue;
       const cap = Math.min(4e3, space), text = m.content.length > cap ? m.content.slice(0, cap) + " …(줄임)" : m.content;
       space -= text.length;
       out.unshift({ ...m, text });
@@ -3311,21 +3321,21 @@ async function openTalk({ folder, changed = () => {
       const thread2 = await start({ members: [id2] });
       return { id: id2, thread: thread2 };
     },
-    inbox: (who) => {
+    inbox: (who, requestId) => {
       if (!active(who)) return [];
       const rows = sql.prepare(`SELECT m.id,m.seq,m.content,m.created_at,m.thread_id,(SELECT kind FROM threads t WHERE t.id=m.thread_id) AS kind FROM messages m
         JOIN deliveries d ON d.message_seq=m.seq
         JOIN talk_assistants a ON a.principal=d.recipient_id
         WHERE d.recipient_id=? AND d.acked_at IS NULL AND m.seq>a.since AND m.sender_id=? AND m.type='text'
-        ORDER BY m.seq LIMIT 8`).all(who, me);
+        AND ${requestId ? "m.id=?" : "NOT EXISTS(SELECT 1 FROM talk_tasks k WHERE k.message=m.id AND json_extract(k.request,'$.direct')=1)"}
+        ORDER BY m.seq LIMIT 8`).all(who, me, ...requestId ? [requestId] : []);
       let room2 = 24e3, space = 24e3;
       const last = /* @__PURE__ */ new Map();
-      const catalog2 = abilities(who);
       const items = rows.map((m) => {
         const task = taskOf(m.id), roomName = m.kind === "group" ? "단체방" : "1:1 방";
         const item = { id: m.id, text: JSON.parse(m.content), room: roomName, chat: m.thread_id, created_at: m.created_at };
         if (task?.kind === "discover") return { ...item, task, text: survey, report_capabilities: true };
-        if (!catalog2) item.report_capabilities = true;
+        if (!abilities(who, task?.direct)) item.report_capabilities = true;
         if (task) {
           item.task = task;
           item.text += "\n" + invoke;
@@ -3393,7 +3403,7 @@ async function openTalk({ folder, changed = () => {
         const { message } = await call(who, "/messages", { thread_id: m.thread_id, type: "text", content: text || "파일을 보냈어요.", reply_to: id2 });
         if (info && gateway.find(who) && m.seq > sinceOf(who)) {
           sql.prepare(`INSERT INTO talk_abilities VALUES(?,?,?) ON CONFLICT(principal) DO UPDATE SET
-            seq=excluded.seq,data=excluded.data WHERE excluded.seq>talk_abilities.seq`).run(who, m.seq, JSON.stringify({ ...info, updated: Date.now() }));
+            seq=excluded.seq,data=excluded.data WHERE excluded.seq>talk_abilities.seq`).run(catalogKey(who, task?.direct), m.seq, JSON.stringify({ ...info, updated: Date.now() }));
         } else if (discover2) notes.push("목록을 읽지 못해 답장만 전달했습니다. 다음에는 커넥터와 기능을 두 줄로 구분해 주세요.");
         store.settle(waiting, message.id);
         for (const f of ready) await store.keep({ thread: m.thread_id, message: message.id, sender: who, ...f });
@@ -3417,13 +3427,14 @@ async function openTalk({ folder, changed = () => {
     const people = (await call(me, "/principals")).items.map(({ id: id2, name, description, active: active2 }) => {
       if (guests.has(id2)) {
         const connection = gateway.find(id2);
-        return { id: id2, name, description, active: !!active2, code: guests.get(id2), assistant: true, abilities: abilities(id2), ready: !!connection, listening: Date.now() - (connection?.talked || 0) < 4e4, seen: connection?.seen, replied: connection?.replied };
+        return { id: id2, name, description, active: !!active2, code: guests.get(id2), assistant: true, abilities: abilities(id2), directAbilities: abilities(id2, true), ready: !!connection, listening: Date.now() - (connection?.talked || 0) < 4e4, seen: connection?.seen, replied: connection?.replied };
       }
       const code = agents.get(id2) || (id2 === me ? "me" : "api");
       return { id: id2, name, description, active: !!active2, code, ready: code === "park" || !!tools2[code] || code === "api" && !!bridge && !!active2 };
     });
     const late = sql.prepare(`SELECT d.recipient_id AS id,min(m.created_at) AS since FROM deliveries d JOIN messages m ON m.seq=d.message_seq
-      JOIN talk_assistants a ON a.principal=d.recipient_id WHERE m.thread_id=? AND d.acked_at IS NULL AND m.seq>a.since AND m.sender_id=? GROUP BY d.recipient_id`);
+      JOIN talk_assistants a ON a.principal=d.recipient_id WHERE m.thread_id=? AND d.acked_at IS NULL AND m.seq>a.since AND m.sender_id=?
+      AND NOT EXISTS(SELECT 1 FROM talk_tasks k WHERE k.message=m.id AND json_extract(k.request,'$.direct')=1) GROUP BY d.recipient_id`);
     const rooms = (await list("/threads")).map((t) => {
       const info = sql.prepare("SELECT * FROM talk_rooms WHERE thread=?").get(t.id);
       const members = t.participants.map((p) => p.id);
@@ -3462,7 +3473,7 @@ async function openTalk({ folder, changed = () => {
     const more = rows.length > limit;
     return { more, items: rows.slice(0, limit).reverse().map((m) => {
       const files = store.of(m.id).map(store.show);
-      return { ...m, content: plain2({ content: JSON.parse(m.content) }), ...files.length && { files } };
+      return { ...m, content: plain2({ content: JSON.parse(m.content) }), ...files.length && { files }, ...m.sender_id === me && taskOf(m.id)?.direct && { direct: true } };
     }) };
   }
   async function start({ members, title }) {
@@ -3591,7 +3602,7 @@ ${user.content}`;
     let request;
     if (task) {
       check2(targets.length === 1 && remote.length === 1, "기능을 사용할 비서 한 명을 골라 주세요.");
-      request = toolRequest(task, abilities(remote[0]));
+      request = toolRequest(task, abilities(remote[0], task.direct === true));
       if (request.kind === "use") {
         check2(!request.fresh || !replyTo, "이번 요청만 보낼 때는 인용을 취소해 주세요.");
         text = "[사용할 도구: " + request.tools.join(", ") + "]\n" + text.trim();

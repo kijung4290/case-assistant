@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openTalk } from '../.build/service.mjs'
-import { parseAbilities } from '../abilities.mjs'
+import { parseAbilities,normalize } from '../abilities.mjs'
 
 let base,talk
 const folder=mkdtempSync(join(tmpdir(),'abilities-'))
@@ -92,11 +92,47 @@ try{
   await answer((await readA())[0],'커넥터: <script>\n기능: 잘못된 값')
   assert.deepEqual((await person(a)).abilities.connectors,['신규'])
   for(const v of ['*','<b>','user@test.net','x'.repeat(48),'https://bad','비밀'])assert.equal(parseAbilities({connectors:[v],features:[]},'',s=>s==='비밀'),null)
+  const limited={connectors:['없음 (예약 실행에서는 개인 커넥터 사용 제한)'],features:['일반 대화']}
+  assert.deepEqual(normalize(limited),{connectors:[],features:['일반 대화'],limited:true})
+  assert.deepEqual(parseAbilities(limited,'',()=>false),normalize(limited))
+  // 개인 대화로 부르는 요청은 예약 확인에서 건너뛰고 지정한 비서에게만 한 건씩 전달한다.
+  await send(a,{...ask,direct:true})
+  await send(b,{...ask,direct:true})
+  const pending=(await api('history',{id})).items.slice(-2)
+  assert(pending.every(q=>q.direct&&q.pending))
+  const [qa,qb]=pending
+  assert.deepEqual(await readA(),[])
+  assert.equal((await tool('check_inbox')).content[0].text,'새 질문이 없습니다.')
+  assert.equal((await tool('check_inbox',{request_id:qa.id})).content[0].text,'새 질문이 없습니다.')
+  const direct=id=>call('/inbox?request_id='+id,token)
+  assert.deepEqual((await direct(qb.id)).items,[])
+  assert.equal((await direct(qa.id)).items[0].task.direct,true)
+  assert.deepEqual((await api('state')).rooms.find(r=>r.id===id).waiting,[])
+  await answer(qa,'커넥터: GitHub\n기능: PPT 만들기')
+  assert.deepEqual((await direct(qa.id)).items,[])
+  assert.deepEqual((await person(a)).abilities.connectors,['신규'])
+  assert.deepEqual((await person(a)).directAbilities.connectors,['GitHub'])
+  const single=JSON.parse((await tool('check_inbox',{request_id:qb.id})).content[0].text)
+  assert.deepEqual(single.items.map(q=>q.id),[qb.id])
+  await tool('send_reply',{id:qb.id,text:'커넥터: Notion\n기능: 표 분석'})
+  await send(a,{...task,direct:true,fresh:false},'개인 대화 요청')
+  const directJob=(await api('history',{id})).items.at(-1)
+  await send(a,undefined,'다른 일')
+  const common=await readA()
+  assert.equal(common.length,1)
+  assert(!JSON.stringify(common).includes('개인 대화 요청'))
+  await answer(common[0],'네')
+  const [only]=(await direct(directJob.id)).items
+  assert(only.task.direct&&only.task.fresh&&!only.recent&&!only.later)
+  await answer(only,'개인 대화 결과')
+  await send(a,undefined,'추가 질문')
+  assert(!JSON.stringify(await readA()).includes('개인 대화 결과'))
   talk.close();await open()
   assert.deepEqual((await person(a)).abilities.connectors,['신규'])
   await api('delete-room',{id})
   await api('assistant-reset',{id:a})
   assert.equal((await person(a)).abilities,null)
+  assert.equal((await person(a)).directAbilities,null)
   await call('/inbox',token,undefined,401)
   await api('assistant-revoke',{id:b})
   assert.equal((await person(b)).abilities,null)

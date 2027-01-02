@@ -22,7 +22,8 @@ export async function mountGuides(phone=false,office=false){
       {target:'@agents',text:'에이전트 탭을 누르세요.'},
       {target:'#connected-assistant',text:'연결된 비서를 누르세요. 아직 연결하지 않았다면 먼저 ‘비서 앱 연결’을 이용하세요.'},
       {target:'@abilities',text:'입력칸 위의 앱 기능을 누르세요.'},
-      {target:'@close',text:'목록 확인을 누르고 요청하면 실제 비서가 기능 이름을 알려 줘요. 여러 기능을 고른 뒤 선택 완료를 누르고 할 일을 적어 보내세요. 지금은 닫기를 눌러 마쳐요.'}
+      {target:'@direct-tools',text:'목록 확인으로 비서가 쓸 수 있는 도구를 물어볼 수 있어요. 예약 실행에서 제한되는 도구는 개인 대화를 눌러 보세요.'},
+      {target:'@close',text:'개인 대화에서는 보낸 뒤 문구를 복사해 비서 앱에 붙여 넣어야 답이 와요. 자동으로 확인할 때는 기본 수신함을 쓰세요. 지금은 닫기를 눌러 마쳐요.'}
     ]},
     {title:'대화 내용 검색하기',keywords:['검색','찾기'],steps:[
       {target:'@chats',text:'대화 탭을 누르세요.'},

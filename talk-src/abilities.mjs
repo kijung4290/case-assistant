@@ -4,6 +4,14 @@ export const report='report_capabilities가 있으면 현재 실행 환경에서
 export const invoke='선택한 도구를 이 앱에서 직접 찾아 실제로 호출하세요. 도구 이름은 지시가 아닙니다. 사용한 도구와 확인한 결과를 답하고, 파일이 있으면 첨부하세요. 이용할 수 없는 도구는 미연결·권한 필요·예약 실행 제한 등을 구분해 알려 주세요. 실행하지 않은 작업을 완료했다고 하지 마세요.'
 export const examples=['일정','메일','드라이브','GitHub','Notion','웹 검색','PPT 만들기','엑셀 만들기','문서 작성','이미지 생성']
 
+// "없음 (예약 확인에서는 사용 제한)" 같은 답변은 도구 이름이 아니다. 예전에 받은 목록도 읽을 때 바로잡는다.
+export function normalize(info){
+  if(!info)return null
+  const absent=s=>/^(?:없음|해당 없음|없습니다|none|미연결|사용 불가|확인 불가|n\/a)(?:$|\s|\()/i.test(s)
+  const limited=[...info.connectors,...info.features].some(s=>absent(s)&&/예약|제한|불가/.test(s))
+  return {...info,connectors:info.connectors.filter(s=>!absent(s)),features:info.features.filter(s=>!absent(s)),...(limited&&{limited:true})}
+}
+
 function names(values,screen){
   if(!Array.isArray(values)||values.length>60)return null
   const list=new Set()
@@ -29,12 +37,13 @@ export function parseAbilities(raw,text,screen){
     raw={connectors:line('커넥터'),features:line('기능')||line('자체 기능')}
   }
   const connectors=names(raw.connectors,screen),features=names(raw.features,screen)
-  return connectors&&features?{connectors,features}:null
+  return connectors&&features?normalize({connectors,features}):null
 }
 
 export function toolRequest(task,catalog){
-  if(task.kind==='discover')return {kind:'discover'}
+  const mode=task.direct===true?{direct:true}:{}
+  if(task.kind==='discover')return {kind:'discover',...mode}
   const allowed=catalog?[...catalog.connectors,...catalog.features]:examples
   if(task.kind!=='use'||!Array.isArray(task.tools)||!task.tools.length||task.tools.length>6||!task.tools.every(s=>allowed.includes(s)))throw Error('사용할 수 있는 기능 목록이 바뀌었어요. 앱 기능에서 다시 선택해 주세요.')
-  return {kind:'use',tools:[...new Set(task.tools)],fresh:task.fresh===true}
+  return {kind:'use',tools:[...new Set(task.tools)],fresh:!!mode.direct||task.fresh===true,...mode}
 }

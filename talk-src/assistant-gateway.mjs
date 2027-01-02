@@ -42,7 +42,8 @@ export function assistantGateway({changed,provision,deliver,inbox,file=()=>null,
   let handle,server,base='',phase='off',pending=null,generation=0,retry
   const live=new Map(),locks=new Set(),waiters=new Set()
   const wake=()=>{for(const done of [...waiters])done()}
-  async function collect(who,agent,seconds,res){
+  async function collect(who,agent,seconds,res,requestId){
+    if(requestId!==undefined&&!/^msg_[0-9a-f]{32}$/.test(typeof requestId==='string'?requestId:''))return []
     const end=Date.now()+Math.min(longest,Math.max(0,Number(seconds)||0))*1000,own=generation
     const talking=end-Date.now()>500
     if(talking)agent.talked=Date.now()
@@ -50,8 +51,8 @@ export function assistantGateway({changed,provision,deliver,inbox,file=()=>null,
     try{
       for(;;){
         if(own!==generation||res.destroyed||live.get(who)!==agent)return []
-        const items=inbox(who)
-        if(items.length||Date.now()>=end){
+        const items=inbox(who,requestId)
+        if(items.length||requestId||Date.now()>=end){
           if(fixed)void checked?.(who)
           return items
         }
@@ -265,8 +266,8 @@ export function assistantGateway({changed,provision,deliver,inbox,file=()=>null,
         }finally{locks.delete(lock)}
       }
       if(connector){
-        const result=await mcp(data,{inbox:seconds=>collect(who,agent,seconds,res),file:id=>file(who,id),link:(id,name)=>{
-          if(typeof name!=='string'||!/\.[A-Za-z0-9]{1,5}$/.test(name)||!inbox(who).some(m=>m.id===id))return null
+        const result=await mcp(data,{inbox:(seconds,id)=>collect(who,agent,seconds,res,id),file:id=>file(who,id),link:(id,name)=>{
+          if(typeof name!=='string'||!/\.[A-Za-z0-9]{1,5}$/.test(name)||typeof id!=='string'||!inbox(who,id).some(m=>m.id===id))return null
           for(const [k,v] of links)if(v.expires<=clock()||links.size>40)links.delete(k)
           const key=token()
           links.set(key,{who,id,name,expires:clock()+600000})
@@ -284,7 +285,7 @@ export function assistantGateway({changed,provision,deliver,inbox,file=()=>null,
         return res.end(req.method==='HEAD'?undefined:body)
       }
       if(path==='GET /inbox'){
-        const items=await collect(who,agent,new URLSearchParams(req.url.split('?')[1]).get('wait'),res)
+        const items=await collect(who,agent,query.get('wait'),res,query.get('request_id')??undefined)
         return send(200,items.length?{note:brief(items.length,'http'),items}:{items})
       }
       const done=await answer(data.id,data.text,data.files,data.capabilities)

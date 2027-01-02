@@ -239,6 +239,7 @@ function renderStream(scroll=false) {
       ${mine?'':face(p,'small')}
       <div class="item">${mine?to?'<strong>@'+esc(to.name)+'</strong>':'':'<strong>'+esc(p.name)+'</strong>'}
         <div class="balloon">${ref&&(mine||room().kind==='group')?'<div class="ref">'+esc(ref.content.slice(0,100))+'</div>':''}${body(m)}${docs(m)}</div>
+        ${m.direct&&m.pending?button('call-direct','개인 대화에서 부르기','Copy','minor'):''}
         <div class="time">${mine?'<span title="'+(m.pending?'수신 확인 대기':'수신 확인')+'">'+icon(m.pending?'Check':'CheckCheck',15)+'</span>':''}${clock(m.created_at)}
           ${tool('copy','복사','Copy')}${room().observer?'':tool('reply','답장','Reply')}</div>
       </div></article>`
@@ -313,32 +314,37 @@ function showSelection(){
   $('#toolbox').hidden=!people.length&&!selection
   g('drop-tools').hidden=!selection
   $('#chosen-tools').textContent=selection?
-    (person(selection.who)?.name||'해제된 비서')+' · '+selection.tools.join(' + ')+(selection.fresh?' · 이번 요청만':''):
+    (person(selection.who)?.name||'해제된 비서')+(selection.direct?' · 개인 대화':'')+' · '+selection.tools.join(' + ')+(selection.fresh?' · 이번 요청만':''):
     catalog?'커넥터 '+catalog.connectors.length+'개 · 자체 기능 '+catalog.features.length+'개':'커넥터와 기능 선택'
 }
-function chooseAbilities(who=selection?.who||recipient.value){
+function chooseAbilities(who=selection?.who||recipient.value,direct=!!selection?.direct){
   const t=room(),people=connected(t)
   const p=people.find(a=>a.id===who)||people[0]
   if(!p)return assistantPanel()
-  const info=p.abilities,labels=info?[...info.connectors,...info.features]:examples
-  const picked=new Set(selection?.who===p.id?selection.tools.filter(name=>labels.includes(name)):[])
+  const info=direct?p.directAbilities:p.abilities,labels=info?[...info.connectors,...info.features]:examples
+  const picked=new Set(selection?.who===p.id&&!!selection.direct===direct?selection.tools.filter(name=>labels.includes(name)):[])
   const section=(title,names)=>`<div class="tool-section"><strong>${title}</strong><div class="tool-choices">${names.map(name=>
     `<button type="button" data-guide="pick-tool" aria-pressed="${picked.has(name)}">${esc(name)}</button>`).join('')||hint('없음')}</div></div>`
   modal('앱 기능',
     (people.length===1?`<div class="tool-person">${face(p)}<strong>${esc(p.name)}</strong></div>`:
     `<label class="label">작업을 맡길 비서<select data-guide="tool-person">${people.map(a=>`<option value="${a.id}" ${a===p?'selected':''}>${esc(a.name)}</option>`).join('')}</select></label>`)+
+    `<div class="ways" role="group" aria-label="부르는 방법"><button data-guide="auto-tools" aria-pressed="${!direct}"><strong>기본 수신함</strong><small>예약 또는 대화 모드</small></button><button data-guide="direct-tools" aria-pressed="${direct}"><strong>개인 대화</strong><small>직접 불러서 실행</small></button></div>`+
+    (direct?hint('보낸 뒤 부르기 문구를 복사해 '+esc(p.name)+' 앱의 개인 대화에 붙여 넣으세요. 예약 확인에서는 이 질문을 건너뛰어요.'):
+      info?.limited?hint('예약 실행에 제한이 있어요. 개인 대화에서 사용할 수 있는 기능을 따로 확인해 보세요.'):'')+
     `<div class="tool-source">${hint(info?when(info.updated)+'에 비서가 알려 준 목록':'아직 받은 목록이 없어요.')}${button('ask-abilities',info?'다시 확인':'목록 확인','RefreshCw','minor')}</div>`+
     (info?section('커넥터',info.connectors)+section('자체 기능',info.features):section('요청 예시 · 사용 여부 미확인',examples))+
     hint('최대 6개를 함께 쓸 수 있어요. 실제 사용 범위는 비서 앱의 로그인 상태와 예약 실행 권한에 따라 달라요.')+
-    `<label class="fresh-task"><input type="checkbox" data-guide="fresh-task" ${selection?.fresh?'checked':''}>이전 대화와 파일 제외</label>`,
+    `<label class="fresh-task"><input type="checkbox" data-guide="fresh-task" ${direct?'checked disabled':selection?.fresh?'checked':''}>이전 대화와 파일 제외</label>`,
     confirmBtn('apply-tools','선택 완료','Check'),()=>{
       if(!picked.size)return notice('쓸 기능을 골라 주세요.')
       if(t.id!==current||!person(p.id)?.ready)return notice('대화방과 비서 연결을 다시 확인해 주세요.')
-      selection={who:p.id,tools:[...picked],fresh:g('fresh-task').checked}
+      selection={who:p.id,tools:[...picked],fresh:g('fresh-task').checked,direct}
       if(t.kind==='group')recipient.value=p.id
       closeModal();showSelection();field.focus()
     })
-  if(g('tool-person'))g('tool-person').onchange=e=>chooseAbilities(e.target.value)
+  if(g('tool-person'))g('tool-person').onchange=e=>chooseAbilities(e.target.value,direct)
+  g('auto-tools').onclick=()=>chooseAbilities(p.id,false)
+  g('direct-tools').onclick=()=>chooseAbilities(p.id,true)
   for(const btn of dialog.querySelectorAll('[data-guide=pick-tool]'))btn.onclick=()=>{
     const name=btn.textContent
     if(!picked.delete(name)){
@@ -349,10 +355,23 @@ function chooseAbilities(who=selection?.who||recipient.value){
     notice('')
   }
   g('ask-abilities').onclick=()=>modal('기능 목록을 요청할까요?',
-    `<p>${esc(p.name)}에게 지금 사용할 수 있는 커넥터와 기능 이름만 물어봐요. 대화 내용과 파일은 함께 보내지 않아요. 비서가 수신함을 확인한 뒤 이 방에 답장이 와요.</p>`,
+    `<p>${esc(p.name)}에게 지금 사용할 수 있는 커넥터와 기능 이름만 물어봐요. 대화 내용과 파일은 함께 보내지 않아요. ${direct?'다음 화면에서 문구를 복사해 비서 앱 개인 대화에 보내세요.':'비서가 수신함을 확인한 뒤 이 방에 답장이 와요.'}</p>`,
     confirmBtn('confirm-abilities','목록 요청','SendHorizontal'),async()=>{
-      await api('send',{id:t.id,target:t.kind==='group'?p.id:'',approved:[p.id],task:{kind:'discover'}})
+      const seq=await api('send',{id:t.id,target:t.kind==='group'?p.id:'',approved:[p.id],task:{kind:'discover',direct}})
       closeModal();await refresh(true);signal('sent')
+      if(direct)showDirect(rows.find(m=>m.seq===seq))
+    })
+}
+function showDirect(m){
+  if(!m?.pending||!m.direct)return
+  const name=person(m.target||room().peers[0]).name
+  const prompt='비서톡에서 내가 개인 대화로 지정한 요청 한 건을 지금 확인해 줘. 기존 비서톡 연결로 check_inbox의 request_id에 '+m.id+' 를 넣거나 HTTP 방식이면 기존 인증으로 GET /inbox?request_id='+m.id+' 를 사용해 줘. 이 앱에서 허용된 도구만 사용하고 전송·공유·변경·삭제는 별도 허락을 받아 줘. 결과는 같은 id로 비서톡에 답장해 줘. 연결 키는 공개하지 마.'
+  modal('개인 대화에서 부르기',
+    '<p>아래 문구를 '+esc(name)+' 앱 개인 대화에 보내세요. 질문 내용이나 인증 키가 들어 있지 않아요. 기존 비서톡 연결을 쓸 수 있는 대화에서만 작동해요.</p>'+
+    `<textarea class="letter" data-guide="direct-letter" aria-label="부르기 문구" readonly rows="4">${esc(prompt)}</textarea>`+
+    hint('답장이 올 때까지 질문 아래에서 다시 복사할 수 있어요. 요청 번호를 받지 못하는 커넥터는 비서 앱에서 도구 목록을 새로 고치세요.'),
+    confirmBtn('copy-direct','문구 복사','Copy'),async()=>{
+      await copyText(prompt);closeModal();notice(name+' 앱의 개인 대화에 붙여 넣으세요.')
     })
 }
 async function send() {
@@ -398,8 +417,8 @@ async function send() {
   submitting=true
   const typed=field.value
   try {
-    const task=selection?{kind:'use',tools:selection.tools,fresh:selection.fresh}:undefined
-    await api('send',{id:t.id,text,target,task,replyTo:quote?.id,approved:[...approved],files:attached.map(f=>f.id),filesChecked:attached.every(f=>f.state==='clean'||f.ok)})
+    const task=selection?{kind:'use',tools:selection.tools,fresh:selection.fresh,direct:selection.direct}:undefined
+    const seq=await api('send',{id:t.id,text,target,task,replyTo:quote?.id,approved:[...approved],files:attached.map(f=>f.id),filesChecked:attached.every(f=>f.state==='clean'||f.ok)})
     drafts.delete(t.id)
     if(files===attached){files=[];renderFiles()}
     if(t.id===current) {
@@ -411,6 +430,7 @@ async function send() {
     }
     await refresh(true)
     field.focus()
+    if(task?.direct&&current===t.id)showDirect(rows.find(m=>m.seq===seq))
   }finally{submitting=false}
 }
 function signal(key){
@@ -819,6 +839,7 @@ async function act(b) {
   if(key==='new')create()
   if(key==='team')createTeam()
   if(key==='abilities')chooseAbilities()
+  if(key==='call-direct')showDirect(rows.find(m=>m.id===b.closest('article').dataset.mid))
   if(key==='drop-tools'){selection=null;showSelection();field.focus()}
   if(key==='call-assistants')callAssistants()
   if(key==='team-sum')summarize()

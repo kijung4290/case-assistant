@@ -10,6 +10,8 @@ const project=join(import.meta.dirname,'shell'),tmp=join(tmpdir(),'office-talk-t
 const app=await electron.launch({executablePath:need('electron'),cwd:project,args:[project],env:{...process.env,TALK_TEST_DIR:mkdtempSync(join(tmp,'team-ui-'))},timeout:40000})
 const page=await app.firstWindow(),errors=[];page.setDefaultTimeout(9000);page.on('pageerror',e=>errors.push(e.message))
 await app.evaluate(({clipboard})=>{let v='';clipboard.writeText=s=>{v=s};clipboard.readText=()=>v;clipboard.clear=()=>{v=''}})
+// 비서 앱의 초대는 본체가, 개인 대화 문구는 화면이 복사한다. 실제 클립보드는 사용하지 않는다.
+await page.evaluate(()=>{navigator.clipboard.writeText=async text=>{window.testCopy=text}})
 const el=k=>page.locator('[data-guide="'+k+'"]:visible').first(),click=k=>el(k).click(),shot=n=>page.screenshot({path:join(tmp,n+'.png')})
 const mcp=(url,method,params={})=>fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})}).then(r=>r.json())
 try{
@@ -83,7 +85,7 @@ try{
   for(const width of [390,1180]){
     await page.setViewportSize({width,height:780});if(await el('back').isVisible())await click('back')
     await click('help');await page.locator('[data-giljebi]').getByText('연결된 비서의 앱 기능 고르기',{exact:true}).first().click()
-    for(const k of ['agents','connected-assistant','abilities','close']){
+    for(const k of ['agents','connected-assistant','abilities','direct-tools','close']){
       await page.waitForTimeout(260)
       if(k==='connected-assistant')await page.locator('#connected-assistant').click()
       else await click(k)
@@ -92,6 +94,14 @@ try{
     await click('abilities');await click('pick-tool');await shot('tools-'+width)
     assert(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth))
     await click('apply-tools');await click('drop-tools')
+    await click('abilities');await click('direct-tools');await click('pick-tool');await click('apply-tools')
+    await el('message').fill('공개 정보만 조회해 줘');await click('send')
+    await el('direct-letter').waitFor()
+    const prompt=await el('direct-letter').inputValue()
+    assert.match(prompt,/request_id=msg_[a-f0-9]{32}/)
+    assert(!prompt.includes('공개 정보만 조회해 줘')&&!prompt.includes('https://'))
+    await click('copy-direct');assert.equal(await page.evaluate(()=>window.testCopy),prompt)
+    await click('call-direct');await el('direct-letter').waitFor();await click('close')
     if(await el('back').isVisible())await click('back')
     await click('help');await page.locator('[data-giljebi]').getByText('AI 팀 만들기',{exact:true}).first().click()
     for(const s of ['agents','team','team-name=연습팀','team-pick','team-pick','team-create']){await page.waitForTimeout(180);const [k,v]=s.split('=');if(v){await el(k).fill(v);await page.locator('[data-act=next]').click()}else await click(k)}

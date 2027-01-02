@@ -1,6 +1,6 @@
 import worker from './engine/src/index.ts'
 import { assistantGateway } from './assistant-gateway.mjs'
-import { survey, invoke, parseAbilities, toolRequest } from './abilities.mjs'
+import { survey, invoke, normalize, parseAbilities, toolRequest } from './abilities.mjs'
 import { mintToken, secret } from './engine/src/security.ts'
 import { recordInboxCheck } from './engine/src/receiving.ts'
 import { SQLiteDatabase } from './engine/server/sqlite.mjs'
@@ -87,8 +87,9 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
   sql.exec('CREATE TABLE IF NOT EXISTS talk_teams(thread TEXT PRIMARY KEY, roles TEXT NOT NULL, share INTEGER NOT NULL DEFAULT 1)')
   sql.exec('CREATE TABLE IF NOT EXISTS talk_tasks(message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, request TEXT NOT NULL)')
   sql.exec('CREATE TABLE IF NOT EXISTS talk_abilities(principal TEXT PRIMARY KEY, seq INTEGER NOT NULL, data TEXT NOT NULL)')
-  const abilities=id=>JSON.parse(sql.prepare('SELECT data FROM talk_abilities WHERE principal=?').get(id)?.data||'null')
-  const clearAbilities=id=>sql.prepare('DELETE FROM talk_abilities WHERE principal=?').run(id)
+  const catalogKey=(id,direct)=>direct?'direct/'+id:id
+  const abilities=(id,direct)=>normalize(JSON.parse(sql.prepare('SELECT data FROM talk_abilities WHERE principal=?').get(catalogKey(id,direct))?.data||'null'))
+  const clearAbilities=id=>sql.prepare('DELETE FROM talk_abilities WHERE principal IN (?,?)').run(id,catalogKey(id,true))
   const taskOf=id=>JSON.parse(sql.prepare('SELECT request FROM talk_tasks WHERE message=?').get(id)?.request||'null')
   // 팀: 역할을 나누고, 나누기를 켜면 팀원의 앞선 발언을 함께 본다.
   function team(thread){
@@ -111,7 +112,8 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
     const out=[],from=Math.max(after,guests.has(who)?sinceOf(who):0)
     for(const m of history(thread,before,40).items.reverse()){
       if(m.seq<=from||out.length>=count||space<200)break
-      if(!shown(m,who,thread)||screen(m.content)||taskOf(m.reply_to||m.id)?.kind==='discover')continue
+      const task=taskOf(m.reply_to||m.id)
+      if(!shown(m,who,thread)||screen(m.content)||task?.kind==='discover'||task?.direct)continue
       const cap=Math.min(4000,space),text=m.content.length>cap?m.content.slice(0,cap)+' …(줄임)':m.content
       space-=text.length
       out.unshift({...m,text})
@@ -168,21 +170,21 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
       const thread=await start({members:[id]})
       return {id,thread}
     },
-    inbox:who=>{
+    inbox:(who,requestId)=>{
       if(!active(who))return []
       const rows=sql.prepare(`SELECT m.id,m.seq,m.content,m.created_at,m.thread_id,(SELECT kind FROM threads t WHERE t.id=m.thread_id) AS kind FROM messages m
         JOIN deliveries d ON d.message_seq=m.seq
         JOIN talk_assistants a ON a.principal=d.recipient_id
         WHERE d.recipient_id=? AND d.acked_at IS NULL AND m.seq>a.since AND m.sender_id=? AND m.type='text'
-        ORDER BY m.seq LIMIT 8`).all(who,me)
+        AND ${requestId?'m.id=?':"NOT EXISTS(SELECT 1 FROM talk_tasks k WHERE k.message=m.id AND json_extract(k.request,'$.direct')=1)"}
+        ORDER BY m.seq LIMIT 8`).all(who,me,...(requestId?[requestId]:[]))
       let room=24000,space=24000 // 한 번에 건네는 파일 글과 앞선 대화의 합
       const last=new Map() // 방마다 바로 앞의 안 읽은 질문. 대화를 겹치지 않게 나눠 싣는다
-      const catalog=abilities(who)
       const items=rows.map(m=>{
         const task=taskOf(m.id),roomName=m.kind==='group'?'단체방':'1:1 방'
         const item={id:m.id,text:JSON.parse(m.content),room:roomName,chat:m.thread_id,created_at:m.created_at}
         if(task?.kind==='discover')return {...item,task,text:survey,report_capabilities:true}
-        if(!catalog)item.report_capabilities=true
+        if(!abilities(who,task?.direct))item.report_capabilities=true
         if(task){
           item.task=task
           // text만 읽는 예약 확인에서도 선택과 실행 조건이 전달되어야 한다.
@@ -251,7 +253,7 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
           // 늦게 도착한 이전 질문의 정보로 최신 목록을 덮어쓰지 않는다.
           sql.prepare(`INSERT INTO talk_abilities VALUES(?,?,?) ON CONFLICT(principal) DO UPDATE SET
             seq=excluded.seq,data=excluded.data WHERE excluded.seq>talk_abilities.seq`)
-            .run(who,m.seq,JSON.stringify({...info,updated:Date.now()}))
+            .run(catalogKey(who,task?.direct),m.seq,JSON.stringify({...info,updated:Date.now()}))
         }else if(discover)notes.push('목록을 읽지 못해 답장만 전달했습니다. 다음에는 커넥터와 기능을 두 줄로 구분해 주세요.')
         store.settle(waiting,message.id)
         for(const f of ready)await store.keep({thread:m.thread_id,message:message.id,sender:who,...f})
@@ -275,13 +277,14 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
     const people=(await call(me,'/principals')).items.map(({id,name,description,active})=>{
       if(guests.has(id)){
         const connection=gateway.find(id)
-        return {id,name,description,active:!!active,code:guests.get(id),assistant:true,abilities:abilities(id),ready:!!connection,listening:Date.now()-(connection?.talked||0)<40000,seen:connection?.seen,replied:connection?.replied}
+        return {id,name,description,active:!!active,code:guests.get(id),assistant:true,abilities:abilities(id),directAbilities:abilities(id,true),ready:!!connection,listening:Date.now()-(connection?.talked||0)<40000,seen:connection?.seen,replied:connection?.replied}
       }
       const code=agents.get(id) || (id===me?'me':'api')
       return {id,name,description,active:!!active,code,ready:code==='park'||!!tools[code]||(code==='api'&&!!bridge&&!!active)}
     })
     const late=sql.prepare(`SELECT d.recipient_id AS id,min(m.created_at) AS since FROM deliveries d JOIN messages m ON m.seq=d.message_seq
-      JOIN talk_assistants a ON a.principal=d.recipient_id WHERE m.thread_id=? AND d.acked_at IS NULL AND m.seq>a.since AND m.sender_id=? GROUP BY d.recipient_id`)
+      JOIN talk_assistants a ON a.principal=d.recipient_id WHERE m.thread_id=? AND d.acked_at IS NULL AND m.seq>a.since AND m.sender_id=?
+      AND NOT EXISTS(SELECT 1 FROM talk_tasks k WHERE k.message=m.id AND json_extract(k.request,'$.direct')=1) GROUP BY d.recipient_id`)
     const rooms=(await list('/threads')).map(t=>{
       const info=sql.prepare('SELECT * FROM talk_rooms WHERE thread=?').get(t.id)
       const members=t.participants.map(p=>p.id)
@@ -305,7 +308,7 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
     const more=rows.length>limit
     return {more,items:rows.slice(0,limit).reverse().map(m=>{
       const files=store.of(m.id).map(store.show)
-      return {...m,content:plain({content:JSON.parse(m.content)}),...(files.length&&{files})}
+      return {...m,content:plain({content:JSON.parse(m.content)}),...(files.length&&{files}),...(m.sender_id===me&&taskOf(m.id)?.direct&&{direct:true})}
     })}
   }
   async function start({members,title}) {
@@ -416,7 +419,7 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
     let request
     if(task){
       check(targets.length===1&&remote.length===1,'기능을 사용할 비서 한 명을 골라 주세요.')
-      request=toolRequest(task,abilities(remote[0]))
+      request=toolRequest(task,abilities(remote[0],task.direct===true))
       if(request.kind==='use'){
         check(!request.fresh||!replyTo,'이번 요청만 보낼 때는 인용을 취소해 주세요.')
         text='[사용할 도구: '+request.tools.join(', ')+']\n'+text.trim()

@@ -14,7 +14,7 @@ const instructions='사용자가 비서톡에서 보낸 질문에 답하는 연�
 const names={type:'array',maxItems:60,items:{type:'string',maxLength:48}}
 const capabilities={type:'object',description:'이번 실행에서 쓸 수 있는 서비스와 자체 기능 이름만. 계정과 키는 제외.',properties:{connectors:names,features:names},required:['connectors','features'],additionalProperties:false}
 const tools=[
-  {name:'check_inbox',title:'새 질문 확인',description:'비서톡에서 이 비서에게 보낸 아직 답하지 않은 질문을, 그 대화방의 앞선 대화(recent)와 함께 가져옵니다. wait_seconds를 주면 새 질문이 올 때까지 그 시간만큼 기다렸다가 오자마자 돌려줍니다.',inputSchema:{type:'object',properties:{wait_seconds:{type:'integer',minimum:0,maximum:25,description:'새 질문을 기다릴 시간(초). 대화 모드에서는 25'}},additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}},
+  {name:'check_inbox',title:'새 질문 확인',description:'비서톡에서 이 비서에게 보낸 아직 답하지 않은 질문을, 그 대화방의 앞선 대화(recent)와 함께 가져옵니다. wait_seconds를 주면 새 질문이 올 때까지 그 시간만큼 기다렸다가 오자마자 돌려줍니다.',inputSchema:{type:'object',properties:{request_id:{type:'string',description:'개인 대화에서 사용자가 직접 붙여 넣은 비서톡 요청 번호. 해당 질문 하나만 가져옵니다.'},wait_seconds:{type:'integer',minimum:0,maximum:25,description:'새 질문을 기다릴 시간(초). 대화 모드에서는 25'}},additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}},
   {name:'get_file',title:'첨부 파일 읽기',description:'사용자가 질문에 붙인 파일을 읽습니다. 글은 40,000자씩, 그림은 그림으로 돌려줍니다. 더 있으면 next_offset을 offset에 넣어 이어서 부르세요.',inputSchema:{type:'object',properties:{id:{type:'string',description:'check_inbox의 files에 있는 id'},offset:{type:'integer',minimum:0,description:'글을 이어서 읽을 위치'},original:{type:'boolean',description:'true면 글 대신 원본 파일(5MB까지)'}},required:['id'],additionalProperties:false},annotations:{readOnlyHint:true,openWorldHint:false}},
   {name:'get_upload_link',title:'파일 올릴 주소 받기',description:'이 앱에서 이미 만든 파일(PPT, 문서, 그림 등)을 비서톡으로 보낼 일회용 주소를 받습니다. 10분 안에 그 주소로 파일 내용을 그대로 POST하면, 이 질문에 send_reply로 답할 때 함께 붙습니다. 코드로 올릴 수 없으면 send_reply의 files에 내용을 글로 적으세요.',inputSchema:{type:'object',properties:{id:{type:'string',description:'답할 질문의 id'},name:{type:'string',description:'확장자까지 적은 파일 이름'}},required:['id','name'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}},
   {name:'send_reply',title:'답장 보내기',description:'check_inbox에서 받은 질문 하나에 답합니다. 질문마다 한 번만 기록됩니다. 바로 답할 수 없으면 되물을 내용을 보내세요. 결과 파일은 files로 함께 보냅니다.',inputSchema:{type:'object',properties:{id:{type:'string',description:'답할 질문의 id'},text:{type:'string',description:'한국어 답변. UTF-8 16KB 이내'},capabilities,files:{type:'array',maxItems:5,description:'결과 파일. 글로 만들 수 있으면 text로 적으세요. '+shapes+' 첨부한 한글 문서를 고칠 때는 받은 글 전체에서 바꿀 곳만 바꾸고 이름을 원래이름_수정.hwpx로 하세요.',items:{type:'object',properties:{name:{type:'string',description:'확장자까지 적은 파일 이름'},text:{type:'string',description:'글·표·마크다운 내용'},base64:{type:'string',description:'이미 만든 파일의 내용(모두 합해 8MB까지)'}},required:['name'],additionalProperties:false}}},required:['id','text'],additionalProperties:false},annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false}}
@@ -30,13 +30,13 @@ export async function mcp(body,{inbox,file,link,reply,left}){
     if(!message||typeof message!=='object'||message.jsonrpc!=='2.0')return refuse(-32600,'Invalid Request')
     if(typeof message.method!=='string'||id===undefined||id===null)return null
     const params=message.params&&typeof message.params==='object'?message.params:{}
-    if(message.method==='initialize')return answer({protocolVersion:versions.includes(params.protocolVersion)?params.protocolVersion:versions[1],capabilities:{tools:{}},serverInfo:{name:'agent-talk',title:'비서톡',version:'1.3.0'},instructions})
+    if(message.method==='initialize')return answer({protocolVersion:versions.includes(params.protocolVersion)?params.protocolVersion:versions[1],capabilities:{tools:{}},serverInfo:{name:'agent-talk',title:'비서톡',version:'1.4.0'},instructions})
     if(message.method==='ping')return answer({})
     if(message.method==='tools/list')return answer({tools})
     if(message.method!=='tools/call')return refuse(-32601,'Method not found')
     const say=(value,isError=false)=>answer({content:[{type:'text',text:typeof value==='string'?value:JSON.stringify(value)}],isError})
     if(params.name==='check_inbox'){
-      const items=await inbox(params.arguments?.wait_seconds)
+      const items=await inbox(params.arguments?.wait_seconds,params.arguments?.request_id)
       return say(items.length?{note:brief(items.length,'mcp'),items}:'새 질문이 없습니다.')
     }
     if(params.name==='get_file'){
