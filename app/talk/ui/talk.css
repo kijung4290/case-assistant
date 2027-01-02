@@ -132,6 +132,23 @@ header button svg{width:21px;height:21px}
 .gemini .visor i{height:28%;width:16%;top:32%;transform:rotate(45deg);border-radius:24%}
 .ensemble{justify-content:center;gap:9px;margin:7px 0 12px;flex-wrap:wrap}
 #write{padding:9px 25px 17px}
+#toolbox,.tool-person,.tool-source,.tool-choices,.fresh-task,#toolbox button{display:flex;align-items:center;gap:8px}
+#toolbox{font-size:13px;color:var(--ink-secondary);margin-bottom:7px;min-width:0}
+#toolbox button,.tool-choices button{font-size:13px;line-height:1.35;border-radius:13px;padding:8px 12px;background:var(--surface-sub);font-weight:650}
+#toolbox button{flex:none;background:var(--clay-blue-soft);color:var(--clay-blue-text);gap:5px}
+#toolbox [data-guide=drop-tools]{margin-left:auto;padding:7px}
+#chosen-tools{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tool-person strong{overflow-wrap:anywhere;min-width:0}
+.tool-source{justify-content:space-between;flex-wrap:wrap;gap:3px}
+.tool-source button{display:flex;align-items:center;gap:5px;color:var(--clay-blue-text)}
+.tool-choices{flex-wrap:wrap;margin-top:9px;padding:2px}
+.tool-choices button{overflow-wrap:anywhere;max-width:100%;min-height:36px;font-size:14px}
+.tool-choices button[aria-pressed=true]{background:var(--clay-blue-soft);color:var(--clay-blue-text);outline:2px solid var(--clay-blue)}
+.tool-choices button[aria-pressed=true]::before{content:"✓ ";font-weight:800}
+.tool-section,.tool-person,.tool-source{min-width:0}
+select[data-guide=tool-person]{padding:10px;border-radius:11px;background:var(--surface-sub);width:100%;min-width:0}
+.fresh-task{font-weight:600;font-size:14px;cursor:pointer}
+.fresh-task input{width:18px;height:18px;accent-color:var(--clay-blue)}
 #composer{gap:10px;min-height:70px;border-radius:22px;padding:12px 14px 12px 21px;box-shadow:inset 3px 4px 7px var(--inner-shade),inset -3px -4px 7px var(--inner-light);background:color-mix(in srgb,var(--surface-sub),var(--surface-card) 39%)}
 #composer textarea{font-size:16px;line-height:24px;flex:1;resize:none;field-sizing:content;padding:2px 0;max-height:145px}
 #composer select{padding:7px 8px;background:var(--surface-card);border-radius:10px;max-width:145px;font-size:13px;color:var(--clay-blue-text);font-weight:700}

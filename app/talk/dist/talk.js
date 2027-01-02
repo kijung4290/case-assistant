@@ -6313,11 +6313,17 @@ Please report this to https://github.com/markedjs/marked.`, e) {
         { target: "@message", event: "input", text: "할 일을 적으세요. 예를 들어 ‘합계를 더해서 엑셀로 만들어 줘’라고 적어 보세요." },
         { target: "@attach", text: "클립을 누르면 파일 고르는 창이 열려요. 끌어다 놓거나 붙여 넣어도 돼요. 고른 뒤 보내면 답장에 결과 파일이 붙어요. 지금은 창에서 취소를 눌러도 괜찮아요." }
       ] },
-      { title: "피클·뮤즈에 일정·메일 일 시키기", keywords: ["커넥터", "일정", "메일", "캘린더", "드라이브", "피클", "뮤즈"], steps: [
+      { title: "피클·뮤즈에 일정·메일 일 시키기", keywords: ["일정", "메일", "캘린더", "피클", "뮤즈"], steps: [
+        { target: "@agents", text: "연결하기 전에도 방법을 알아볼 수 있어요. 에이전트 탭을 누르세요." },
+        { target: "@offline", text: "박주임 도우미를 누르세요. 외부로 보내지 않고 연습해요." },
+        { target: "@message", event: "input", text: "‘비서에게 일정 맡기는 방법’이라고 적어 보세요." },
+        { target: "@send", text: "보내기를 누르면 앱 기능을 골라 일정을 확인하는 방법을 알려 줘요.", until: "@sent" }
+      ] },
+      { title: "연결된 비서의 앱 기능 고르기", keywords: ["커넥터", "일정", "메일", "캘린더", "드라이브", "피클", "뮤즈", "깃허브"], steps: [
         { target: "@agents", text: "에이전트 탭을 누르세요." },
-        { target: "@offline", text: "박주임 도우미를 누르세요." },
-        { target: "@message", event: "input", text: "‘비서에게 일정 맡기는 방법’이라고 적어 보세요. 피클이나 뮤즈에 연결해 둔 앱을 비서톡에서도 쓸 수 있어요." },
-        { target: "@send", text: "보내기를 누르면 방법을 알려 드려요. 메일 보내기나 지우기는 비서가 먼저 물어봐요.", until: "@sent" }
+        { target: "#connected-assistant", text: "연결된 비서를 누르세요. 아직 연결하지 않았다면 먼저 ‘비서 앱 연결’을 이용하세요." },
+        { target: "@abilities", text: "입력칸 위의 앱 기능을 누르세요." },
+        { target: "@close", text: "목록 확인을 누르고 요청하면 실제 비서가 기능 이름을 알려 줘요. 여러 기능을 고른 뒤 선택 완료를 누르고 할 일을 적어 보내세요. 지금은 닫기를 눌러 마쳐요." }
       ] },
       { title: "대화 내용 검색하기", keywords: ["검색", "찾기"], steps: [
         { target: "@chats", text: "대화 탭을 누르세요." },
@@ -6393,6 +6399,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     shadow.append(css);
   }
 
+  // abilities.mjs
+  var examples = ["일정", "메일", "드라이브", "GitHub", "Notion", "웹 검색", "PPT 만들기", "엑셀 만들기", "문서 작성", "이미지 생성"];
+
   // ui/talk.js
   var import_qrcode_generator = __toESM(require_qrcode(), 1);
   var $2 = (s) => document.querySelector(s);
@@ -6404,6 +6413,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
   var drafts = /* @__PURE__ */ new Map();
   var approved = /* @__PURE__ */ new Set();
   var sharedTeams = /* @__PURE__ */ new Set();
+  var selection = null;
+  var connected = (t) => t.peers.map(person).filter((p) => p.assistant && p.active && p.ready);
   var compact = matchMedia("(max-width: 720px)");
   var phone = !!window.talk.phone;
   var office = true;
@@ -6495,7 +6506,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       if (!out) out = hint("조건에 맞는 대화방이 없어요.");
       if (!q2 && state.rooms.some((t) => t.hidden)) out += button("hidden", showHidden ? "일반 대화 보기" : "숨긴 대화 보기", showHidden ? "Eye" : "EyeOff", "minor");
     } else {
-      out = state.people.filter((p) => p.id !== state.me && p.active && matches(p.name)).map((p) => `<button class="line" data-guide="${p.id === state.park ? "offline" : "agent"}" data-agent="${p.id}">
+      const first = state.people.find((p) => p.assistant && p.ready && p.active);
+      out = state.people.filter((p) => p.id !== state.me && p.active && matches(p.name)).map((p) => `<button class="line" data-guide="${p.id === state.park ? "offline" : "agent"}" data-agent="${p.id}" ${p === first ? 'id="connected-assistant"' : ""}>
        ${face(p)}<span class="detail"><strong>${escape(p.name)}</strong><small>${status(p)}</small></span>${icon("ChevronRight", 16)}</button>`).join("") || hint("일치하는 에이전트가 없어요.");
       out = button("assist-list", twins({ code: "pickle" }, { code: "muse" }) + "<span>비서 앱 연결<small>피클 · 뮤즈 · 듀엣 · 닷츠</small></span>" + icon("Plus", 19), "", "assist-link btn btn-weak") + button("team", twins({ code: "codex" }, { code: "duet" }) + "<span>팀 만들기<small>연결된 AI를 골라 역할 나누기</small></span>" + icon("Plus", 19), "", "assist-link btn btn-weak") + out;
       out += `<div class="list-tools">${button("rescan", "다시 찾기", "RefreshCw", "minor")}${phone ? "" : button("api", "API 연결", "Plug", "minor")}</div>`;
@@ -6517,6 +6529,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       if ([...recipient.options].some((o) => o.value === to)) recipient.value = to;
     }
     $2("#write").hidden = t.observer || !t.peers.some((i) => person(i).active);
+    showSelection();
     field.placeholder = guide(t) ? "박주임에게 사용법을 물어보세요" : group ? "@이름 질문으로 한 명에게 보내기" : p.name + "에게 메시지 보내기";
     put($2("#privacy"), guide(t) ? icon("LockKeyhole", 13) + "이 대화는 PC 안에서만 처리돼요" : t.peers.some((id) => person(id).code !== "api") ? icon("ShieldCheck", 14) + "AI 서비스에 전송 · 개인정보와 이용자 파일 금지" : icon("Plug", 14) + "연결된 프로그램의 받은 편지함으로 전달해요");
     const replied = rows.some((m) => m.sender_id !== state.me);
@@ -6683,7 +6696,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     toBottom = false;
   }
   async function openRoom(id) {
-    if (current) drafts.set(current, { text: field.value, to: recipient.value, quote, files });
+    if (current) drafts.set(current, { text: field.value, to: recipient.value, quote, files, selection });
     current = id;
     rows = [];
     localStorage.room = id;
@@ -6692,6 +6705,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     search = "";
     document.body.classList.add("opened");
     const draft = drafts.get(id);
+    selection = draft?.selection || null;
     field.value = draft?.text || "";
     recipient.value = "";
     restoreTo = draft?.to || "";
@@ -6717,6 +6731,55 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     field.style.height = "auto";
     field.style.height = Math.min(field.scrollHeight, 145) + "px";
   }
+  function showSelection() {
+    const people = connected(room()), catalog = people.length === 1 && people[0].abilities;
+    $2("#toolbox").hidden = !people.length && !selection;
+    g("drop-tools").hidden = !selection;
+    $2("#chosen-tools").textContent = selection ? (person(selection.who)?.name || "해제된 비서") + " · " + selection.tools.join(" + ") + (selection.fresh ? " · 이번 요청만" : "") : catalog ? "커넥터 " + catalog.connectors.length + "개 · 자체 기능 " + catalog.features.length + "개" : "커넥터와 기능 선택";
+  }
+  function chooseAbilities(who = selection?.who || recipient.value) {
+    const t = room(), people = connected(t);
+    const p = people.find((a) => a.id === who) || people[0];
+    if (!p) return assistantPanel();
+    const info2 = p.abilities, labels = info2 ? [...info2.connectors, ...info2.features] : examples;
+    const picked = new Set(selection?.who === p.id ? selection.tools.filter((name) => labels.includes(name)) : []);
+    const section = (title2, names) => `<div class="tool-section"><strong>${title2}</strong><div class="tool-choices">${names.map((name) => `<button type="button" data-guide="pick-tool" aria-pressed="${picked.has(name)}">${escape(name)}</button>`).join("") || hint("없음")}</div></div>`;
+    modal(
+      "앱 기능",
+      (people.length === 1 ? `<div class="tool-person">${face(p)}<strong>${escape(p.name)}</strong></div>` : `<label class="label">작업을 맡길 비서<select data-guide="tool-person">${people.map((a) => `<option value="${a.id}" ${a === p ? "selected" : ""}>${escape(a.name)}</option>`).join("")}</select></label>`) + `<div class="tool-source">${hint(info2 ? when(info2.updated) + "에 비서가 알려 준 목록" : "아직 받은 목록이 없어요.")}${button("ask-abilities", info2 ? "다시 확인" : "목록 확인", "RefreshCw", "minor")}</div>` + (info2 ? section("커넥터", info2.connectors) + section("자체 기능", info2.features) : section("요청 예시 · 사용 여부 미확인", examples)) + hint("최대 6개를 함께 쓸 수 있어요. 실제 사용 범위는 비서 앱의 로그인 상태와 예약 실행 권한에 따라 달라요.") + `<label class="fresh-task"><input type="checkbox" data-guide="fresh-task" ${selection?.fresh ? "checked" : ""}>이전 대화와 파일 제외</label>`,
+      confirmBtn("apply-tools", "선택 완료", "Check"),
+      () => {
+        if (!picked.size) return notice("쓸 기능을 골라 주세요.");
+        if (t.id !== current || !person(p.id)?.ready) return notice("대화방과 비서 연결을 다시 확인해 주세요.");
+        selection = { who: p.id, tools: [...picked], fresh: g("fresh-task").checked };
+        if (t.kind === "group") recipient.value = p.id;
+        closeModal();
+        showSelection();
+        field.focus();
+      }
+    );
+    if (g("tool-person")) g("tool-person").onchange = (e) => chooseAbilities(e.target.value);
+    for (const btn of dialog.querySelectorAll("[data-guide=pick-tool]")) btn.onclick = () => {
+      const name = btn.textContent;
+      if (!picked.delete(name)) {
+        if (picked.size >= 6) return notice("한 번에 최대 6개까지 골라 주세요.");
+        picked.add(name);
+      }
+      btn.setAttribute("aria-pressed", String(picked.has(name)));
+      notice("");
+    };
+    g("ask-abilities").onclick = () => modal(
+      "기능 목록을 요청할까요?",
+      `<p>${escape(p.name)}에게 지금 사용할 수 있는 커넥터와 기능 이름만 물어봐요. 대화 내용과 파일은 함께 보내지 않아요. 비서가 수신함을 확인한 뒤 이 방에 답장이 와요.</p>`,
+      confirmBtn("confirm-abilities", "목록 요청", "SendHorizontal"),
+      async () => {
+        await api("send", { id: t.id, target: t.kind === "group" ? p.id : "", approved: [p.id], task: { kind: "discover" } });
+        closeModal();
+        await refresh(true);
+        signal("sent");
+      }
+    );
+  }
   async function send() {
     if (submitting) return;
     const t = room();
@@ -6741,6 +6804,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       text2 = text2.slice(match.name.length + 1).trim();
       if (!text2 && !attached.length || text2.startsWith("@")) return notice("한 명을 지정하거나 모두에게 보내 주세요.");
     }
+    if (selection && selection.who !== (t.kind === "group" ? target : t.peers[0])) return notice("선택한 기능과 받는 비서가 달라요. 앱 기능을 다시 선택해 주세요.");
+    if (selection?.fresh && quote) return notice("이전 대화를 제외하려면 인용을 취소해 주세요.");
     const selected = (target ? [target] : t.peers).map(person).filter((p) => p.active);
     const ai = selected.filter((p) => !["park", "api"].includes(p.code));
     const missing = ai.filter((p) => !p.ready);
@@ -6765,7 +6830,7 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       return modal(
         "AI에게 보낼까요?",
         `<div class="ensemble">${ai.map((p) => face(p)).join("")}</div>
-      ${ai.some((p) => p.assistant) ? "<p>" + ai.filter((p) => p.assistant).map((p) => escape(p.name)).join(", ") + " 비서에게는 " + carrier("를") + " 통해 이번 질문을 보내요. " + (t.team && !t.team.share ? "이 방에서 내가 한 말과 그 비서의 답도 함께 전달해요." : "이어서 답할 수 있게 이 방의 최근 대화(최대 12개)와 파일도 함께 전달해요.") + " 비서가 수신함을 확인해야 답변이 와요." + (attached.length ? " 붙인 파일 " + attached.length + "개도 함께 전달해요." : "") + "</p><p>비서는 그 앱에 연결해 둔 일정·메일 같은 커넥터로 일할 수 있어요. 메일 보내기나 지우기는 먼저 물어보게 해요.</p>" : ""}
+      ${ai.some((p) => p.assistant) ? "<p>" + ai.filter((p) => p.assistant).map((p) => escape(p.name)).join(", ") + " 비서에게는 " + carrier("를") + " 통해 이번 질문을 보내요. " + (selection?.fresh ? "이번 요청에는 이전 대화와 파일을 넣지 않아요." : t.team && !t.team.share ? "이 방에서 내가 한 말과 그 비서의 답도 함께 전달해요." : "이어서 답할 수 있게 이 방의 최근 대화(최대 12개)와 파일도 함께 전달해요.") + " 비서가 수신함을 확인해야 답변이 와요." + (attached.length ? " 붙인 파일 " + attached.length + "개도 함께 전달해요." : "") + "</p><p>비서는 그 앱에 연결해 둔 일정·메일 같은 커넥터로 일할 수 있어요. 메일 보내기나 지우기는 먼저 물어보게 해요.</p>" : ""}
       ${ai.some((p) => !p.assistant) ? "<p>" + ai.filter((p) => !p.assistant).map((p) => escape(p.name)).join(", ") + " 서비스에 질문과 최근 대화 최대 12개" + (attached.length || rows.some((m) => m.files) ? ", 최근 파일 최대 5개" : "") + "를 보내요. 사용량이나 요금이 발생할 수 있어요.</p>" : ""}
       <p>이용자의 이름, 연락처, 상담 내용은 보내지 마세요. 앱을 닫을 때까지 선택한 AI에 다시 묻지 않아요.</p>`,
         confirmBtn("approve", "확인하고 전송", "SendHorizontal"),
@@ -6780,13 +6845,15 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     submitting = true;
     const typed = field.value;
     try {
-      await api("send", { id: t.id, text: text2, target, replyTo: quote?.id, approved: [...approved], files: attached.map((f) => f.id), filesChecked: attached.every((f) => f.state === "clean" || f.ok) });
+      const task = selection ? { kind: "use", tools: selection.tools, fresh: selection.fresh } : void 0;
+      await api("send", { id: t.id, text: text2, target, task, replyTo: quote?.id, approved: [...approved], files: attached.map((f) => f.id), filesChecked: attached.every((f) => f.state === "clean" || f.ok) });
       drafts.delete(t.id);
       if (files === attached) {
         files = [];
         renderFiles();
       }
       if (t.id === current) {
+        selection = null;
         if (field.value === typed) field.value = "";
         setQuote(null);
         fit();
@@ -6915,6 +6982,8 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     };
   }
   function summarize() {
+    selection = null;
+    showSelection();
     const t = room(), ready = t.peers.filter((id) => person(id).active && person(id).ready);
     const who = ready.find((id) => /정리/.test(t.team.roles[id] || "")) || ready.find((id) => !person(id).assistant) || ready[0];
     if (!who) return notice("지금 답할 수 있는 팀원이 없어요.");
@@ -7277,6 +7346,12 @@ Please report this to https://github.com/markedjs/marked.`, e) {
     const key = b.dataset.guide;
     if (key === "new") create2();
     if (key === "team") createTeam();
+    if (key === "abilities") chooseAbilities();
+    if (key === "drop-tools") {
+      selection = null;
+      showSelection();
+      field.focus();
+    }
     if (key === "call-assistants") callAssistants();
     if (key === "team-sum") summarize();
     if (key === "start") create2();
@@ -7433,6 +7508,9 @@ Please report this to https://github.com/markedjs/marked.`, e) {
       if (b && !b.disabled && !b.onclick) void act(b);
     });
     field.oninput = fit;
+    recipient.onchange = () => {
+      if (selection && selection.who !== recipient.value) notice("선택한 기능을 쓸 비서를 다시 고르거나 기능 선택을 취소해 주세요.");
+    };
     field.onkeydown = (e) => {
       if (!phone && e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();

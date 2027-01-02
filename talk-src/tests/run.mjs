@@ -18,6 +18,7 @@ const run=(name,args,env={},limit=90000)=>new Promise(done=>{
 })
 const node={ELECTRON_RUN_AS_NODE:'1'},core=[['대화와 저장','chat.mjs'],['대화방 이름·지우기','rooms.mjs'],['끊김 복구','reconnect.mjs'],['Tailscale 고정 주소','funnel.mjs'],['Tailscale 첫 연결','assistants.mjs'],['비서 고정 연결','assistants.mjs','--fixed'],['커넥터와 팀','team.mjs']]
 const results=[]
+core.push(['비서별 커넥터와 기능','abilities.mjs'])
 core.push(['Tailscale 전용 기기','standard-funnel.mjs'],['파일 첨부와 결과 파일','files.mjs'])
 // 메모리가 적은 PC에서도 시간 초과가 나지 않게 셋씩 돌린다
 const only=process.argv.slice(2).filter(a=>!a.startsWith('--')),chosen=core.filter(([,file])=>!only.length||only.some(n=>file.includes(n)))

@@ -12,11 +12,17 @@ export async function mountGuides(phone=false,office=false){
       {target:'@message',event:'input',text:'할 일을 적으세요. 예를 들어 ‘합계를 더해서 엑셀로 만들어 줘’라고 적어 보세요.'},
       {target:'@attach',text:'클립을 누르면 파일 고르는 창이 열려요. 끌어다 놓거나 붙여 넣어도 돼요. 고른 뒤 보내면 답장에 결과 파일이 붙어요. 지금은 창에서 취소를 눌러도 괜찮아요.'}
     ]},
-    {title:'피클·뮤즈에 일정·메일 일 시키기',keywords:['커넥터','일정','메일','캘린더','드라이브','피클','뮤즈'],steps:[
+    {title:'피클·뮤즈에 일정·메일 일 시키기',keywords:['일정','메일','캘린더','피클','뮤즈'],steps:[
+      {target:'@agents',text:'연결하기 전에도 방법을 알아볼 수 있어요. 에이전트 탭을 누르세요.'},
+      {target:'@offline',text:'박주임 도우미를 누르세요. 외부로 보내지 않고 연습해요.'},
+      {target:'@message',event:'input',text:'‘비서에게 일정 맡기는 방법’이라고 적어 보세요.'},
+      {target:'@send',text:'보내기를 누르면 앱 기능을 골라 일정을 확인하는 방법을 알려 줘요.',until:'@sent'}
+    ]},
+    {title:'연결된 비서의 앱 기능 고르기',keywords:['커넥터','일정','메일','캘린더','드라이브','피클','뮤즈','깃허브'],steps:[
       {target:'@agents',text:'에이전트 탭을 누르세요.'},
-      {target:'@offline',text:'박주임 도우미를 누르세요.'},
-      {target:'@message',event:'input',text:'‘비서에게 일정 맡기는 방법’이라고 적어 보세요. 피클이나 뮤즈에 연결해 둔 앱을 비서톡에서도 쓸 수 있어요.'},
-      {target:'@send',text:'보내기를 누르면 방법을 알려 드려요. 메일 보내기나 지우기는 비서가 먼저 물어봐요.',until:'@sent'}
+      {target:'#connected-assistant',text:'연결된 비서를 누르세요. 아직 연결하지 않았다면 먼저 ‘비서 앱 연결’을 이용하세요.'},
+      {target:'@abilities',text:'입력칸 위의 앱 기능을 누르세요.'},
+      {target:'@close',text:'목록 확인을 누르고 요청하면 실제 비서가 기능 이름을 알려 줘요. 여러 기능을 고른 뒤 선택 완료를 누르고 할 일을 적어 보내세요. 지금은 닫기를 눌러 마쳐요.'}
     ]},
     {title:'대화 내용 검색하기',keywords:['검색','찾기'],steps:[
       {target:'@chats',text:'대화 탭을 누르세요.'},

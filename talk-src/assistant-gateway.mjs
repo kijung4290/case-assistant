@@ -234,7 +234,8 @@ export function assistantGateway({changed,provision,deliver,inbox,file=()=>null,
         if(!data||typeof data!=='object'||Array.isArray(data)&&!connector)return fail(400)
         if(epoch!==generation||phase!=='online'||live.get(who)!==agent)return fail(503)
       }
-      const answer=async(id,text='',files)=>{
+      const answer=async(id,text='',files,capabilities)=>{
+        if(epoch!==generation||live.get(who)!==agent)return {ok:false,code:503}
         const sent=(code,more={})=>({code,ok:code===200,notes:[],...more})
         if(typeof id!=='string'||!/^msg_[a-f0-9]{32}$/.test(id)||typeof text!=='string'||Buffer.byteLength(text)>16384)return sent(400)
         const made=[];let total=0
@@ -253,7 +254,7 @@ export function assistantGateway({changed,provision,deliver,inbox,file=()=>null,
         if(locks.has(lock))return sent(409)
         locks.add(lock)
         try{
-          const done=await deliver(who,id,text.trim(),made)
+          const done=await deliver(who,id,text.trim(),made,capabilities)
           if(!done)return sent(404)
           agent.replied=clock()
           emit()
@@ -286,7 +287,7 @@ export function assistantGateway({changed,provision,deliver,inbox,file=()=>null,
         const items=await collect(who,agent,new URLSearchParams(req.url.split('?')[1]).get('wait'),res)
         return send(200,items.length?{note:brief(items.length,'http'),items}:{items})
       }
-      const done=await answer(data.id,data.text,data.files)
+      const done=await answer(data.id,data.text,data.files,data.capabilities)
       if(!done.ok)return done.why?send(done.code,{error:done.code,message:done.why}):fail(done.code)
       const left=inbox(who).length,note=[...done.notes,remind(left)].filter(Boolean).join(' ')
       return send(200,note?{ok:true,left,note}:{ok:true,left})

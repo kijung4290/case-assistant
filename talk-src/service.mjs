@@ -1,5 +1,6 @@
 import worker from './engine/src/index.ts'
 import { assistantGateway } from './assistant-gateway.mjs'
+import { survey, invoke, parseAbilities, toolRequest } from './abilities.mjs'
 import { mintToken, secret } from './engine/src/security.ts'
 import { recordInboxCheck } from './engine/src/receiving.ts'
 import { SQLiteDatabase } from './engine/server/sqlite.mjs'
@@ -84,6 +85,11 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
   sql.exec('CREATE TABLE IF NOT EXISTS talk_settings(name TEXT PRIMARY KEY, value TEXT NOT NULL)')
   sql.exec('CREATE TABLE IF NOT EXISTS talk_devices(principal TEXT PRIMARY KEY, hash TEXT NOT NULL, endpoint TEXT NOT NULL)')
   sql.exec('CREATE TABLE IF NOT EXISTS talk_teams(thread TEXT PRIMARY KEY, roles TEXT NOT NULL, share INTEGER NOT NULL DEFAULT 1)')
+  sql.exec('CREATE TABLE IF NOT EXISTS talk_tasks(message TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, request TEXT NOT NULL)')
+  sql.exec('CREATE TABLE IF NOT EXISTS talk_abilities(principal TEXT PRIMARY KEY, seq INTEGER NOT NULL, data TEXT NOT NULL)')
+  const abilities=id=>JSON.parse(sql.prepare('SELECT data FROM talk_abilities WHERE principal=?').get(id)?.data||'null')
+  const clearAbilities=id=>sql.prepare('DELETE FROM talk_abilities WHERE principal=?').run(id)
+  const taskOf=id=>JSON.parse(sql.prepare('SELECT request FROM talk_tasks WHERE message=?').get(id)?.request||'null')
   // 팀: 역할을 나누고, 나누기를 켜면 팀원의 앞선 발언을 함께 본다.
   function team(thread){
     const row=sql.prepare('SELECT roles,share FROM talk_teams WHERE thread=?').get(thread)
@@ -105,7 +111,7 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
     const out=[],from=Math.max(after,guests.has(who)?sinceOf(who):0)
     for(const m of history(thread,before,40).items.reverse()){
       if(m.seq<=from||out.length>=count||space<200)break
-      if(!shown(m,who,thread)||screen(m.content))continue
+      if(!shown(m,who,thread)||screen(m.content)||taskOf(m.reply_to||m.id)?.kind==='discover')continue
       const cap=Math.min(4000,space),text=m.content.length>cap?m.content.slice(0,cap)+' …(줄임)':m.content
       space-=text.length
       out.unshift({...m,text})
@@ -142,6 +148,7 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
     folder,changed:()=>{if(!closed)changed()},...gatewayOptions,saved,
     checked:id=>recordInboxCheck(env,id),
     forget:id=>{
+      clearAbilities(id)
       sql.prepare('DELETE FROM talk_devices WHERE principal=?').run(id)
       sql.prepare('DELETE FROM agent_receiving_activity WHERE principal_id=?').run(id)
     },
@@ -153,6 +160,7 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
         guests.set(id,kind)
       }
       check(guests.get(id)===kind && active(id),'비서를 다시 선택하세요.')
+      clearAbilities(id)
       // 새 연결은 승인 시점 이후의 질문만 볼 수 있다.
       const since=sql.prepare('SELECT COALESCE(MAX(seq),0) AS seq FROM messages').get().seq
       sql.prepare('INSERT OR REPLACE INTO talk_assistants VALUES(?,?,?)').run(id,kind,since)
@@ -169,15 +177,28 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
         ORDER BY m.seq LIMIT 8`).all(who,me)
       let room=24000,space=24000 // 한 번에 건네는 파일 글과 앞선 대화의 합
       const last=new Map() // 방마다 바로 앞의 안 읽은 질문. 대화를 겹치지 않게 나눠 싣는다
+      const catalog=abilities(who)
       const items=rows.map(m=>{
+        const task=taskOf(m.id),roomName=m.kind==='group'?'단체방':'1:1 방'
+        const item={id:m.id,text:JSON.parse(m.content),room:roomName,chat:m.thread_id,created_at:m.created_at}
+        if(task?.kind==='discover')return {...item,task,text:survey,report_capabilities:true}
+        if(!catalog)item.report_capabilities=true
+        if(task){
+          item.task=task
+          // text만 읽는 예약 확인에서도 선택과 실행 조건이 전달되어야 한다.
+          item.text+='\n'+invoke
+        }
         const files=store.of(m.id).map(f=>{
           const text=store.text(f),part=text?.slice(0,Math.min(8000,room))||''
           room-=part.length
           return {id:f.id,name:f.name,size:f.size,...(text?{text:part,...(part.length<text.length&&{more:true})}:{}),...(!text&&{note:kindOf(f.name)==='image'?'그림입니다. get_file로 보세요.':'글을 꺼내지 못했습니다. get_file에 original:true로 원본을 받으세요.'})}
         })
+        if(files.length)item.files=files
+        if(task?.fresh)return item
         const recent=told(story(m.thread_id,who,{after:last.get(m.thread_id)?.seq,before:m.seq,space:Math.min(16000,space)}),who)
         space-=recent.reduce((n,r)=>n+r.text.length,0)
-        const item={id:m.id,...(recent.length&&{recent}),text:JSON.parse(m.content),...(files.length&&{files}),room:m.kind==='group'?'단체방':'1:1 방',chat:m.thread_id,created_at:m.created_at},note=teamNote(m.thread_id,who)
+        if(recent.length)item.recent=recent
+        const note=teamNote(m.thread_id,who)
         if(note){const {share,...about}=note;item.team={...about,note:'역할에 맞춰 답하세요.'}}
         last.set(m.thread_id,{seq:m.seq,item})
         return item
@@ -207,21 +228,31 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
       check(store.waiting(who,id).length<5,'파일은 답장 하나에 5개까지예요.')
       return store.keep({thread:m.thread_id,sender:who,name,data,question:id})
     },
-    deliver:async (who,id,text,files=[])=>{
-      const m=sql.prepare(`SELECT m.thread_id,d.acked_at FROM messages m JOIN deliveries d ON d.message_seq=m.seq
+    deliver:async (who,id,text,files=[],capabilities)=>{
+      const m=sql.prepare(`SELECT m.seq,m.thread_id,d.acked_at FROM messages m JOIN deliveries d ON d.message_seq=m.seq
         JOIN talk_assistants a ON a.principal=d.recipient_id WHERE m.id=? AND m.sender_id=? AND d.recipient_id=? AND m.seq>a.since`).get(id,me,who)
       if(!m||!active(who)||!gateway.find(who))return false
       const previous=sql.prepare('SELECT id FROM messages WHERE reply_to=? AND sender_id=?').get(id,who)
       const notes=[]
       if(!previous&&!m.acked_at){
         // 파일에 문제가 있으면 답장도 남기지 않고 까닭을 알려, 고쳐서 다시 보낼 수 있게 한다.
-        const ready=[],originals=[...store.of(id),...given(story(m.thread_id,who),who).reverse()].map(f=>({name:f.name,path:store.path(f)}))
+        const task=taskOf(id),discover=task?.kind==='discover'
+        const info=(capabilities&&parseAbilities(capabilities,'',screen))||(discover&&parseAbilities(null,text,screen))
+        const earlier=discover||task?.fresh?[]:given(story(m.thread_id,who,{before:m.seq}),who).reverse()
+        const ready=[],originals=[...store.of(id),...earlier].map(f=>({name:f.name,path:store.path(f)}))
         for(const f of files){
           const made=f.data?{name:f.name,data:f.data,note:[]}:await build(f.name,f.text,originals)
           ready.push({name:sound(made.name,made.data),data:made.data});notes.push(...made.note)
         }
+        if(!active(who)||!gateway.find(who)||m.seq<=sinceOf(who))return false
         const waiting=store.waiting(who,id)
         const {message}=await call(who,'/messages',{thread_id:m.thread_id,type:'text',content:text||'파일을 보냈어요.',reply_to:id})
+        if(info&&gateway.find(who)&&m.seq>sinceOf(who)){
+          // 늦게 도착한 이전 질문의 정보로 최신 목록을 덮어쓰지 않는다.
+          sql.prepare(`INSERT INTO talk_abilities VALUES(?,?,?) ON CONFLICT(principal) DO UPDATE SET
+            seq=excluded.seq,data=excluded.data WHERE excluded.seq>talk_abilities.seq`)
+            .run(who,m.seq,JSON.stringify({...info,updated:Date.now()}))
+        }else if(discover)notes.push('목록을 읽지 못해 답장만 전달했습니다. 다음에는 커넥터와 기능을 두 줄로 구분해 주세요.')
         store.settle(waiting,message.id)
         for(const f of ready)await store.keep({thread:m.thread_id,message:message.id,sender:who,...f})
       }
@@ -244,7 +275,7 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
     const people=(await call(me,'/principals')).items.map(({id,name,description,active})=>{
       if(guests.has(id)){
         const connection=gateway.find(id)
-        return {id,name,description,active:!!active,code:guests.get(id),assistant:true,ready:!!connection,listening:Date.now()-(connection?.talked||0)<40000,seen:connection?.seen,replied:connection?.replied}
+        return {id,name,description,active:!!active,code:guests.get(id),assistant:true,abilities:abilities(id),ready:!!connection,listening:Date.now()-(connection?.talked||0)<40000,seen:connection?.seen,replied:connection?.replied}
       }
       const code=agents.get(id) || (id===me?'me':'api')
       return {id,name,description,active:!!active,code,ready:code==='park'||!!tools[code]||(code==='api'&&!!bridge&&!!active)}
@@ -365,9 +396,13 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
     jobs.delete(id)
     if(!closed)changed()
   }
-  async function send({id,text,target,replyTo,approved,files=[],filesChecked}) {
+  async function send({id,text,target,replyTo,approved,files=[],filesChecked,task}) {
     validThread(id)
     const attached=store.ready(files,id,filesChecked)
+    if(task?.kind==='discover'){
+      check(!attached.length&&!replyTo,'목록 확인에는 첨부나 인용을 넣을 수 없어요.')
+      text='현재 사용할 수 있는 커넥터와 기능 목록을 확인해 줘.'
+    }
     if(typeof text==='string'&&!text.trim()&&attached.length)text='첨부한 파일을 살펴보고 핵심을 정리해 주세요.'
     check(typeof text==='string' && text.trim() && Buffer.byteLength(text)<=16384,'메시지는 1~16,384바이트까지 보낼 수 있어요.')
     const room=(await state()).rooms.find(r=>r.id===id)
@@ -378,6 +413,16 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
     const remote=targets.filter(who=>guests.has(who))
     check(remote.every(who=>gateway.find(who)),'비서 앱 연결에서 다시 연결하거나 다른 수신자를 선택해 주세요.')
     check(remote.every(who=>approved?.includes(who)),'비서 앱 전송을 먼저 확인해 주세요.')
+    let request
+    if(task){
+      check(targets.length===1&&remote.length===1,'기능을 사용할 비서 한 명을 골라 주세요.')
+      request=toolRequest(task,abilities(remote[0]))
+      if(request.kind==='use'){
+        check(!request.fresh||!replyTo,'이번 요청만 보낼 때는 인용을 취소해 주세요.')
+        text='[사용할 도구: '+request.tools.join(', ')+']\n'+text.trim()
+        check(Buffer.byteLength(text)<=16384,'선택한 기능과 메시지를 합쳐 16KB까지 보낼 수 있어요.')
+      }
+    }
     const models=targets.filter(who=>agents.has(who)&&who!==park)
     check(models.every(who=>tools[agents.get(who)]),'설치되지 않은 도구가 있어요. 에이전트 탭에서 확인해 주세요.')
     check(models.every(who=>approved?.includes(who)),'AI 서비스 전송을 먼저 확인해 주세요.')
@@ -392,6 +437,7 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
     issues.delete(id)
     try {
       const {message}=await call(me,'/messages',{type:'text',content:text.trim(),thread_id:id,...(target?{mentions:[target]}:{}),reply_to:replyTo||undefined})
+      if(request)sql.prepare('INSERT INTO talk_tasks VALUES(?,?)').run(message.id,JSON.stringify(request))
       store.attach(attached,message.id)
       see({id,seq:message.seq})
       if(remote.length)gateway.wake()
@@ -476,6 +522,7 @@ export async function openTalk({folder,changed=()=>{},runner=runAgent,port=19427
       sql.exec('BEGIN IMMEDIATE')
       try{
         run('DELETE FROM deliveries WHERE message_seq IN (SELECT seq FROM messages WHERE thread_id=?)',id)
+        run('DELETE FROM talk_tasks WHERE message IN (SELECT id FROM messages WHERE thread_id=?)',id)
         run('UPDATE messages SET reply_to=NULL WHERE thread_id=?',id)
         run('DELETE FROM messages WHERE thread_id=?',id)
         run('DELETE FROM talk_teams WHERE thread=?',id)
